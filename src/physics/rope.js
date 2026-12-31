@@ -72,6 +72,8 @@ export function createRopes(grid, THREE, gravity) {
       for (let i = 0; i < this.pins.length; i++) {
         const p = this.pins[i], q = p.index * 3;
         if (p.object) {
+          // Matrices are otherwise only as fresh as the last drawn frame, and the end would trail behind its anchor.
+          p.object.updateWorldMatrix(true, false);
           if (p.offset) v.copy(p.offset); else v.set(0, 0, 0);
           v.applyMatrix4(p.object.matrixWorld);
         } else v.copy(p.at);

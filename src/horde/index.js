@@ -90,7 +90,7 @@ export async function create(ctx) {
   function burst(pos, radius, damage, tag) {
     const at = pos.clone();
     S.vfx.explosion?.(_v.copy(at).setY(at.y + 0.7), { radius, kind: tag });
-    S.physics.explode?.(at, radius, damage * 0.05);
+    S.physics.explode?.(at, radius, Math.min(700, damage * 4));   // N·s; a flask is about 620
     S.render.addShake?.(0.12, 0.25);
     S.audio.play?.(tag === 'heat' ? 'vent_clean' : 'explosion', { pos: at, gain: 0.7 });
     for (const e of near(at, radius)) {

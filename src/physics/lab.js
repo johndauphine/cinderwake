@@ -27,9 +27,9 @@ export async function lab(ctx, api) {
   // add &full=1 to see the bench through it.
   if (!ctx.params.has('full')) {
     for (const o of scene.children) if (o !== camera) o.visible = false;
-    const sky = new THREE.Color(0x71818a);
+    const sky = new THREE.Color(0xa9b6bb);
     camera.fov = 42;
-    const key = new THREE.DirectionalLight(0xffe6cf, 3.2);
+    const key = new THREE.DirectionalLight(0xffe6cf, 9);
     key.position.set(4, 9, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -40,7 +40,7 @@ export async function lab(ctx, api) {
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = 0.002;
     ground.receiveShadow = true;
-    scene.add(key, new THREE.HemisphereLight(0xcfe0e6, 0x4a4540, 1.6), ground);
+    scene.add(key, new THREE.HemisphereLight(0xcfe0e6, 0x6a645c, 6), ground);
     const r = ctx.renderer;
     ctx.systems.render.render = () => {
       r.setRenderTarget(null);
@@ -111,7 +111,7 @@ export async function lab(ctx, api) {
           }, m);
         }
       };
-      after(6, () => api.explode(v(0.2, 0.1, 0.4), 4, 900));
+      after(6, () => api.explode(v(-0.8, 0.1, 0.5), 4, 700));
     },
 
     ragdoll() {

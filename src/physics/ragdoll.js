@@ -307,6 +307,8 @@ export function createRagdolls(grid, THREE, gravity) {
         o.slack = Math.min(0, w[0] * g[0] + w[1] * g[1] + w[2] * g[2]);
         const c = Math.cos((h.max * Math.PI) / 180);
         o.min = Math.min(Math.sqrt(lu * lu + lw * lw + 2 * lu * lw * c), this.dist(o.a, o.c));
+        // Knees and elbows folded past about 75 degrees open again, weakly, so no foot is left hanging over the hips.
+        o.soft = h.max > 120 ? Math.sqrt(lu * lu + lw * lw + 2 * lu * lw * Math.cos(1.3)) : 0;
         this.drive[o.d].hinge = o;
         return o;
       });
@@ -552,6 +554,7 @@ export function createRagdolls(grid, THREE, gravity) {
       const lim = 0.12 * len, over = side > lim ? lim - side : side < -lim ? -lim - side : 0;
       if (over !== 0) this.nudge(o.b, o.c, sx * over, sy * over, sz * over, 0.3);
       this.span(o.a, o.c, o.min, Infinity, 0.5);
+      if (o.soft > 0 && this.age > 0.35) this.span(o.a, o.c, o.soft, Infinity, 0.004);
     }
 
     /** Bone rotations from the particles. */

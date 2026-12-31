@@ -32,13 +32,31 @@ EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 
 
 class Lock:
-    """Exclusive file lock; released by the OS if this process dies."""
+    """Exclusive file lock; released by the OS if this process dies.
+
+    A --priority run marks itself as waiting, and ordinary runs hold back while the mark is fresh.
+    """
+
+    def __init__(self, priority=False):
+        self.priority = priority
+
+    def _should_hold_back(self):
+        try:
+            return not self.priority and time.time() - os.path.getmtime(LOCK + ".first") < 5
+        except OSError:
+            return False
 
     def __enter__(self):
         import msvcrt
         self.f = open(LOCK, "a+")
         end = time.time() + 900
         while True:
+            if self.priority:
+                with open(LOCK + ".first", "w"):
+                    pass
+            elif self._should_hold_back() and time.time() < end:
+                time.sleep(0.4)
+                continue
             try:
                 self.f.seek(0)
                 msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
@@ -177,6 +195,27 @@ class Page:
         return path
 
 
+def gpu_flags(choice):
+    if choice == "fast":
+        return ["--force-high-performance-gpu"]
+    if choice == "default":
+        return []
+    # Pin the adapter by its LUID, which Windows assigns anew at each boot.
+    import winreg
+    root = r"SOFTWARE\Microsoft\DirectX"
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, root) as k:
+        for i in range(winreg.QueryInfoKey(k)[0]):
+            with winreg.OpenKey(k, winreg.EnumKey(k, i)) as s:
+                try:
+                    name = winreg.QueryValueEx(s, "Description")[0]
+                    luid = winreg.QueryValueEx(s, "AdapterLuid")[0]
+                except OSError:
+                    continue
+                if "Intel" in name:
+                    return ["--force-low-power-gpu", f"--use-adapter-luid={luid >> 32},{luid & 0xFFFFFFFF}"]
+    sys.exit("no Intel adapter found")
+
+
 def run(a):
     steps = [{"out": a.out}] if a.out else []
     if a.steps:
@@ -189,7 +228,7 @@ def run(a):
         EDGE, "--headless=new", f"--user-data-dir={profile}", "--remote-debugging-port=0",
         "--remote-allow-origins=*", "--no-first-run", "--no-default-browser-check",
         "--disable-extensions", "--disable-sync", "--mute-audio", "--hide-scrollbars",
-        "--use-angle=d3d11", "--force-high-performance-gpu", "--ignore-gpu-blocklist",
+        "--use-angle=d3d11", "--ignore-gpu-blocklist", *gpu_flags(a.gpu),
         "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
         "--autoplay-policy=no-user-gesture-required", "--force-device-scale-factor=1",
         f"--window-size={w},{h}", "about:blank",
@@ -255,8 +294,11 @@ if __name__ == "__main__":
     p.add_argument("--ready", default="window.__READY")
     p.add_argument("--timeout", type=float, default=120)
     p.add_argument("--logs", action="store_true")
+    p.add_argument("--gpu", choices=["fast", "default", "intel"], default="fast",
+                   help="default: whatever Edge picks by itself; intel: also add &power=low-power to the URL")
+    p.add_argument("--priority", action="store_true", help="go next in the queue; for the lead's measurements only")
     args = p.parse_args()
-    with Lock():
+    with Lock(args.priority):
         result = run(args)
     print(json.dumps(result, indent=1))
     sys.exit(0 if result["ready"] and not result["errors"] else 1)

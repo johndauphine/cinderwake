@@ -1,5 +1,5 @@
 import { createContext } from './core/context.js';
-import { loadSystem, createLoop, bindResize } from './core/loop.js';
+import { loadSystem, createLoop, bindResize, watchPerformance } from './core/loop.js';
 
 const SYSTEMS = [
   ['input', './input.js'],
@@ -29,7 +29,7 @@ if (ctx.systems.world.group && !ctx.systems.world.group.parent) ctx.scene.add(ct
 
 const loop = createLoop(ctx, SYSTEMS.map((s) => s[0]));
 ctx.loop = loop;
-bindResize(ctx);
+const fit = bindResize(ctx);
 try { await ctx.renderer.compileAsync(ctx.scene, ctx.camera); } catch (e) { console.error('warm-up:', e); }
 
 const shot = ctx.params.get('shot');
@@ -45,6 +45,14 @@ if (shot) {
   setTimeout(() => { window.__READY = true; }, 1200);
 } else {
   loop.start();
+  watchPerformance(ctx, fit);
+  if (ctx.gpu.integrated) {
+    const note = document.createElement('div');
+    note.style.cssText = 'position:fixed;bottom:16px;left:50%;transform:translateX(-50%);max-width:640px;padding:10px 16px;background:#0b0f11e6;border-left:3px solid #ff8a3c;color:#d9d6c8;font-size:15px;line-height:1.4;pointer-events:none;z-index:60';
+    note.textContent = `Running on ${ctx.gpu.name}, the slower built-in graphics chip. In Windows, open Settings > System > Display > Graphics, set this browser to High performance, then restart it.`;
+    document.body.append(note);
+    setTimeout(() => note.remove(), 14000);
+  }
   boot.style.opacity = 0;
   setTimeout(() => boot.remove(), 900);
   if (ctx.params.has('autostart')) ctx.systems.horde.start();

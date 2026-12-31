@@ -40,12 +40,21 @@ const TIERS = {
   ultra: { tier: 'ultra', pixelRatio: 1.25, shadowSize: 4096, volumetricSteps: 40, ssr: true, particles: 1.5 },
 };
 
+function describeGpu(gl) {
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const full = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  const name = (full.match(/ANGLE \([^,]+, (.+?)(?: \(0x| Direct3D|,|\)$)/) || [null, full])[1].replace(/\((R|TM)\)/g, '');
+  return { name, integrated: /Intel|UHD|Iris|Radeon\(TM\) Graphics|SwiftShader|Basic Render/i.test(full) && !/Arc\(TM\) [AB]\d/i.test(full) };
+}
+
 export function createContext(canvas) {
   const params = new URLSearchParams(location.search);
-  const q = { ...(TIERS[params.get('q')] || TIERS.high) };
   const renderer = new THREE.WebGLRenderer({
-    canvas, antialias: false, powerPreference: 'high-performance', stencil: false,
+    canvas, antialias: false, powerPreference: params.get('power') || 'high-performance', stencil: false,
   });
+  const gpu = describeGpu(renderer.getContext());
+  // Laptops often give the browser their slower built-in chip, so start low there unless a tier was chosen.
+  const q = { ...(TIERS[params.get('q')] || (gpu.integrated ? TIERS.low : TIERS.high)) };
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
   renderer.info.autoReset = false;
@@ -53,7 +62,7 @@ export function createContext(canvas) {
   const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.08, 900);
   scene.add(camera);
   return {
-    THREE, renderer, scene, camera, canvas, q, params,
+    THREE, renderer, scene, camera, canvas, q, params, gpu,
     ui: document.getElementById('ui'),
     time: { t: 0, dt: 0, raw: 0, scale: 1, frame: 0 },
     events: createEvents(),

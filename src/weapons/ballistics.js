@@ -7,7 +7,8 @@
 import * as THREE from 'three';
 import { partScale, falloff } from './specs.js';
 
-const WORLD = 1, ENEMY = 2, PLAYER = 4;
+// WORLD is physics.MASK.WORLD_SHOT: solid to bullets, so railings and invisible bounds are left out.
+const WORLD = 16, ENEMY = 2, PLAYER = 4;
 const MAX_PIN = 7;
 const LIGHT = new Set(['shard', 'potter', 'lantern']);
 
@@ -28,6 +29,7 @@ export function createBallistics(ctx, arsenal) {
     if (mask & WORLD) {
       if (d.y < -1e-5 && o.y > 0 && -o.y / d.y < t) take(-o.y / d.y, Y, 'stone', null, WORLD);
       for (const c of S.world?.colliders || []) {
+        if (c.bullets === false) continue;
         const cs = Math.cos(c.yaw || 0), sn = Math.sin(c.yaw || 0), x = o.x - c.center.x, z = o.z - c.center.z;
         const p = [x * cs - z * sn, o.y - c.center.y, x * sn + z * cs], q = [d.x * cs - d.z * sn, d.y, d.x * sn + d.z * cs], h = [c.half.x, c.half.y, c.half.z];
         let a = -Infinity, b = t, axis = 0;

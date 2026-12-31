@@ -96,6 +96,36 @@ const TESTS = {
     ok(!!s.raycast(v(0, 3, 0), down, 2.5, 1), 'direct edits to the list are noticed');
   },
 
+  'railing: stops a capsule, a body and a ragdoll, lets a shot through'(ok) {
+    const rail = { ...box(0, 0.54, -3, 3, 0.54, 0.05, 0, 'metal'), bullets: false, prop: 'rail' };
+    const bound = { ...box(0, 5, -8, 6, 5, 0.1), bullets: false, invisible: true };
+    const s = createSimulation({ colliders: [floor(), rail, bound, box(0, 1, -12, 6, 1, 0.5)] }), M = s.MASK, o = v(0, 0.8, 0), d = v(0, 0, -1);
+    const bone = new THREE.Object3D(), foe = {}, p = v(0, 0, 0);
+    bone.position.set(0, 0.8, -6);
+    s.registerHitVolumes(foe, M.ENEMY, [{ shape: 'sphere', bone, center: v(0, 0, 0), radius: 0.3, part: 'chest' }]);
+    let h = s.raycast(o, d, 50, M.SHOT);
+    ok(h?.object === foe && Math.abs(h.dist - 5.7) < 1e-6, `shot through the railing hits the enemy at ${h?.dist.toFixed(2)}`);
+    h = s.raycast(o, d, 50, M.WORLD_SHOT);
+    ok(h && Math.abs(h.dist - 11.5) < 1e-6 && h.mask === M.WORLD, `world-only shot passes rail and bound, stops at the wall at ${h?.dist.toFixed(2)}`);
+    h = s.raycast(o, d, 50);
+    ok(h?.object === rail && h.object.prop === 'rail' && Math.abs(h.dist - 2.95) < 1e-6, `default ray stops at the railing at ${h?.dist.toFixed(2)}`);
+    ok(s.visible(o, 0, 0.8, -6) && !s.visible(o, 0, 0.8, -14), 'sight goes through the railing, not the wall');
+    ok(s.sphereCast(o, d, 0.1, 50).object === rail && s.sphereCast(o, d, 0.1, 50, null, M.WORLD_SHOT).object !== rail, 'sphere cast follows its mask');
+
+    const b = { pos: v(0, 0, 0) }, vel = v(0, 0, -6);
+    for (let i = 0; i < 120; i++) { vel.y -= G; s.moveCapsule(b, vel, STEP); }
+    ok(Math.abs(b.pos.z + 2.57) < 2e-3, `capsule stopped at z ${b.pos.z.toFixed(3)}`);
+    s.removeCapsule(b);
+    const crate = s.addBody({ shape: cube(0.15), mass: 5, pos: v(1.5, 0.5, 0), vel: v(0, 0, -25) });
+    const rig = createDummy({ meshes: false, pose: POSES.stand });
+    rig.root.position.set(-1.5, 0, -2.3);
+    const doll = s.ragdoll(rig, { impulse: v(0, 0, -120), point: v(-1.5, 0.9, -2.3) });
+    let far = 0;
+    for (let i = 0; i < 180; i++) { s.step(); far = Math.min(far, crate.position(p).z); }
+    ok(far > -2.9, `crate thrown at 25 m/s got no further than z ${far.toFixed(2)}`);
+    ok(doll.at('hips', p).z > -3, `ragdoll's hips stay on this side: z ${p.z.toFixed(2)}`);
+  },
+
   'bodies: nothing tunnels at 20 to 120 m/s'(ok) {
     const rng = createRng(3), all = [], p = v(0, 0, 0);
     const s = createSimulation({

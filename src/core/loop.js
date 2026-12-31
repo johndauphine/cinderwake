@@ -109,9 +109,45 @@ export function bindResize(ctx) {
   const fit = () => {
     ctx.camera.aspect = innerWidth / innerHeight;
     ctx.camera.updateProjectionMatrix();
-    ctx.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5) * ctx.q.pixelRatio);
+    ctx.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5) * ctx.q.pixelRatio * (ctx.renderScale || 1));
     ctx.systems.render.setSize(innerWidth, innerHeight);
   };
   addEventListener('resize', fit);
   fit();
+  return fit;
+}
+
+/**
+ * Lowers the render resolution when frames stay slow, one step per 2 s window, and never raises it again
+ * in the same session, so the picture does not pump. ?stats shows the readout; ?fixed turns scaling off.
+ */
+export function watchPerformance(ctx, fit) {
+  const show = ctx.params.has('stats'), scale = !ctx.params.has('fixed');
+  let label = null, frames = 0, since = performance.now(), slow = 0;
+  if (show) {
+    label = document.createElement('div');
+    label.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);padding:4px 10px;background:#0b0f11cc;color:#d9d6c8;font:13px Consolas,monospace;pointer-events:none;z-index:60';
+    document.body.append(label);
+  }
+  ctx.renderScale = 1;
+  const tick = (now) => {
+    requestAnimationFrame(tick);
+    if (document.hidden) { frames = 0; since = now; return; }
+    frames++;
+    if (now - since < 2000) return;
+    const fps = (frames * 1000) / (now - since);
+    frames = 0; since = now;
+    slow = fps < 50 ? slow + 1 : 0;
+    // Two slow windows in a row, so that a single hitch does not cost image quality.
+    if (scale && slow >= 2 && ctx.renderScale > 0.6) {
+      ctx.renderScale = Math.max(0.6, ctx.renderScale * 0.86);
+      slow = 0;
+      fit();
+    }
+    if (label) {
+      const c = ctx.renderer.domElement, i = ctx.renderer.info.render;
+      label.textContent = `${fps.toFixed(0)} fps  ${ctx.gpu.name}  ${ctx.q.tier}  ${c.width}x${c.height}  ${i.calls} draws  ${(i.triangles / 1e6).toFixed(1)}M tris`;
+    }
+  };
+  requestAnimationFrame(tick);
 }

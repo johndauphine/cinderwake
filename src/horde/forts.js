@@ -259,7 +259,7 @@ export function createForts(ctx, host) {
   function sees(from, to) {
     _d.subVectors(to, from);
     const len = _d.length();
-    const h = S.physics.raycast?.(from, _d.divideScalar(len), len, 1);
+    const h = S.physics.raycast?.(from, _d.divideScalar(len), len, 16);   // MASK.WORLD_SHOT: sees through railings
     return !h || !!h.object?.fort || h.dist > len - 0.4;
   }
 

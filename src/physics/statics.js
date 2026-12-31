@@ -6,6 +6,9 @@
  *
  * Ramp: a box whose top face is tilted. `center` and `half` give its bounding box; the top is at full height at
  * local +Z and `rise` lower at local -Z (default: the full height, a pure wedge).
+ *
+ * Flags: `bullets: false` (railings, invisible bounds) blocks everything that moves but lets shots and sight through;
+ * `solid: false` is the reverse, seen by rays only. Other flags are carried along on hit.object and ignored here.
  */
 const N = 96, CELL = 2, ORIGIN = (N * CELL) / 2;
 const WIDE = 400;            // colliders covering more cells than this skip the grid and are always tested
@@ -23,7 +26,7 @@ let nextId = 1;
 function makeProxy(ref) {
   const { center, half } = ref, yaw = ref.yaw || 0;
   const p = {
-    id: nextId++, ref, stamp: 0, ramp: ref.type === 'ramp', surface: ref.surface || 'stone', solid: ref.solid !== false,
+    id: nextId++, ref, stamp: 0, ramp: ref.type === 'ramp', surface: ref.surface || 'stone', solid: ref.solid !== false, shots: ref.bullets !== false,
     cx: center.x, cy: center.y, cz: center.z, hx: half.x, hy: half.y, hz: half.z,
     c: Math.cos(yaw), s: Math.sin(yaw), rise: 0, tny: 1, tnz: 0,
     x0: 0, x1: 0, y0: center.y - half.y, y1: center.y + half.y, z0: 0, z1: 0,
@@ -150,12 +153,13 @@ export function createStatics() {
   const wide = [], byRef = new Map();
   let stamp = 0;
 
-  function rayList(list, ox, oy, oz, dx, dy, dz) {
+  function rayList(list, ox, oy, oz, dx, dy, dz, shot) {
     const hit = grid.hit;
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       if (p.stamp === stamp) continue;
       p.stamp = stamp;
+      if (shot && !p.shots) continue;
       const t = rayStatic(p, ox, oy, oz, dx, dy, dz, hit.t);
       if (t >= 0 && t < hit.t) { hit.t = t; hit.proxy = p; hit.nx = D.nx; hit.ny = D.ny; hit.nz = D.nz; }
     }
@@ -229,7 +233,7 @@ export function createStatics() {
      * Sweeps an upright capsule (a sphere when y0 === y1) along a unit direction. At each step the closest feature
      * gives a plane that separates the shapes, so advancing to that plane can never pass through anything.
      */
-    cast(x, y0, y1, z, r, dx, dy, dz, max) {
+    cast(x, y0, y1, z, r, dx, dy, dz, max, shot = false) {
       const hit = grid.hit;
       hit.proxy = null;
       hit.t = max;
@@ -242,6 +246,7 @@ export function createStatics() {
           Math.max(ax, bx) + e, y1 + Math.max(ay, by) + e, Math.max(az, bz) + e);
         for (let i = 0; i < n; i++) {
           const p = grid.found[i];
+          if (shot && !p.shots) continue;
           let t = 0;
           for (let k = 0; k < 32; k++) {
             const gap = segDist(p, x + dx * t, y0 + dy * t, y1 + dy * t, z + dz * t) - r;
@@ -263,13 +268,16 @@ export function createStatics() {
       return hit.proxy !== null;
     },
 
-    /** Nearest collider along a ray. Fills `hit` (point included) and returns true if there is one. */
-    ray(ox, oy, oz, dx, dy, dz, max) {
+    /**
+     * Nearest collider along a ray. Fills `hit` (point included) and returns true if there is one. With `shot` it
+     * passes through colliders flagged bullets: false.
+     */
+    ray(ox, oy, oz, dx, dy, dz, max, shot = false) {
       const hit = grid.hit;
       hit.proxy = null;
       hit.t = max;
       stamp++;
-      rayList(wide, ox, oy, oz, dx, dy, dz);
+      rayList(wide, ox, oy, oz, dx, dy, dz, shot);
       let ix = Math.floor((ox + ORIGIN) / CELL), iz = Math.floor((oz + ORIGIN) / CELL);
       const sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
       const tx = Math.abs(dx) > 1e-9 ? CELL / Math.abs(dx) : Infinity, tz = Math.abs(dz) > 1e-9 ? CELL / Math.abs(dz) : Infinity;
@@ -277,7 +285,7 @@ export function createStatics() {
       let nz = tz === Infinity ? Infinity : ((iz + (dz > 0 ? 1 : 0)) * CELL - ORIGIN - oz) / dz;
       for (let enter = 0; enter <= hit.t;) {
         const cx = ix < 0 ? 0 : ix >= N ? N - 1 : ix, cz = iz < 0 ? 0 : iz >= N ? N - 1 : iz;
-        rayList(cells[cz * N + cx], ox, oy, oz, dx, dy, dz);
+        rayList(cells[cz * N + cx], ox, oy, oz, dx, dy, dz, shot);
         if (nx < nz) { enter = nx; nx += tx; ix += sx; } else { enter = nz; nz += tz; iz += sz; }
         if (enter === Infinity) break;
       }

@@ -7,7 +7,11 @@ import { createRagdolls } from './ragdoll.js';
 import { createRopes } from './rope.js';
 import { createHitVolumes } from './hitvolumes.js';
 
-export const MASK = { WORLD: 1, ENEMY: 2, PLAYER: 4, DEBRIS: 8, ALL: 15 };
+/**
+ * WORLD is every collider. WORLD_SHOT is the world as a shot meets it: the same without colliders flagged
+ * bullets: false. SHOT is the mask for bullets: WORLD_SHOT, enemies, player and debris.
+ */
+export const MASK = { WORLD: 1, ENEMY: 2, PLAYER: 4, DEBRIS: 8, ALL: 15, WORLD_SHOT: 16, SHOT: 30 };
 export const STEP = 1 / 60;
 const GRAVITY = 13;        // a little over real: at this camera distance true gravity looks like floating
 
@@ -38,7 +42,6 @@ export function createSimulation({ colliders = [], gravity = GRAVITY } = {}) {
 
   /** Ray against loose bodies and ragdolls. Shares hit fields with the caller through `deb`. */
   const deb = { t: 0, nx: 0, ny: 0, nz: 0, object: null, part: null, surface: '' };
-  const box = { a, x: new THREE.Vector3(), y: new THREE.Vector3(), z: new THREE.Vector3() };
   function rayDebris(ox, oy, oz, dx, dy, dz, max, ignore) {
     deb.object = null; deb.t = max;
     const { P, U, H, RAD, BALL, order, handles } = bodies;
@@ -110,13 +113,17 @@ export function createSimulation({ colliders = [], gravity = GRAVITY } = {}) {
     /**
      * Nearest hit along a ray, or null. `dir` need not be unit length. `ignore` skips one owner (the shooter).
      * Pass `out` (an earlier result) to reuse it and avoid allocating.
+     *
+     * The default mask, ALL, stops at every collider, railings and invisible bounds included. For anything that is
+     * fired use MASK.SHOT, which passes through those. If a mask has both WORLD and WORLD_SHOT, WORLD wins. World hits
+     * report mask 1 either way.
      */
     raycast(origin, dir, max = 200, mask = MASK.ALL, ignore = null, out = null) {
       const l = Math.hypot(dir.x, dir.y, dir.z);
       if (!(l > 0)) return null;
       const ox = origin.x, oy = origin.y, oz = origin.z, dx = dir.x / l, dy = dir.y / l, dz = dir.z / l;
       let t = max, kind = 0;
-      if (mask & 1 && grid.ray(ox, oy, oz, dx, dy, dz, t)) { t = grid.hit.t; kind = 1; }
+      if (mask & 17 && grid.ray(ox, oy, oz, dx, dy, dz, t, !(mask & 1))) { t = grid.hit.t; kind = 1; }
       if (mask & 6 && hits.ray(ox, oy, oz, dx, dy, dz, t, mask, ignore)) { t = hits.hit.t; kind = 2; }
       if (mask & 8 && rayDebris(ox, oy, oz, dx, dy, dz, t, ignore)) { t = deb.t; kind = 3; }
       if (!kind) return null;
@@ -130,10 +137,13 @@ export function createSimulation({ colliders = [], gravity = GRAVITY } = {}) {
       return fill(out, x, y, z, h.nx, h.ny, h.nz, t, deb.surface, deb.object, deb.part, 8);
     },
 
-    /** Swept sphere against the world only. `dist` is how far the centre can go; `point` is the contact. */
-    sphereCast(origin, dir, radius, max = 100, out = null) {
+    /**
+     * Swept sphere against the world only. `dist` is how far the centre can go; `point` is the contact. Pass
+     * MASK.WORLD_SHOT as the mask to go through railings and invisible bounds.
+     */
+    sphereCast(origin, dir, radius, max = 100, out = null, mask = MASK.WORLD) {
       const l = Math.hypot(dir.x, dir.y, dir.z);
-      if (!(l > 0) || !grid.cast(origin.x, origin.y, origin.y, origin.z, radius, dir.x / l, dir.y / l, dir.z / l, max)) return null;
+      if (!(l > 0) || !grid.cast(origin.x, origin.y, origin.y, origin.z, radius, dir.x / l, dir.y / l, dir.z / l, max, !(mask & 1))) return null;
       const h = grid.hit;
       return fill(out, h.px, h.py, h.pz, h.nx, h.ny, h.nz, h.t, h.proxy.surface, h.proxy.ref, null, 1);
     },
@@ -166,10 +176,10 @@ export function createSimulation({ colliders = [], gravity = GRAVITY } = {}) {
       return out;
     },
 
-    /** True if no world collider lies between a point and (x, y, z). */
+    /** Line of sight: true if nothing that stops a shot lies between a point and (x, y, z). Railings do not count. */
     visible(from, x, y, z) {
       const dx = x - from.x, dy = y - from.y, dz = z - from.z, l = Math.hypot(dx, dy, dz);
-      return l < 0.05 || !grid.ray(from.x, from.y, from.z, dx / l, dy / l, dz / l, l - 0.04);
+      return l < 0.05 || !grid.ray(from.x, from.y, from.z, dx / l, dy / l, dz / l, l - 0.04, true);
     },
 
     registerHitVolumes: (owner, mask, volumes) => hits.register(owner, mask, volumes),
@@ -197,7 +207,8 @@ export function createSimulation({ colliders = [], gravity = GRAVITY } = {}) {
         const p = i * 3, x = P[p] - px, y = P[p + 1] - py, z = P[p + 2] - pz, d = Math.hypot(x, y, z) || 0.01;
         if (d - RAD[i] > radius) continue;
         let j = blast(P[p], P[p + 1], P[p + 2], Math.max(0, d - RAD[i])) * Math.min(1, 2.5 * RAD[i] * RAD[i]);
-        j = Math.min(j, 17 / IM[i]);
+        // True masses leave stone inert, so beyond 5 kg the push grows with the square root of the mass.
+        j = Math.min(j * Math.max(1, Math.sqrt(0.2 / IM[i])), 17 / IM[i]);
         if (j * IM[i] < 0.05) continue;
         // Upward bias throws rubble into view rather than along the floor.
         const up = 0.45, l = Math.hypot(x / d, y / d + up, z / d);
