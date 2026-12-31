@@ -2,15 +2,17 @@
  * Effects system. Everything lives in one group; a full fight costs about a dozen draw calls.
  *
  * Contract:   muzzle({pos, dir, weapon, scale}), tracer(a, b, {weapon, width, speed}), impact(p, n, surface, scale),
- *             explosion(p, {radius, kind}), shatter({pos, dir, count, scale, power, color, heat}), decal(p, n, kind, size, life),
+ *             explosion(p, {radius, kind: 'debris' | 'heat'}), shatter({pos, dir, count, scale, power, color, heat}), decal(p, n, kind, size, life),
  *             ember({pos, count, speed, spread})
  * Also:       coreBurst(p, {scale}), slag(p, n, size), melee({pos, dir}), ventClean({pos, dir}), footstep(p, {dry, strength}),
  *             spawn({kind, pos, dir, from}), light(p, color, peak, range, hold, decay)
- * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, steam, slag, embers, fire, drip, sluice, spray, haze:
+ * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, steam, slag, embers, fire, drip, spray, haze:
  *             move pos/dir, toggle `on`, scale `level`, call release(). veil() for the Lantern: pos, radius, strength, hit(p).
+ * Gates:      waterfall({pos, yaw, w, h}), furnace({pos, yaw, w, h, front, back}): standing meshes, built once at load.
+ *             In the arena they are placed from the level layout.
  * Arena:      world.emitters and world.roofAt are picked up automatically; clear() leaves those sources running.
  * Weather:    rain(amount 0..1), setCover(roof(x, z) => height | null, floor(x, z) => height)
- * Surfaces:   stone, metal, ceramic, water, wood, core. Weapons: tidebreaker, hullgate, longshore, potter, turret.
+ * Surfaces:   stone, metal, ceramic, water, wood, core. Weapons: tidebreaker, hullgate, deepline, potter, turret.
  */
 import * as THREE from 'three';
 import { bakeAtlas } from './atlas.js';
@@ -22,6 +24,8 @@ import { Rain } from './rain.js';
 import { VeilPool } from './veil.js';
 import { EmitterPool } from './emitters.js';
 import { createEffects } from './effects.js';
+import { Gates } from './gates.js';
+import { GATES, WALL, onWall } from '../world/layout.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _size = new THREE.Vector2();
 const NONE = Object.freeze({});
@@ -40,6 +44,7 @@ export async function create(ctx) {
   const lights = new LightPool(group);
   const rain = new Rain(core, atlas, rng, group, scale);
   const veils = new VeilPool(core, atlas, group);
+  const gates = new Gates(core, atlas, group, ctx.q.tier);
   const floorAt = (x, z) => ctx.systems.world?.heightAt?.(x, z) ?? 0;
   const fx = createEffects({ camera: ctx.camera, core, debris, decals, lights, rng, floorAt, scale });
   const emitters = new EmitterPool(fx.STREAMS, lights, scale);
@@ -123,6 +128,8 @@ export async function create(ctx) {
     light(p, color, peak, range = 8, hold = 0.03, decay = 0.1) { lights.flash(p.x, p.y, p.z, color, peak, range, hold, decay); },
     emitter(kind, o = NONE) { return emitters.acquire(kind, o); },
     veil() { return veils.acquire(); },
+    waterfall(o) { return gates.water(o); },
+    furnace(o) { return gates.fire(o); },
     rain(amount) { rain.target = amount; },
     setCover(roof, floor = floorAt) { rain.setCover(roof, floor); },
     get stats() { return { particles: core.drawn, live: core.count, capacity: core.cap }; },
@@ -148,8 +155,10 @@ export async function create(ctx) {
       const hit = cast.raycast(_v.set(x, floorAt(x, z) + 2.6, z), up, 30, 1);
       return hit ? (hit.point ? hit.point.y : 9) : null;
     } : null);
+    gates.adopt(world, GATES, WALL, onWall);
     const KIND = { ember: 'embers' };
     for (const s of world.emitters || []) {
+      if (gates.covers(s)) continue;
       const e = emitters.acquire(KIND[s.kind] || s.kind, s);
       if (e) e.keep = true;
     }

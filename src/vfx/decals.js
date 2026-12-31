@@ -97,11 +97,13 @@ export class DecalPool {
 
   add(x, y, z, nx, ny, nz, kind, size, life = 25, strength = 1, depth = 0.12) {
     const spec = DECAL[kind] || DECAL.stone, a = this.buf.array, R = this.rng;
-    // A caller may report the hit and ask for its mark separately; the second request replaces the first.
+    // A caller may report the hit and ask for its mark separately; the second request replaces the first
+    // but never shrinks it.
     const prev = ((this.head + this.cap - 1) % this.cap) * STRIDE;
     const again = a[prev + 8] === Math.fround(this.now) && Math.abs(a[prev] - x) + Math.abs(a[prev + 1] - y) + Math.abs(a[prev + 2] - z) < 0.02;
     const i = again ? prev / STRIDE : this.head;
     if (!again) this.head = (i + 1) % this.cap;
+    if (again) { size = Math.max(size, a[prev + 3]); life = Math.max(life, a[prev + 9]); }
     let o = i * STRIDE;
     a[o++] = x; a[o++] = y; a[o++] = z; a[o++] = size;
     a[o++] = nx; a[o++] = ny; a[o++] = nz; a[o++] = depth;

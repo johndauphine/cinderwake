@@ -204,7 +204,7 @@ export function createFx(ctx, group, kit, f, props, out) {
         heat *= 1.0 - joint * 0.45;
       }
       heat = max(heat, 0.05);
-      vec3 c = vec3(1.0, 0.2, 0.028) * pow(heat, 2.3) * 2.6 + vec3(0.9, 0.62, 0.22) * pow(max(heat - 0.6, 0.0), 2.0) * 4.2;
+      vec3 c = vec3(1.0, 0.2, 0.028) * pow(heat, 2.3) * 1.35 + vec3(0.9, 0.62, 0.22) * pow(max(heat - 0.6, 0.0), 2.0) * 2.4;
       gl_FragColor = vec4(c, 1.0); ${OUT} }`, { set: { transparent: false, depthWrite: true } });
   // Opaque to the haze pass, which would otherwise wash it out as open sky.
   brick.userData.cwPrepass = true;

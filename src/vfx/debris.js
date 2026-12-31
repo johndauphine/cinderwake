@@ -6,8 +6,11 @@
 import * as THREE from 'three';
 import { RAMP } from './glsl.js';
 
+const STRIDE = 21;
+
 const MOTION = /* glsl */`
 attribute vec4 dPos, dVel, dSpin, dShape, dTint;
+attribute float dCool;
 attribute vec3 aSurf;             // glaze, bevel wear, random
 uniform float uTime;
 varying vec3 vSurf; varying vec4 vHot; varying vec3 vObj;
@@ -64,7 +67,7 @@ function patch(material, uniforms) {
       .replace('#include <begin_vertex>', /* glsl */`
         vec3 transformed = dCentre + dRot * (position * dScale);
         vSurf = aSurf; vObj = position * dShape.x + dShape.w;
-        vHot = vec4(dTint.rgb, dTint.w * exp(-1.5 * (uTime - dPos.w)));`);
+        vHot = vec4(dTint.rgb, dTint.w * exp(-dCool * max(uTime - dPos.w, 0.0)));`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${SURFACE_PARS}`)
       .replace('#include <color_fragment>', /* glsl */`
@@ -77,7 +80,9 @@ function patch(material, uniforms) {
       .replace('#include <roughnessmap_fragment>', /* glsl */`
         float roughnessFactor = vSurf.x > 0.5 ? 0.14 + 0.16 * blot + 0.4 * (1.0 - net) : roughness * (0.72 + 0.4 * grit);`)
       .replace('#include <emissivemap_fragment>', /* glsl */`
-        totalEmissiveRadiance += heatColor(vHot.w * (vSurf.x > 0.5 ? (1.0 - net) * 0.85 : vSurf.x > 0.1 ? 0.35 + 0.9 * blot : mix(0.10 + 0.35 * blot * blot, 1.15, vSurf.y))) * step(0.01, vHot.w);`);
+        totalEmissiveRadiance += heatColor(vHot.w * (vSurf.x > 0.5 ? (1.0 - net) * 0.45 * smoothstep(0.55, 0.85, vn(vObj * 13.0))
+          : vSurf.x > 0.1 ? 0.12 + 1.05 * pow(1.0 - abs(vn(vObj * 22.0) * 2.0 - 1.0), 3.0) * (0.5 + 0.7 * grit)
+          : mix(0.05 + 0.75 * blot * blot, 1.2 * smoothstep(0.38, 0.82, vn(vObj * 26.0) * 0.7 + grit * 0.3), vSurf.y))) * step(0.01, vHot.w);`);
   };
   material.customProgramCacheKey = () => 'vfx-debris';
   return material;
@@ -156,18 +161,33 @@ function chunkGeo(rng, sy, sx = 1, sz = 1) {
   return slab(pts, sy, 0.2, warp, { top: s, bottom: s, rim: s }).toNonIndexed();
 }
 
-const KINDS = ['shardA', 'shardB', 'shardC', 'stone', 'splinter', 'scrap'];
+/** Cooled slag: a low, lumpy dome. */
+function lumpGeo(rng) {
+  const g = new THREE.IcosahedronGeometry(0.5, 3), p = g.attributes.position, tag = new Float32Array(p.count * 3), k = [rng() * 6, rng() * 6, rng() * 6];
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const s = 1 + 0.22 * Math.sin(x * 9 + k[0]) * Math.sin(z * 8 + k[1]) + 0.12 * Math.sin(y * 13 + x * 11 + k[2]);
+    p.setXYZ(i, x * s * 1.15, y * s * 0.42, z * s * 0.9); tag[i * 3] = 0.25;
+  }
+  g.setAttribute('aSurf', new THREE.BufferAttribute(tag, 3));
+  // The triangles share no vertices, so computed normals would facet it; a dome's own normal is smooth.
+  const N = g.attributes.normal, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) { v.set(p.getX(i) / 1.3, p.getY(i) / 0.18, p.getZ(i) / 0.8).normalize(); N.setXYZ(i, v.x, v.y, v.z); }
+  return g;
+}
+
+const KINDS = ['shardA', 'shardB', 'shardC', 'stone', 'splinter', 'scrap', 'lump'];
 
 export class Debris {
   constructor(rng, group, scale) {
     this.rng = rng;
     this.uniforms = { uTime: { value: 0 } };
     this.sets = {};
-    this.D = { kind: 'stone', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, delay: 0, life: 5, size: 0.1, floor: 0, bounce: 0.35, spin: 12, r: 0.3, g: 0.3, b: 0.3, heat: 0 };
+    this.D = { kind: 'stone', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, delay: 0, life: 5, size: 0.1, floor: 0, bounce: 0.35, spin: 12, r: 0.3, g: 0.3, b: 0.3, heat: 0, cool: 3.4 };
     const g = rng.fork ? rng.fork(5) : rng;
     const geos = {
       shardA: shardGeo(g, 6, 0.75), shardB: shardGeo(g, 8, 0.6), shardC: shardGeo(g, 5, 1.1),
-      stone: chunkGeo(g, 0.62), splinter: chunkGeo(g, 0.07, 0.16, 1.6), scrap: chunkGeo(g, 0.10, 1.0, 0.6),
+      stone: chunkGeo(g, 0.62), splinter: chunkGeo(g, 0.07, 0.16, 1.6), scrap: chunkGeo(g, 0.10, 1.0, 0.6), lump: lumpGeo(g),
     };
     geos.stone.computeVertexNormals(); geos.splinter.computeVertexNormals(); geos.scrap.computeVertexNormals();
     const mats = {
@@ -180,10 +200,11 @@ export class Debris {
       const src = geos[kind], geo = new THREE.InstancedBufferGeometry();
       geo.index = src.index;
       for (const n of ['position', 'normal', 'aSurf']) geo.setAttribute(n, src.attributes[n]);
-      const buf = new THREE.InstancedInterleavedBuffer(new Float32Array(cap * 20).fill(-1e4), 20, 1);
+      const buf = new THREE.InstancedInterleavedBuffer(new Float32Array(cap * STRIDE).fill(-1e4), STRIDE, 1);
       buf.setUsage(THREE.DynamicDrawUsage);
       ['dPos', 'dVel', 'dSpin', 'dShape', 'dTint'].forEach((n, i) => geo.setAttribute(n, new THREE.InterleavedBufferAttribute(buf, 4, i * 4)));
-      for (let i = 0; i < cap; i++) buf.array[i * 20 + 7] = 0.001;
+      geo.setAttribute('dCool', new THREE.InterleavedBufferAttribute(buf, 1, 20));
+      for (let i = 0; i < cap; i++) buf.array[i * STRIDE + 7] = 0.001;
       geo.instanceCount = 1;
       const mesh = new THREE.Mesh(geo, kind === 'scrap' ? mats.metal : mats.ceramic);
       mesh.name = `vfx-${kind}`;
@@ -197,7 +218,7 @@ export class Debris {
 
   begin(kind) {
     const D = this.D;
-    D.kind = kind; D.delay = 0; D.life = 5; D.size = 0.1; D.floor = 0; D.bounce = 0.35; D.spin = 12; D.heat = 0;
+    D.kind = kind; D.delay = 0; D.life = 5; D.size = 0.1; D.floor = 0; D.bounce = 0.35; D.spin = 12; D.heat = 0; D.cool = 3.4;
     D.r = D.g = D.b = 0.3; D.vx = D.vy = D.vz = 0;
     return D;
   }
@@ -205,12 +226,12 @@ export class Debris {
   emit() {
     const D = this.D, s = this.sets[D.kind], a = s.buf.array, i = s.head, R = this.rng;
     s.head = (i + 1) % s.cap;
-    let o = i * 20;
+    let o = i * STRIDE;
     a[o++] = D.x; a[o++] = D.y; a[o++] = D.z; a[o++] = this.now + D.delay;
     a[o++] = D.vx; a[o++] = D.vy; a[o++] = D.vz; a[o++] = D.life;
     a[o++] = R() - 0.5; a[o++] = (R() - 0.5) * 0.5; a[o++] = R() - 0.5; a[o++] = D.spin * (0.5 + R());
     a[o++] = D.size; a[o++] = D.floor + D.size * 0.05; a[o++] = D.bounce; a[o++] = R() * 6.28;
-    a[o++] = D.r; a[o++] = D.g; a[o++] = D.b; a[o++] = D.heat;
+    a[o++] = D.r; a[o++] = D.g; a[o++] = D.b; a[o++] = D.heat; a[o++] = D.cool;
     if (i < s.dirtyLo) s.dirtyLo = i;
     if (i > s.dirtyHi) s.dirtyHi = i;
     if (s.geo.instanceCount < i + 1) s.geo.instanceCount = i + 1;
@@ -225,7 +246,7 @@ export class Debris {
       // Nothing alive: shrink back to a single dead instance so the mesh stays compiled but costs nothing.
       if (now > s.until && s.head) { s.head = 0; s.geo.instanceCount = 1; }
       if (s.dirtyHi < 0) continue;
-      s.range.start = s.dirtyLo * 20; s.range.count = (s.dirtyHi - s.dirtyLo + 1) * 20;
+      s.range.start = s.dirtyLo * STRIDE; s.range.count = (s.dirtyHi - s.dirtyLo + 1) * STRIDE;
       if (!s.buf.updateRanges.length) s.buf.updateRanges.push(s.range);
       s.buf.needsUpdate = true;
       s.dirtyLo = Infinity; s.dirtyHi = -1;
@@ -235,7 +256,7 @@ export class Debris {
   clear() {
     for (const kind of KINDS) {
       const s = this.sets[kind];
-      for (let i = 0; i < s.cap; i++) s.buf.array[i * 20 + 7] = 0.001;
+      for (let i = 0; i < s.cap; i++) s.buf.array[i * STRIDE + 7] = 0.001;
       s.dirtyLo = 0; s.dirtyHi = s.cap - 1; s.until = 0;
     }
   }

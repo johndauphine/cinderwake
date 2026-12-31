@@ -2,6 +2,9 @@
  * Particle core. Spawn data is written once; the vertex shader evaluates motion (drag, gravity, bounces, curl drift)
  * from age. Every frame the CPU depth-sorts the live records with a counting sort and uploads them compacted, so
  * smoke, fire, sparks and water share ONE premultiplied draw call and still layer correctly.
+ *
+ * Gas sprites must never read as separate balls: they stretch along their motion, and all are torn by the same noise
+ * field in world space, so neighbours share holes and edges and look like one cloud.
  */
 import * as THREE from 'three';
 import { RAMP, sceneBridge } from './glsl.js';
@@ -11,11 +14,23 @@ const STRIDE = 36;
 const BINS = 1024;
 export const MAX_GLOWS = 10;
 
-/** Billboard modes. AXIS and PLANE treat velocity as a direction and do not move. */
+/** Billboard modes. AXIS and PLANE treat velocity as a direction and do not move. For FACE, `stretch` is pull along motion. */
 export const FACE = 0, STREAK = 1, AXIS = 2, PLANE = 3;
+
+/** How a sprite layer is torn. x = strength, y = where the round window starts (over 1 = none, for rooted jets). */
+const within = (s) => `(l >= ${s.base}.0 && l < ${s.base + s.count}.0)`;
+const GAS = /* glsl */`
+vec2 gasKind(float l){
+  if (${within(SPRITE.billow)} || ${within(SPRITE.billowB)}) return vec2(0.86, 0.58);
+  if ${within(SPRITE.dust)} return vec2(0.62, 0.60);
+  if ${within(SPRITE.wisp)} return vec2(0.70, 0.40);
+  if ${within(SPRITE.jet)} return vec2(0.60, 2.0);
+  return vec2(0.0, 2.0);
+}`;
 
 const vert = (bridge) => /* glsl */`
 ${bridge.vertex}
+${GAS}
 attribute vec4 iPos, iVel, iSize, iPhys, iCol, iFrame, iMisc, iFade, iExt;
 uniform float uTime;
 uniform vec3 uSunDir, uSunCol, uSky, uGround;
@@ -28,6 +43,8 @@ flat varying vec4 vFrame;   // layer a, layer b, mix, heat
 flat varying vec4 vTint;    // rgb, coverage
 flat varying vec3 vFx;      // emission gain, erosion, soft distance
 flat varying vec4 vFog;
+flat varying vec2 vTear;    // strength, window start
+varying vec3 vGas;
 varying float vViewZ;
 
 vec3 drift(vec3 p){
@@ -92,7 +109,13 @@ void main(){
   if (mode < 0.5) {
     vec3 r0 = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), u0 = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
     R = r0 * cos(a) + u0 * sin(a); U = u0 * cos(a) - r0 * sin(a);
-    wp = centre + (R * c.x + U * c.y) * size;
+    vec3 off = (R * c.x + U * c.y) * size; float sp = length(iVel.xyz);
+    if (iFrame.w > 1.0 && sp > 0.01) {
+      // Pulled out along the motion on the view plane: most while fast, and never quite round again.
+      vec3 d = iVel.xyz / sp; d -= toCam * dot(d, toCam);
+      off += d * dot(off, d) * (iFrame.w - 1.0) * clamp(sp * exp(-iPhys.x * t) * 0.09 / size, 0.4, 1.0);
+    }
+    wp = centre + off;
   } else if (mode < 2.5) {
     R = cross(dir, toCam); float rl = length(R);
     R = rl > 0.02 ? R / rl : normalize(cross(vec3(0.0, 1.0, 0.01), toCam));
@@ -121,6 +144,10 @@ void main(){
   fade *= endOn;
   vTint = vec4(iCol.rgb, iCol.a * fade * dim);
   vFx = vec3(iExt.z * fade * dim, iFade.w * u, iFade.z);
+  vec2 gas = gasKind(iFrame.x);
+  vTear = vec2(gas.x * mix(0.45, 1.0, smoothstep(0.0, 0.6, u)), gas.y);
+  // Octave steps of the size, so everything thrown by one burst is torn by the same field.
+  vGas = wp * 0.62 / exp2(floor(log2(max(iSize.y, 0.05)) + 0.5)) - vec3(0.0, uTime * 0.10, 0.0);
 
   // Three taps through the puff give a soft shadow edge instead of a switch.
   float shade = iMisc.w;
@@ -155,6 +182,7 @@ void main(){
 
 const frag = (bridge) => /* glsl */`
 uniform sampler2DArray uA, uB;
+uniform highp sampler3D uNoise;
 ${bridge.fragment}
 ${RAMP}
 varying vec2 vUv;
@@ -162,6 +190,8 @@ flat varying vec3 vL0, vL1, vL2, vL3, vL4, vL5;
 flat varying vec4 vFrame, vTint;
 flat varying vec3 vFx;
 flat varying vec4 vFog;
+flat varying vec2 vTear;
+varying vec3 vGas;
 varying float vViewZ;
 void main(){
   vec4 a = texture(uA, vec3(vUv, vFrame.x)), b = texture(uB, vec3(vUv, vFrame.x));
@@ -170,10 +200,19 @@ void main(){
     b = mix(b, texture(uB, vec3(vUv, vFrame.y)), vFrame.z);
   }
   float cover = clamp((b.a - vFx.y) / max(1.0 - vFx.y, 0.05), 0.0, 1.0);
+  float hot = b.b, tone = 1.0;
+  if (vTear.x > 0.0 && cover + hot > 0.004) {
+    vec4 n = texture(uNoise, vGas);
+    float left = 1.0 - vTear.x * smoothstep(0.66, 0.34, n.r * 0.55 + n.b * 0.45);
+    // A ragged window: neither the ball nor the card it is drawn on may show its edge.
+    if (vTear.y < 1.0) left *= smoothstep(1.02, vTear.y, length(vUv * 2.0 - 1.0) + (n.b - 0.5) * 0.8);
+    cover = clamp(cover - (1.0 - left) * mix(1.0, 0.55, cover), 0.0, 1.0) * mix(left, 1.0, 0.3);
+    hot *= mix(left, 1.0, 0.25); tone = 0.70 + 0.62 * n.g;
+  }
   float soft = softness(vViewZ, vFx.z);
   vec3 lit = vL0 * a.r + vL1 * a.g + vL2 * a.b + vL3 * a.a + vL4 * b.r + vL5 * b.g;
   float alpha = cover * vTint.a * soft;
-  vec3 col = lit * vTint.rgb * alpha + heatColor(b.b * vFrame.w) * vFx.x * soft;
+  vec3 col = lit * tone * vTint.rgb * alpha + heatColor(hot * vFrame.w) * vFx.x * soft;
   if (alpha + col.r < 0.0015) discard;
   gl_FragColor = vec4(col * vFog.a + vFog.rgb * alpha, alpha);
   #include <tonemapping_fragment>
@@ -215,7 +254,7 @@ export class ParticleCore {
     this.range = { start: 0, count: 0 };   // reused: addUpdateRange would allocate
 
     this.uniforms = {
-      uA: { value: atlas.a }, uB: { value: atlas.b }, uTime: { value: 0 },
+      uA: { value: atlas.a }, uB: { value: atlas.b }, uNoise: { value: atlas.noise }, uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.4, 0.5, 0.6).normalize() }, uSunCol: { value: new THREE.Color(1, 0.82, 0.66) },
       uSky: { value: new THREE.Color(0.20, 0.29, 0.33) }, uGround: { value: new THREE.Color(0.055, 0.06, 0.06) },
       uRes: { value: new THREE.Vector2(1920, 1080) },

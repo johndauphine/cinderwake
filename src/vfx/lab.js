@@ -1,11 +1,12 @@
-﻿/**
+/**
  * Effects bench: lab.html?sys=vfx&view=<name>[&t=<seconds>]
  * With t the effect is fired, stepped to that age at 60 Hz and frozen. Without it, it repeats in real time.
  *
- *   muzzle  muzzleside  hullgate  longshore  potter  tracer
+ *   muzzle  muzzleside  hullgate  deepline  potter  tracer
  *   stone  metal  ceramic  water  wood  core  decals
- *   explosion  explosionwide  trails  debris  shatter  coreburst  slag  melee  ventclean
+ *   explosion  explosionwide  trails  debris  flare  shatter  coreburst  slag  melee  ventclean
  *   gout  goutside  steam  fire  drip  veil  footstep  sluice  gantry  kiln
+ *   waterfall  furnace   the standing gate effects
  *   rain  ambient  heavy     (stress; `heavy` keeps a full fight going)
  *   atlas   the sprite sheets themselves (&page=0..7)
  *
@@ -38,12 +39,14 @@ export async function lab(ctx, api) {
   const hit = (s, n = 1) => () => { for (let i = 0; i < n; i++) api.impact(V(WALL[s] + (i ? rng.range(-0.7, 0.7) : 0), 1.3 + (i ? rng.range(-0.7, 0.7) : 0), -1.85), OUT, s); };
   const stream = (kind, o) => () => { api.emitter(kind, o); };
   let mover = null;
+  const built = {};
+  const standing = (name, make) => { (built[name] ||= make()).visible = true; };
 
   const VIEWS = {
     muzzle: { cam: [[-1.5, 1.75, 2.6], [0.5, 1.3, 0.3], 50], go: () => fire('tidebreaker', V(0.55, 0, -1).normalize()), every: 0.1 },
     muzzleside: { cam: [[0.3, 1.45, 2.9], [0.3, 1.35, 0], 40], go: () => fire('tidebreaker'), every: 0.1 },
     hullgate: { cam: [[0.3, 1.55, 3.6], [0.5, 1.35, 0], 42], go: () => fire('hullgate'), every: 1 },
-    longshore: { cam: [[-1.6, 1.8, 3.6], [1.2, 1.3, -0.4], 50], go: () => { fire('longshore', V(0.8, 0, -0.6)); api.tracer(gun, V(24.8, 1.35, -17.8), { weapon: 'longshore' }); }, every: 1.6 },
+    deepline: { cam: [[-1.6, 1.8, 3.6], [1.2, 1.3, -0.4], 50], go: () => { fire('deepline', V(0.8, 0, -0.6)); api.tracer(gun, V(24.8, 1.35, -17.8), { weapon: 'deepline' }); }, every: 1.6 },
     potter: { cam: [[2.6, 1.5, 2.8], [0, 1.35, 0.8], 45], go: () => fire('potter', V(0.9, 0, 0.44)), every: 0.4 },
     tracer: { cam: [[-0.6, 1.7, 4.2], [1, 1.4, -3], 60], go: () => { api.tracer(V(0.4, 1.4, 2.6), V(1.4, 1.5, -16)); api.tracer(V(3.6, 1.7, -14), V(-1, 1.5, 3), { weapon: 'potter' }); }, every: 0.2 },
     stone: { cam: [[-2.1, 1.5, -0.2], [-3, 1.25, -1.9], 45], go: hit('stone'), every: 1.2 },
@@ -57,6 +60,7 @@ export async function lab(ctx, api) {
     explosionwide: { cam: [[-7, 2.2, 14], [0, 2, 0.4], 58], go: () => api.explosion(V(0, 0.2, 0.8), { radius: 4.5 }), every: 4 },
     trails: { cam: [[0, 1.0, 7], [0, 2.3, 0.4], 60], go: () => api.explosion(V(0, 0.2, 0.8), { radius: 4.5 }), every: 4 },
     debris: { cam: [[1.8, 1.6, 5.4], [0, 0.8, 0.4], 50], go: () => api.explosion(V(0, 0.3, 0.8), { radius: 1.8, kind: 'debris' }), every: 3 },
+    flare: { cam: [[1.8, 1.6, 5.4], [0, 0.8, 0.4], 50], go: () => api.explosion(V(0, 0.1, 0.8), { radius: 3, kind: 'heat' }), every: 2 },
     shatter: { cam: [[1.2, 1.5, 3.4], [0, 0.8, 0.4], 48], go: () => api.shatter({ pos: V(0, 1.3, 0.4), dir: V(0.3, 0.2, 1), count: 18, color: rng() < 0.4 ? 'celadon' : 'white' }), every: 2.4 },
     coreburst: { cam: [[1.4, 1.6, 4.6], [0, 1.0, 0.4], 50], go: () => api.coreBurst(V(0, 1.2, 0.4), { scale: 1 }), every: 3 },
     slag: { cam: [[0.7, 1.0, 2.4], [0, 0.3, 0.4], 48], go: stream('slag', { pos: V(0, 2.2, 0.4), radius: 0.25, rate: 2 }), stream: true },
@@ -69,7 +73,11 @@ export async function lab(ctx, api) {
     drip: { cam: [[0.4, 0.6, 4.6], [0, 0.35, 3.2], 38], go: stream('drip', { pos: V(0, 1.6, 3.2), radius: 0.35, rate: 3 }), stream: true },
     veil: { cam: [[0.6, 1.6, 4.4], [0, 1.2, 0], 45], stream: true, go: () => { mover = api.veil(); mover.pos.set(0, 1.1, 0.2); mover.radius.set(0.85, 1.25, 0.85); } },
     footstep: { cam: [[0.6, 0.75, 4.7], [0, 0.12, 3.2], 38], go: () => api.footstep(V(0, 0.02, 3.2), {}), every: 0.5 },
-    sluice: { cam: [[4.2, 1.8, 5], [0, 1, -1], 56], go: () => { api.spawn({ kind: 'sluice', pos: V(0, 0, -1.6), dir: OUT }); api.emitter('sluice', { pos: V(0, 2.2, -1.8), dir: OUT, radius: 1.3 }); }, every: 3 },
+    sluice: { cam: [[4.2, 1.8, 5], [0, 1, -1], 56], go: () => { VIEWS.waterfall.go(); api.spawn({ kind: 'sluice', pos: V(0, 0, 0.8), dir: OUT }); }, every: 3 },
+    waterfall: { cam: [[1.6, 1.7, 6], [0, 1.1, 0], 48], stream: true, go: () => {
+      standing('water', () => api.waterfall({ pos: V(0, 0, 0.6), w: 3.4, h: 2.8 })); api.emitter('spray', { pos: V(0, 0.13, 1.6), dir: OUT, radius: 1.6 });
+    } },
+    furnace: { cam: [[1.4, 1.7, 5.4], [0, 1.4, 0], 48], stream: true, go: () => standing('fire', () => api.furnace({ pos: V(0, 0, 0.8), w: 3.4, h: 3.3, front: 0.4, back: -2.2 })) },
     gantry: { cam: [[2, 1.7, 5.4], [0, 1, 0.4], 56], go: () => api.spawn({ kind: 'gantry', pos: V(0, 0, 0.6), dir: OUT, from: V(0, 5, 0.6) }), every: 2.4 },
     kiln: { cam: [[3.2, 1.8, 6], [0, 1.3, -0.6], 56], go: () => api.spawn({ kind: 'kiln', pos: V(0, 0, -1.6), dir: OUT }), every: 3 },
     rain: { cam: [[0.8, 1.7, 6.4], [0, 1.2, -3], 62], go: () => api.rain(1), stream: true },
@@ -77,7 +85,7 @@ export async function lab(ctx, api) {
       api.rain(0.8);
       api.emitter('fire', { pos: V(-3.4, 0.1, 0.8), radius: 0.5, level: 1.3 }); api.emitter('embers', { pos: V(-3.4, 0.6, 0.8), radius: 0.8 });
       api.emitter('steam', { pos: V(3.8, 0.4, -1), dir: V(-0.3, 1, 0.3) }); api.emitter('drip', { pos: V(1, 3, 3.2), radius: 1 });
-      api.emitter('sluice', { pos: V(0, 2.2, -1.8), dir: OUT, radius: 0.8 }); api.emitter('haze', { pos: V(0, 0, 0), radius: 10 });
+      api.emitter('spray', { pos: V(0, 0.15, -1), dir: OUT, radius: 0.8 }); api.emitter('haze', { pos: V(0, 0, 0), radius: 10 });
     } },
     heavy: { cam: [[2.4, 1.8, 10], [0, 1.5, -2], 62], stream: true, go: () => { VIEWS.ambient.go(); api.emitter('gout', { pos: V(-5, 1.4, -0.5), dir: V(1, -0.05, 0.25) }); battle = 1; } },
     atlas: { cam: [[0, 1.5, 6], [0, 1.5, 0], 45], go: () => {} },
@@ -107,6 +115,7 @@ export async function lab(ctx, api) {
   function stage(name, t) {
     view = VIEWS[name] ? name : 'explosion';
     battle = 0; mover = null; api.rain(0); api.clear();
+    for (const k in built) built[k].visible = false;
     setCamera(VIEWS[view].cam);
     VIEWS[view].go();
     since = 0;

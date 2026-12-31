@@ -21,7 +21,7 @@ const VOLUMES = [['billow', 0, 24, 3], ['billowB', 0, 24, 11], ['wisp', 1, 16, 5
   ['dust', 4, 16, 13], ['splash', 5, 12, 17]];
 const SHAPES = [
   ['glow', 0, 1], ['spark', 1, 1], ['ember', 2, 1], ['star', 3, 4], ['side', 4, 4], ['ring', 5, 1], ['drop', 6, 2],
-  ['streak', 7, 1], ['ripple', 9, 1], ['chip', 10, 4], ['sheet', 11, 2], ['slag', 12, 2], ['tracer', 13, 1],
+  ['streak', 7, 1], ['ripple', 9, 1], ['chip', 10, 4], ['sheet', 11, 2], ['slag', 12, 4], ['tracer', 13, 1], ['melt', 14, 2], ['pool', 15, 1],
 ];
 let layers = 0;
 for (const [name, , n] of [...VOLUMES, ...SHAPES]) { SPRITE[name] = { base: layers, count: n }; layers += n; }
@@ -77,7 +77,7 @@ vec2 billow(vec3 p, bool dusty){
   vec3 q = p * (0.62 - 0.16 * open) + off;
   vec4 n = texture(uNoise, q), m = texture(uNoise, q * 2.3 + n.rgb * 0.10 + 0.31);
   float crease = 1.0 - n.g;
-  d -= (n.g - 0.46) * 0.40 + (m.g - 0.45) * 0.15 + (m.a - 0.45) * 0.055;
+  d -= (n.g - 0.46) * 0.42 + (n.r - 0.5) * 0.30 + (m.g - 0.45) * 0.17 + (m.b - 0.5) * 0.10 + (m.a - 0.45) * 0.055;
   float edge = dusty ? mix(0.40, 0.62, uT) : mix(0.045, 0.20, uT);
   float rho = smoothstep(dusty ? 0.06 : 0.0, -edge, d);
   // Dust is a cloud of grains, not a skin: no hard outline, uneven all the way through.
@@ -88,8 +88,9 @@ vec2 billow(vec3 p, bool dusty){
   float cool = uT * 2.4;
   float heat = smoothstep(-0.10 + cool * 0.1, -0.34, d - (crease - 0.5) * 0.34);
   // Cool skin over hot creases: that contrast is what makes a fireball look dense.
-  float vein = smoothstep(0.50, 0.80, crease);
-  heat = mix(0.20 + 0.80 * vein, heat * (0.12 + 0.95 * vein), clamp(cool, 0.0, 1.0));
+  // Folded ridges break the creases up; lumps alone would leave dark round cells.
+  float fold = 1.0 - abs(m.b * 2.0 - 1.0) * 1.8, vein = smoothstep(0.42, 0.76, crease * 0.45 + fold * 0.30 + n.b * 0.28);
+  heat = mix(0.62 + 0.38 * vein, heat * (0.12 + 0.95 * vein), clamp(cool, 0.0, 1.0));
   return vec2(rho, heat);
 }
 
@@ -109,9 +110,10 @@ vec2 flame(vec3 p){
   vec3 warp = (texture(uNoise, s * vec3(1.0, 1.0, 1.0)).rgb - 0.5);
   vec4 n = texture(uNoise, vec3(p.x * 0.9, p.y * 0.45 - uT, p.z * 0.9) + warp * 0.22 + 0.37);
   vec2 c = p.xz + warp.xz * 0.95 * y;
-  float R = 0.46 * smoothstep(0.0, 0.26, y) * pow(max(1.0 - y, 0.0), 0.62) + 0.03;
+  // Widest at the foot: a flame stands on its fuel, it does not hang from a point.
+  float R = 0.52 * mix(0.86, 1.0, smoothstep(0.0, 0.18, y)) * pow(max(1.0 - y, 0.0), 0.72) + 0.03;
   float d = length(c) - R - (n.g - 0.52) * 0.62 * (0.25 + y) - (n.a - 0.45) * 0.10;
-  float rho = smoothstep(0.02, -0.13, d) * smoothstep(0.0, 0.07, y);
+  float rho = smoothstep(0.02, -0.13, d) * smoothstep(0.02, 0.20, y + (n.b - 0.5) * 0.34 + (n.a - 0.45) * 0.16);
   float heat = mix(1.15, 0.55, y) * smoothstep(0.03, -0.20, d) + 0.12;
   return vec2(rho, heat);
 }
@@ -323,12 +325,24 @@ void main(){
   } else if (uKind == 12) {
     // Slag puddle: dark crust plates over a glowing seam network.
     vec4 n = N(vec3(p * 0.45 + seed * 4.0, seed)), m = N(vec3(p * 0.42 + n.rg * 0.10, seed + 0.2));
-    float d = r - 0.58 - (n.r - 0.5) * 1.1;
+    // Arms and lobes differ per variant, so no two splats share an outline.
+    vec2 c = vec2(cos(th), sin(th));
+    float arm = N(vec3(c * 0.55 + seed * 9.0, seed)).r - 0.5, d = r - 0.52 - (n.r - 0.5) * 0.8 - arm * 1.1;
     float body = smoothstep(0.03, -0.05, d);
-    float seam = smoothstep(0.36, 0.20, m.g) + smoothstep(-0.10, 0.0, d) * 0.35;
+    float seam = (smoothstep(0.38, 0.20, m.g) + 0.4 * smoothstep(0.62, 0.80, n.b)) * smoothstep(0.0, -0.30, d);
     float e = 0.03;
     vec2 grad = vec2(N(vec3((p + vec2(e, 0)) * 0.42 + n.rg * 0.10, seed + 0.2)).g - m.g, N(vec3((p + vec2(0, e)) * 0.42 + n.rg * 0.10, seed + 0.2)).g - m.g) / e;
-    surface(normalize(vec3(-grad * 0.5, 1.0)), 0.6 + 0.6 * m.g, body * (0.10 + seam * 0.85), body);
+    // Domed: the rim rolls over, which reads as thickness.
+    surface(normalize(vec3(-grad * 0.5 + c * 1.5 * smoothstep(-0.26, 0.0, d), 1.0)), 0.6 + 0.6 * m.g, body * (0.06 + seam * 0.85), body);
+  } else if (uKind == 15) {
+    // Light lying on a surface: smooth and slightly uneven, with no rays.
+    emissive(exp(-r * r * 4.5) * (0.7 + 0.6 * N(vec3(p * 0.3, 0.8)).g) * smoothstep(1.0, 0.7, r));
+  } else if (uKind == 14) {
+    // Falling melt: a heavy drop, bright in the middle with a darker skin and a short neck behind.
+    float y = p.y * 0.5 + 0.5; vec4 n = N(vec3(p * 0.4 + seed * 5.0, seed));
+    float w = y > 0.70 ? 0.62 * sqrt(max(1.0 - pow((y - 0.70) / 0.29, 2.0), 0.0)) : 0.62 * pow(max(y / 0.70, 0.0), 1.8);
+    float q = abs(p.x + (n.r - 0.5) * 0.35 * (1.0 - y)) / max(w * (0.85 + 0.4 * n.g), 1e-3);
+    emissive(smoothstep(1.0, 0.75, q) * mix(0.42, 1.0, smoothstep(0.9, 0.2, q)) * (0.45 + 0.75 * y) * win);
   } else {
     // Tracer: hot thread inside a softer sheath, tapering backward.
     float y = p.y * 0.5 + 0.5;
@@ -370,10 +384,11 @@ vec3 field(vec2 p){
     return vec3(-dish * 0.8 + lip * 0.35, alb, clamp(max(soot * 0.85, max(lip, scr)), 0.0, 1.0));
   } else if (uKind == 2) {
     // Glaze flaked off to biscuit, with broken arcs of crazing around it.
-    float crack = smoothstep(0.016, 0.0, abs(r - 0.66 - (n.r - 0.5) * 0.35)) * smoothstep(0.46, 0.58, n.g) * 0.45;
-    float flakeR = 0.40 + lobe * 0.30 + (n.g - 0.5) * 0.34 + (m.g - 0.5) * 0.10, flake = smoothstep(flakeR, flakeR - 0.03, r);
-    float hole = smoothstep(0.13, 0.08, r + (m.r - 0.5) * 0.1);
-    float alb = mix(1.0, 0.74 + 0.24 * m.g, flake); alb = mix(alb, 0.16, hole); alb = mix(alb, 0.45, crack);
+    float crack = smoothstep(0.018, 0.0, abs(r - 0.76 - (n.r - 0.5) * 0.35)) * smoothstep(0.44, 0.56, n.g) * 0.55;
+    crack = max(crack, smoothstep(0.03, 0.0, abs(N(vec3(c * 0.9 + sd, 0.6)).r - 0.5)) * smoothstep(0.92, 0.45, r) * 0.6);   // radial
+    float flakeR = 0.52 + lobe * 0.36 + (n.g - 0.5) * 0.34 + (m.g - 0.5) * 0.10, flake = smoothstep(flakeR, flakeR - 0.03, r);
+    float hole = smoothstep(0.21, 0.13, r + (m.r - 0.5) * 0.16);
+    float alb = mix(1.0, 0.50 + 0.30 * m.g, flake); alb = mix(alb, 0.16, hole); alb = mix(alb, 0.45, crack);
     return vec3(-flake * 0.35 - hole * 0.6 - crack * 0.3, alb, max(flake, crack));
   } else if (uKind == 3) {
     // Torn fibres along the grain.

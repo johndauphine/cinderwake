@@ -1,6 +1,7 @@
 /**
  * The Lantern's heat veil: a rippling shell of hot air. It bends the previous frame's picture when the render system
- * provides one, and always adds a thin furnace-coloured rim. Hits send a torn ripple across the surface.
+ * provides one, and always adds a thin furnace-coloured rim. Hits send a torn ripple across the surface. It thins out
+ * round the middle of the screen, so it never hides what the player is aiming at.
  */
 import * as THREE from 'three';
 import { RAMP, sceneBridge } from './glsl.js';
@@ -34,13 +35,15 @@ void main(){
   // Convection: tall cells sliding upward.
   vec3 q = vec3(vO.x * 0.62, vO.y * 0.34 - uTime * 0.30, vO.z * 0.62) + vInfo.y;
   vec4 n = texture(uNoise, q), m = texture(uNoise, q * 2.6 + n.rgb * 0.12 - vec3(0.0, uTime * 0.12, 0.0));
-  float vein = pow(1.0 - abs(m.r * 2.0 - 1.0), 16.0) * smoothstep(0.44, 0.70, n.g) * body;
+  float vein = pow(1.0 - abs(m.r * 2.0 - 1.0), 16.0) * smoothstep(0.44, 0.70, n.g) * body * smoothstep(0.18, 0.62, f);   // threads gather toward the limb
   // A hit runs outward as torn filaments: noise bends the front and eats most of it, so it never closes into a hoop.
   float ang = acos(clamp(dot(vO, vHit.xyz), -1.0, 1.0)) + (n.r - 0.5) * 0.9 + (m.g - 0.5) * 0.35, age = vHit.w;
   float torn = smoothstep(0.42, 0.72, m.b * 0.6 + n.g * 0.4) * 0.35 + pow(1.0 - abs(m.r * 2.0 - 1.0), 6.0) * 0.65;
   float ring = (exp(-pow((ang - age * 5.5) / 0.22, 2.0)) * exp(-age * 5.0) + exp(-ang * ang * 14.0) * exp(-age * 9.0)) * torn;
   float soft = softness(vViewZ, 0.25), k = vInfo.x * soft;
-  vec3 col = heatColor(0.34 + rim * 0.5 + vein * 0.35 + ring * 0.8) * (rim * 0.24 * smoothstep(0.30, 0.7, n.g) + vein * 0.55 + ring * body * 1.1) * k;
+  ${b.on ? /* glsl */`
+  if (cwOn > 0.5) k *= mix(0.12, 1.0, smoothstep(0.03, 0.20, length((gl_FragCoord.xy - 0.5 * cwRes.xy) * cwRes.w)));` : ''}
+  vec3 col = heatColor(0.34 + rim * 0.5 + vein * 0.35 + ring * 0.8) * (rim * 0.34 * smoothstep(0.30, 0.7, n.g) + vein * 0.26 + ring * body * 0.8) * k;
   float a = 0.0;
   ${b.on ? /* glsl */`
   if (cwOn > 0.5) {
