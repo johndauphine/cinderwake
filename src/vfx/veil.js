@@ -1,6 +1,6 @@
-﻿/**
+/**
  * The Lantern's heat veil: a rippling shell of hot air. It bends the previous frame's picture when the render system
- * provides one, and always adds a thin furnace-coloured rim. Hits send a ring across the surface.
+ * provides one, and always adds a thin furnace-coloured rim. Hits send a torn ripple across the surface.
  */
 import * as THREE from 'three';
 import { RAMP, sceneBridge } from './glsl.js';
@@ -29,23 +29,26 @@ varying vec3 vN, vW, vO; flat varying vec4 vHit; flat varying vec2 vInfo; flat v
 void main(){
   vec3 v = normalize(cameraPosition - vW);
   float f = 1.0 - abs(dot(normalize(vN), v));
+  // Hot air has no outline: everything fades out again before the silhouette, so the shell is never seen as a shape.
+  float body = smoothstep(0.92, 0.40, f), rim = pow(f, 1.6) * body;
   // Convection: tall cells sliding upward.
-  vec3 q = vec3(vO.x * 0.34, vO.y * 0.20 - uTime * 0.16, vO.z * 0.34) + vInfo.y;
+  vec3 q = vec3(vO.x * 0.62, vO.y * 0.34 - uTime * 0.30, vO.z * 0.62) + vInfo.y;
   vec4 n = texture(uNoise, q), m = texture(uNoise, q * 2.6 + n.rgb * 0.12 - vec3(0.0, uTime * 0.12, 0.0));
-  float vein = pow(1.0 - abs(m.r * 2.0 - 1.0), 9.0) * smoothstep(0.38, 0.66, n.g);
-  float ang = acos(clamp(dot(vO, vHit.xyz), -1.0, 1.0)), age = vHit.w;
-  float ring = exp(-pow((ang - age * 5.5) / 0.16, 2.0)) * exp(-age * 5.0) + exp(-ang * ang * 14.0) * exp(-age * 9.0);
-  float rim = pow(f, 3.2);
+  float vein = pow(1.0 - abs(m.r * 2.0 - 1.0), 16.0) * smoothstep(0.44, 0.70, n.g) * body;
+  // A hit runs outward as torn filaments: noise bends the front and eats most of it, so it never closes into a hoop.
+  float ang = acos(clamp(dot(vO, vHit.xyz), -1.0, 1.0)) + (n.r - 0.5) * 0.9 + (m.g - 0.5) * 0.35, age = vHit.w;
+  float torn = smoothstep(0.42, 0.72, m.b * 0.6 + n.g * 0.4) * 0.35 + pow(1.0 - abs(m.r * 2.0 - 1.0), 6.0) * 0.65;
+  float ring = (exp(-pow((ang - age * 5.5) / 0.22, 2.0)) * exp(-age * 5.0) + exp(-ang * ang * 14.0) * exp(-age * 9.0)) * torn;
   float soft = softness(vViewZ, 0.25), k = vInfo.x * soft;
-  vec3 col = heatColor(0.16 + rim * 0.42 + vein * 0.42 + ring * 0.9) * (rim * 0.55 + vein * (0.10 + 0.5 * f) + ring * 1.1) * k;
+  vec3 col = heatColor(0.34 + rim * 0.5 + vein * 0.35 + ring * 0.8) * (rim * 0.24 * smoothstep(0.30, 0.7, n.g) + vein * 0.55 + ring * body * 1.1) * k;
   float a = 0.0;
   ${b.on ? /* glsl */`
   if (cwOn > 0.5) {
     // Refraction from last frame; strongest where the shell is seen at a glance.
     vec2 uv = gl_FragCoord.xy * cwRes.zw;
-    vec2 bend = (vec2(n.r, n.b) - 0.5) * 0.030 + (vec2(m.r, m.b) - 0.5) * 0.016;
-    bend *= (0.35 + f) * (1.0 + ring * 4.0) * 3.0 / max(-vViewZ, 1.5);
-    a = k * smoothstep(0.98, 0.70, f) * 0.92;
+    vec2 bend = (vec2(n.r, n.b) - 0.5) * 0.016 + (vec2(m.r, m.b) - 0.5) * 0.007;
+    bend *= body * (1.0 + ring * 4.0) * 3.0 / max(-vViewZ, 1.5);   // no shift at the silhouette, so no seam there
+    a = k * body * 0.5;      // last frame already holds the veil: blending half of it keeps the bend from feeding on itself
     col += min(textureLod(cwPrev, clamp(uv + bend, 0.002, 0.998), 0.0).rgb, vec3(24.0)) * a * (1.0 + 0.10 * (n.r - 0.5));
   }` : ''}
   gl_FragColor = vec4(col, a);
@@ -55,7 +58,7 @@ void main(){
 
 export class VeilPool {
   constructor(core, atlas, group) {
-    const src = new THREE.IcosahedronGeometry(1, 5), geo = this.geo = new THREE.InstancedBufferGeometry();
+    const src = new THREE.IcosahedronGeometry(1, 11), geo = this.geo = new THREE.InstancedBufferGeometry();
     geo.setAttribute('position', src.attributes.position);
     this.attrs = ['iPlace', 'iShape', 'iHit'].map((n) => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
@@ -75,6 +78,7 @@ export class VeilPool {
     this.mesh.name = 'vfx-veil'; this.mesh.frustumCulled = false; this.mesh.renderOrder = 16;
     group.add(this.mesh);
     const pool = this;
+    this.shown = 0;
     this.slots = Array.from({ length: MAX }, (_, i) => ({
       index: i, used: false, level: 0,
       pos: new THREE.Vector3(), radius: new THREE.Vector3(1, 1, 1), strength: 1,
@@ -102,7 +106,8 @@ export class VeilPool {
       shape.setXYZW(s.index, s.radius.x, s.radius.y, s.radius.z, s.index * 0.37);
       if (s.level > 0 || s.used) top = s.index + 1;
     }
-    if (top || this.geo.instanceCount > 1) { place.needsUpdate = true; shape.needsUpdate = true; }
+    if (top || this.shown) { place.needsUpdate = true; shape.needsUpdate = true; }
+    this.shown = top;          // one more upload after the last veil goes, to clear its slot
     this.geo.instanceCount = Math.max(1, top);
   }
 

@@ -129,7 +129,8 @@ export async function create(ctx) {
     clear() { core.clear(); debris.clear(); decals.clear(); lights.clear(); veils.clear(); emitters.clear(); },
     update(dt) {
       api.frame++;
-      core.now += dt;
+      // Kept in float precision: birth times are stored as floats, and a rounding gap would hide an effect's first frame.
+      core.now = Math.fround(core.now + dt);
       debris.now = decals.now = core.now;
       if ((scan -= dt) <= 0) { scan = 3; fixed.length = 0; ctx.scene.traverseVisible(collect); }
       lights.update(dt, core.now);

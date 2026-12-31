@@ -28,7 +28,7 @@ for (const [name, , n] of [...VOLUMES, ...SHAPES]) { SPRITE[name] = { base: laye
 
 /** Decal name -> { base layer, variants }. */
 export const DECAL = {};
-const DECALS = [['stone', 0, 3], ['metal', 1, 2], ['ceramic', 2, 2], ['wood', 3, 2], ['scorch', 4, 2], ['wet', 5, 2], ['gouge', 6, 1], ['crater', 7, 2]];
+const DECALS = [['stone', 0, 3], ['metal', 1, 2], ['ceramic', 2, 2], ['wood', 3, 2], ['scorch', 4, 2], ['gouge', 6, 1], ['crater', 7, 2]];
 let decalLayers = 0;
 for (const [name, , n] of DECALS) { DECAL[name] = { base: decalLayers, count: n }; decalLayers += n; }
 
@@ -141,8 +141,8 @@ vec2 crown(vec3 p){
   vec4 f = texture(uNoise, vec3(c * 0.34, uT * 0.10) + 0.13), g = texture(uNoise, vec3(c * 0.80, y * 0.35 - uT * 0.45) + 0.41);
   vec4 b = texture(uNoise, p * 0.95 + vec3(0.0, -uT * 0.3, 0.2));
   float rise = sin(3.14159 * min(uT * 0.86 + 0.14, 1.0));
-  float top = rise * mix(0.18, 0.92, smoothstep(0.28, 0.72, f.r));
-  float wall = mix(0.13, 0.50, sqrt(uT)) + y * y * (0.25 + 0.75 * uT) + (f.b - 0.5) * 0.16;
+  float top = rise * mix(0.12, 0.80, smoothstep(0.30, 0.74, f.r * 0.6 + g.b * 0.4));
+  float wall = mix(0.13, 0.46, sqrt(uT)) + y * (0.20 + 0.45 * uT) + (f.b - 0.5) * 0.24;
   float k = clamp(y / max(top, 0.02), 0.0, 1.5);
   float thick = mix(0.075, 0.020, min(k, 1.0)) * (1.0 - 0.5 * uT);
   float rho = smoothstep(thick, thick * 0.2, abs(r - wall)) * smoothstep(1.05, 0.80, k);
@@ -151,7 +151,10 @@ vec2 crown(vec3 p){
   float shell = smoothstep(0.20, 0.0, abs(r - wall * 1.08)) * smoothstep(top * 1.7 + 0.10, top * 0.5, y) * smoothstep(0.03, 0.12, y);
   rho = max(rho, smoothstep(0.68, 0.78, b.a) * shell * smoothstep(0.05, 0.25, uT));
   float foam = smoothstep(0.10, 0.0, y) * smoothstep(wall + 0.10, wall - 0.10, r) * (0.3 + g.r) * 0.7;
-  return vec2(max(rho, foam) * smoothstep(1.0, 0.55, uT), 0.0);
+  // Seen from above the foot is the near half of an ellipse, not a straight line.
+  float q = clamp(p.x / (wall + 0.06), -1.0, 1.0), rim = 0.20 * (1.0 - sqrt(1.0 - q * q));
+  float foot = smoothstep(rim, rim + 0.10, y + (b.r - 0.5) * 0.10);
+  return vec2(max(rho, foam) * foot * smoothstep(1.0, 0.55, uT), 0.0);
 }
 
 void main(){
@@ -228,7 +231,7 @@ void main(){
   } else if (uKind == 1) {
     // Spark: head at the top, thin tail that breaks up.
     float y = p.y * 0.5 + 0.5;
-    float w = mix(0.05, 0.42, pow(y, 1.6)) * smoothstep(1.0, 0.90, y);
+    float w = mix(0.10, 0.70, pow(y, 1.4)) * smoothstep(1.0, 0.92, y);
     float core = exp(-pow(abs(p.x) / max(w, 1e-3), 2.0) * 3.0);
     emissive(core * mix(0.12, 1.0, pow(y, 1.8)) * (0.75 + 0.5 * N(vec3(0.3, y * 1.4, 0.2)).r) * win);
   } else if (uKind == 2) {
@@ -260,7 +263,7 @@ void main(){
     float q = abs(p.x + (n.r - 0.5) * 0.7 * y) / max(prof, 1e-3) + (n.g - 0.5) * 1.3 * y + (m.g - 0.5) * 0.9 * y;
     float body = smoothstep(1.05, 0.3, q);
     float hot = smoothstep(0.75, 0.0, q) * smoothstep(0.75, 0.05, y);
-    emissive((body * 0.45 * (0.5 + m.r) + hot * 0.75) * smoothstep(0.0, 0.025, y) * win);
+    emissive((body * 0.45 * (0.5 + m.r) + hot * 0.75) * smoothstep(0.0, 0.025, y) * smoothstep(reach * 0.94, reach * 0.62, y + (m.b - 0.5) * 0.25) * win);
   } else if (uKind == 5) {
     // Shock ring: sharp leading edge, soft and broken behind.
     vec2 c = vec2(cos(th), sin(th));
@@ -280,7 +283,7 @@ void main(){
     float rim = pow(1.0 - z, 1.6);
     float glint = smoothstep(0.93, 0.99, dot(nn, normalize(vec3(-0.35, 0.6, 0.72))));
     oA = vec4(max(-nn.x, 0.0), max(nn.x, 0.0), max(-nn.y, 0.0) + glint * 2.0, max(nn.y, 0.0) * 0.6) * (0.25 + rim);
-    oB = vec4(0.12 + glint, 0.30 + rim * 0.7, 0.0, a * (0.35 + 0.65 * rim + glint) * win);
+    oB = vec4(0.12 + glint, 0.30 + rim * 0.7, 0.0, a * (0.55 + 0.45 * rim + glint) * win);
   } else if (uKind == 7) {
     float y = p.y * 0.5 + 0.5;
     float w = 0.5 * smoothstep(0.0, 0.25, y) * smoothstep(1.0, 0.8, y);
@@ -319,13 +322,13 @@ void main(){
     oA = vec4(0.5 + m.g * 0.5, 0.5 + n.g * 0.5, 0.95, 0.3); oB = vec4(0.55, 1.0, 0.0, clamp(a, 0.0, 1.0) * win);
   } else if (uKind == 12) {
     // Slag puddle: dark crust plates over a glowing seam network.
-    vec4 n = N(vec3(p * 0.45 + seed * 4.0, seed)), m = N(vec3(p * 1.05, seed + 0.2));
+    vec4 n = N(vec3(p * 0.45 + seed * 4.0, seed)), m = N(vec3(p * 0.42 + n.rg * 0.10, seed + 0.2));
     float d = r - 0.58 - (n.r - 0.5) * 1.1;
     float body = smoothstep(0.03, -0.05, d);
-    float seam = smoothstep(0.42, 0.18, m.g) + smoothstep(-0.16, 0.0, d) * 0.45;
+    float seam = smoothstep(0.36, 0.20, m.g) + smoothstep(-0.10, 0.0, d) * 0.35;
     float e = 0.03;
-    vec2 grad = vec2(N(vec3((p + vec2(e, 0)) * 1.05, seed + 0.2)).g - m.g, N(vec3((p + vec2(0, e)) * 1.05, seed + 0.2)).g - m.g) / e;
-    surface(normalize(vec3(-grad * 0.5, 1.0)), 0.6 + 0.6 * m.g, body * (0.22 + seam * 0.8), body);
+    vec2 grad = vec2(N(vec3((p + vec2(e, 0)) * 0.42 + n.rg * 0.10, seed + 0.2)).g - m.g, N(vec3((p + vec2(0, e)) * 0.42 + n.rg * 0.10, seed + 0.2)).g - m.g) / e;
+    surface(normalize(vec3(-grad * 0.5, 1.0)), 0.6 + 0.6 * m.g, body * (0.10 + seam * 0.85), body);
   } else {
     // Tracer: hot thread inside a softer sheath, tapering backward.
     float y = p.y * 0.5 + 0.5;
@@ -366,13 +369,11 @@ vec3 field(vec2 p){
     float alb = mix(mix(1.0, 0.45, soot), 1.9, clamp(lip + scr, 0.0, 1.0)) * mix(1.0, 0.4, smoothstep(0.17, 0.05, r));
     return vec3(-dish * 0.8 + lip * 0.35, alb, clamp(max(soot * 0.85, max(lip, scr)), 0.0, 1.0));
   } else if (uKind == 2) {
-    // Glaze flaked off to biscuit, with radial and ring cracks.
-    float a = th / 6.2831853 * 5.0 + (n.r - 0.5) * 1.1 + sd;
-    float crack = smoothstep(0.016, 0.004, abs(fract(a) - 0.5) * r) * smoothstep(0.95, 0.5, r + (hash1(int(floor(a)) + uIndex * 7, 3u).x - 0.4) * 0.5) * 0.6;
-    crack = max(crack, smoothstep(0.014, 0.0, abs(r - 0.60 - (n.r - 0.5) * 0.3)) * smoothstep(0.50, 0.60, n.g) * 0.5);
+    // Glaze flaked off to biscuit, with broken arcs of crazing around it.
+    float crack = smoothstep(0.016, 0.0, abs(r - 0.66 - (n.r - 0.5) * 0.35)) * smoothstep(0.46, 0.58, n.g) * 0.45;
     float flakeR = 0.40 + lobe * 0.30 + (n.g - 0.5) * 0.34 + (m.g - 0.5) * 0.10, flake = smoothstep(flakeR, flakeR - 0.03, r);
     float hole = smoothstep(0.13, 0.08, r + (m.r - 0.5) * 0.1);
-    float alb = mix(1.0, 0.62 + 0.3 * m.g, flake); alb = mix(alb, 0.12, hole); alb = mix(alb, 0.35, crack);
+    float alb = mix(1.0, 0.74 + 0.24 * m.g, flake); alb = mix(alb, 0.16, hole); alb = mix(alb, 0.45, crack);
     return vec3(-flake * 0.35 - hole * 0.6 - crack * 0.3, alb, max(flake, crack));
   } else if (uKind == 3) {
     // Torn fibres along the grain.
@@ -383,16 +384,11 @@ vec3 field(vec2 p){
     return vec3(-tear * (0.3 + fib) - hole * 0.6, mix(1.25 + fib * 0.6, 0.12, hole), tear);
   } else if (uKind == 4) {
     // Blast mark: soot thrown in rays, burnt grey middle.
-    float ray = N(vec3(c * 0.9 + sd, r * 0.10)).r * 0.6 + N(vec3(c * 2.2 + sd, r * 0.16)).b * 0.4;
-    float len = mix(0.62, 1.0, smoothstep(0.30, 0.72, ray)) + (n.r - 0.5) * 0.35;
-    float soot = pow(smoothstep(len, len * 0.12, r), 1.25) * (0.70 + 0.6 * m.r);
+    float ray = N(vec3(c * 0.55 + sd, r * 0.45)).r * 0.7 + N(vec3(c * 1.3 + sd, r * 0.7)).b * 0.3;
+    float len = mix(0.55, 0.98, smoothstep(0.28, 0.74, ray)) + (n.r - 0.5) * 0.65;
+    float soot = pow(smoothstep(len, len * 0.10, r), 1.15) * clamp(0.35 + 0.75 * m.r + 0.7 * (n.b - 0.4), 0.0, 1.2);
     float ash = smoothstep(0.26, 0.05, r + (n.g - 0.5) * 0.3);
     return vec3(-ash * 0.1 * m.g, mix(0.07 + 0.12 * m.g, 0.42 + 0.3 * m.g, ash * 0.8), clamp(soot, 0.0, 1.0) * smoothstep(1.0, 0.9, r));
-  } else if (uKind == 5) {
-    float d = r - 0.42 - lobe * 1.0 - (n.r - 0.5) * 0.5;
-    float a = smoothstep(0.05, -0.04, d);
-    for (int i = 0; i < 9; i++) { vec3 h = hash1(i + uIndex * 20, 91u); vec2 q = (vec2(cos(h.x * 6.28), sin(h.x * 6.28))) * mix(0.5, 0.9, h.y); a = max(a, smoothstep(0.07 * h.z + 0.015, 0.02 * h.z, length(p - q))); }
-    return vec3(a * 0.15, 0.55, a);
   }
   // Splitter gouge: one deep wedge cut with a burr.
   float w = 0.13 * pow(max(1.0 - p.y * p.y * 1.25, 0.0), 0.7) * (0.8 + 0.5 * n.g);

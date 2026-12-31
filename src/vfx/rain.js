@@ -25,7 +25,8 @@ vec3 glowAt(vec3 p){
 /** Water is seen mostly by what is behind it, so it lights up looking toward the sun. */
 vec3 waterLight(vec3 p, vec3 toCam){
   float f = max(dot(-toCam, uSunDir), 0.0);
-  return uSky * 0.55 + uSunCol * sunAt(p) * (0.05 + 0.55 * pow(f, 6.0)) + glowAt(p) * 0.35;
+  vec3 glint = glowAt(p); glint = mix(vec3(dot(glint, vec3(0.3, 0.5, 0.2))), glint, 0.55);
+  return uSky * 0.55 + uSunCol * sunAt(p) * (0.05 + 0.55 * pow(f, 6.0)) + glint * 0.10 / (1.0 + dot(glint, vec3(0.05)));
 }`;
 
 const RAIN_VERT = (b) => /* glsl */`${b.vertex}
@@ -74,11 +75,11 @@ void main(){
   float r = 11.0 * pow(h.x, 0.75), th = h.y * 6.2831853;
   vec3 p = vec3(uCentre.x + cos(th) * r, 0.0, uCentre.z + sin(th) * r);
   vec2 cov = coverAt(p.xz); p.y = cov.g + 0.004;
-  float s = (ring ? mix(0.015, 0.10, sqrt(u)) : 0.042) * (0.5 + 0.9 * iSeed.y);
+  float s = (ring ? mix(0.015, 0.10, sqrt(u)) : 0.034) * (0.45 + 0.9 * iSeed.y * iSeed.y);
   vec3 toCam = cameraPosition - p; float dist = length(toCam); toCam /= dist;
   vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
   vec3 wp = ring ? p + vec3(position.x, 0.0, position.y) * 2.0 * s : p + side * position.x * 2.0 * s + vec3(0.0, (position.y + 0.44) * 2.0 * s, 0.0);
-  float a = (ring ? 0.20 * (1.0 - u) : 0.70) * smoothstep(12.0, 6.0, dist) * smoothstep(0.3, 0.9, dist);
+  float a = (ring ? 0.20 * (1.0 - u) : 0.42) * smoothstep(12.0, 5.0, dist) * smoothstep(0.3, 0.9, dist);
   bool dry = cov.r > p.y + 0.5 || iSeed.z > uAmount;
   vLayer = ring ? ${SPRITE.ripple.base}.0 : ${SPRITE.splash.base}.0 + floor(u * ${SPRITE.splash.count}.0);
   vCol = vec4(waterLight(p, toCam) * 1.3, a); vFog = fogAt(p); vUv = position.xy + 0.5;

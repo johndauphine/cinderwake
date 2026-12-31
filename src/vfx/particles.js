@@ -87,7 +87,7 @@ void main(){
   float px = size * projectionMatrix[1][1] * uRes.y / max(dist, 0.05), dim = 1.0;
   if (px < 1.1 && mode > 0.5 && mode < 1.5) { dim = px / 1.1; size /= max(dim, 0.02); }
 
-  vec3 R, U, F = toCam, wp;
+  vec3 R, U, F = toCam, wp; float endOn = 1.0;
   float a = iSize.w + iExt.x * t;
   if (mode < 0.5) {
     vec3 r0 = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), u0 = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
@@ -101,6 +101,7 @@ void main(){
     float slack = mode < 1.5 ? size : size * (1.0 - rl);
     wp = centre + R * c.x * size * (iExt.w > 0.5 ? 1.0 : -1.0) + dir * c.y * (halfLen - (mode < 1.5 ? size : 0.0)) + U * c.y * slack;
     U = dir;
+    if (mode > 1.5) endOn = smoothstep(0.15, 0.65, rl);   // a jet aimed at the lens has no side view; the star carries it
   } else {
     vec3 ref = abs(dir.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
     vec3 r0 = normalize(cross(ref, dir)), u0 = cross(dir, r0);
@@ -117,6 +118,7 @@ void main(){
   float fade = (iFade.x > 0.0 ? smoothstep(0.0, iFade.x, u) : 1.0) * pow(max(1.0 - u, 0.0), iFade.y);
   // Large soft sprites thin out as they reach the lens; it looks right and saves fill.
   if (mode < 0.5) fade *= smoothstep(0.12, 0.35 + size * 1.1, dist);
+  fade *= endOn;
   vTint = vec4(iCol.rgb, iCol.a * fade * dim);
   vFx = vec3(iExt.z * fade * dim, iFade.w * u, iFade.z);
 
@@ -139,6 +141,7 @@ void main(){
     vec3 d = uGlowPos[j].xyz - centre; float q = dot(d, d), r = uGlowPos[j].w;
     float w = max(1.0 - q / (r * r), 0.0);
     vec3 col = uGlowCol[j] * w * w / (q + 0.25 + size * size * 0.5); d /= sqrt(q + 1e-4);
+    col /= 1.0 + max(col.r, col.g) * 0.28;   // shoulder: a blast must light its own smoke without bleaching it
     for (int i = 0; i < 3; i++) { float s = dot(ax[i], d); L[i * 2] += col * (max(s, 0.0) + 0.12); L[i * 2 + 1] += col * (max(-s, 0.0) + 0.12); }
   }
   vL0 = L[0]; vL1 = L[1]; vL2 = L[2]; vL3 = L[3]; vL4 = L[4]; vL5 = L[5];
