@@ -1,6 +1,6 @@
 /** Everything in the arena that moves: falling and pooled water, steam, kiln fire, hanging loads and local lights. */
 import * as THREE from 'three';
-import { drum, merge } from './geo.js';
+import { drum, merge, noise3 } from './geo.js';
 import { M } from './kit.js';
 import { OCHRE, v3 } from './fittings.js';
 import { BED, BRIDGE, CHANNEL, WATER } from './layout.js';
@@ -91,7 +91,7 @@ export function createFx(ctx, group, kit, f, props, out) {
 
   // ---------------------------------------------------------------- channel water
 
-  const pools = [];
+  const pools = [], flats = [];
   for (const [z0, z1] of [[CHANNEL.z0 - 2.5, BRIDGE.z0], [BRIDGE.z1, 13.8]]) {
     const g = new THREE.PlaneGeometry(CHANNEL.x1 - CHANNEL.x0, z1 - z0, 32, Math.round((z1 - z0) * 4));
     g.rotateX(-Math.PI / 2); g.translate((CHANNEL.x0 + CHANNEL.x1) / 2, WATER, (z0 + z1) / 2);
@@ -99,51 +99,122 @@ export function createFx(ctx, group, kit, f, props, out) {
     const uv = g.attributes.uv, p = g.attributes.position;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getX(i), p.getZ(i));
     pools.push(g);
+    flats.push(new THREE.PlaneGeometry(CHANNEL.x1 - CHANNEL.x0, z1 - z0).rotateX(-Math.PI / 2).translate((CHANNEL.x0 + CHANNEL.x1) / 2, WATER, (z0 + z1) / 2));
   }
   const water = new THREE.Mesh(merge(pools), ctx.systems.materials.get('water'));
   water.receiveShadow = true; water.name = 'channel';
   group.add(water);
 
-  // Foam gathers under the falls and along the quay stones.
-  const foam = new THREE.Mesh(merge(pools), shader(/* glsl */`
-    varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position + vec3(0, 0.012, 0), 1.0); }`, /* glsl */`
-
+  // Skin of the water: a mirror march through the depth buffer, and foam wherever something breaks the surface.
+  const skin = new THREE.Mesh(merge(flats), shader(/* glsl */`
+    varying vec3 vP, vV;
+    void main() { vP = position + vec3(0, 0.012, 0); vec4 v = modelViewMatrix * vec4(vP, 1.0); vV = v.xyz; gl_Position = projectionMatrix * v; }`, /* glsl */`
 #include <cw_scene>
-    uniform float t; varying vec3 vP; ${NOISE}
+    uniform float t; varying vec3 vP, vV; ${NOISE}
+    vec4 mirror(vec3 P, vec3 R) {
+      float s = 0.07 - P.z * 0.008, d = s * (0.3 + cwBlue(gl_FragCoord.xy, 0.0)), last = 0.0;
+      for (int i = 0; i < 24; i++) {
+        vec3 q = P + R * d;
+        if (q.z > -0.1) break;
+        vec4 c = cwProj * vec4(q, 1.0); vec2 uv = c.xy / c.w * 0.5 + 0.5;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+        float gap = -q.z - textureLod(cwScreen, uv, 0.0).b;
+        if (gap > 0.0 && gap < 0.3 + (d - last) * 1.6) {
+          float lo = last, hi = d;
+          for (int k = 0; k < 4; k++) {
+            float m = 0.5 * (lo + hi); vec3 w = P + R * m; vec4 e = cwProj * vec4(w, 1.0);
+            if (-w.z - textureLod(cwScreen, e.xy / e.w * 0.5 + 0.5, 0.0).b > 0.0) hi = m; else lo = m;
+          }
+          vec4 e = cwPrevVP * (cwInvView * vec4(P + R * hi, 1.0)); vec2 p = e.xy / e.w * 0.5 + 0.5;
+          vec2 rim = smoothstep(vec2(0.0), vec2(0.08), p) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - p);
+          return vec4(min(textureLod(cwPrev, p, 0.6 + hi * 0.12).rgb, vec3(8.0)), rim.x * rim.y);
+        }
+        last = d; s *= 1.2; d += s;
+      }
+      return vec4(0.0);
+    }
     void main() {
       vec2 p = vP.xz; float fall = exp(-max(0.0, p.y + 23.6) * 0.42);
-      float bank = min(p.x - ${CHANNEL.x0.toFixed(1)}, ${CHANNEL.x1.toFixed(1)} - p.x);
+      vec2 w = p * 1.7 + vec2(t * 0.12, -t * 0.3); float e = 0.08, h = wf(w);
+      vec3 N = normalize(vec3((h - wf(w + vec2(e, 0.0))) * 0.55, 1.0, (h - wf(w + vec2(0.0, e))) * 0.55));
+      vec3 eye = normalize(vV), n = mat3(viewMatrix) * N;
+      vec4 m = vec4(0.0); float touch = 0.0;
+      if (cwOn > 0.5) {
+        if (cwSsr > 0.5) m = mirror(vV, reflect(eye, n));
+        // Where the ray through this point meets the ground or whatever stands in the water.
+        vec3 bed = cameraPosition + (vP - cameraPosition) * (cwSceneDepth(gl_FragCoord.xy) / -vV.z);
+        touch = 1.0 - clamp(max(length(bed.xz - p) / 0.3, (vP.y - bed.y) / 0.2), 0.0, 1.0);
+      }
+      float mirrorA = m.a * (0.16 + 0.74 * pow(1.0 - clamp(dot(-eye, n), 0.0, 1.0), 3.0));
       vec2 q = p + vec2(sin(p.y * 0.7 + t * 0.3) * 0.3, -t * (0.22 + fall * 0.9));
-      float n = wf(q * 0.8 + 9.0), lace = wf(q * 5.0 + n * 3.0);
-      float a = smoothstep(0.5, 0.72, lace) * smoothstep(0.56, 0.8, n + fall * 0.5) * 0.18 + fall * smoothstep(0.35, 0.75, wf(q * 3.0)) * 0.8;
-      a += smoothstep(0.3, 0.0, bank + (n - 0.5) * 0.4) * lace * 0.4;
-      gl_FragColor = vec4(cwApplyFog(vec3(0.1, 0.13, 0.13), vP, 1.0, 0.0), clamp(a, 0.0, 0.8)); ${OUT} }`));
-  foam.renderOrder = 2;
-  group.add(foam);
+      float patches = wf(q * 0.8 + 9.0), lace = wf(q * 5.0 + patches * 3.0), swell = 0.5 + 0.5 * sin(t * 1.3 + patches * 9.0);
+      float foam = smoothstep(0.5, 0.72, lace) * smoothstep(0.56, 0.8, patches + fall * 0.5) * 0.16 + fall * smoothstep(0.35, 0.75, wf(q * 3.0)) * 0.8;
+      // A bright broken line at the contact, trailing off in lace.
+      foam += smoothstep(0.7 + 0.12 * swell, 1.0, touch + (lace - 0.5) * 0.7) * 0.42 + smoothstep(0.05, 0.8, touch) * smoothstep(0.46, 0.7, lace) * 0.4;
+      foam = clamp(foam, 0.0, 0.85);
+      float a = foam + (1.0 - foam) * mirrorA;
+      vec3 c = cwApplyFog(vec3(0.1, 0.13, 0.13), vP, 1.0, 0.0) * foam + m.rgb * (1.0 - foam) * mirrorA;
+      gl_FragColor = vec4(c / max(a, 1e-3), a); ${OUT} }`));
+  skin.renderOrder = 2; skin.name = 'water skin';
+  group.add(skin);
 
-  // ---------------------------------------------------------------- kiln fire
+  // ---------------------------------------------------------------- kiln chambers
 
-  const fireMat = shader(/* glsl */`
-    varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`, /* glsl */`
-    uniform float t; varying vec2 vUv; ${NOISE}
+  /** Inside of a firing chamber: vaulted brick walls, end wall and a banked bed. Local -Z runs away from the arena. */
+  function chamber(k) {
+    const R = k.w / 2 + 0.45, spring = k.h - k.w / 2, line = [[-R, 0], [-R, spring]], pos = [], uv = [], idx = [];
+    for (let i = 1; i <= 18; i++) { const a = Math.PI - (i / 18) * Math.PI; line.push([Math.cos(a) * R, spring + Math.sin(a) * R]); }
+    line.push([R, 0]);
+    let u = 0;
+    line.forEach(([x, y], i) => {
+      if (i) u += Math.hypot(x - line[i - 1][0], y - line[i - 1][1]);
+      // u runs along a brick course, v counts the courses up the wall.
+      for (const z of [0, -k.depth]) { pos.push(x, y, z); uv.push(-z, u); }
+      if (i) { const a = i * 2; idx.push(a - 2, a - 1, a, a, a - 1, a + 1); }
+    });
+    const c = pos.length / 3;
+    pos.push(0, 0, -k.depth); uv.push(0, 0);
+    line.forEach(([x, y]) => { pos.push(x, y, -k.depth); uv.push(x, y); });
+    for (let i = 1; i < line.length; i++) idx.push(c, c + i + 1, c + i);
+    // The bed carries u above 40 to pick its own pattern.
+    const b = pos.length / 3, nx = 14, nz = 10;
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+      const x = (i / nx * 2 - 1) * R, z = -(j / nz) * k.depth;
+      pos.push(x, j ? 0.16 + (j / nz) * 0.4 + 0.2 * noise3(x * 2 + k.pos.x, 1, z * 2) : -0.4, z); uv.push(50 + x, -z);
+    }
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = b + j * (nx + 1) + i; idx.push(a, a + 1, a + nx + 1, a + 1, a + nx + 2, a + nx + 1); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx); g.computeVertexNormals();
+    return { g, m: M(k.pos.x, 0, k.pos.z, k.yaw) };
+  }
+  const brick = shader(/* glsl */`
+    varying vec2 vUv; varying vec3 vP; void main() { vUv = uv; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`, /* glsl */`
+    uniform float t; varying vec2 vUv; varying vec3 vP; ${NOISE}
     void main() {
-      vec2 p = vec2((vUv.x - 0.5) * 3.4, vUv.y * 3.4);
-      float warp = wf(p * vec2(1.4, 0.8) - vec2(0.0, t * 1.3));
-      float n = wf(vec2(p.x * 2.3 + warp * 1.1, p.y * 1.3 - t * 2.4));
-      float heat = n * 1.35 + 0.5 - vUv.y * 0.95 - abs(vUv.x - 0.5) * 0.5;
-      float core = smoothstep(0.35, 1.05, heat);
-      vec3 c = mix(vec3(0.05, 0.008, 0.002), vec3(1.0, 0.16, 0.015), smoothstep(0.15, 0.6, heat));
-      c = mix(c, vec3(1.0, 0.52, 0.14), core) * (0.3 + core * 1.5);
+      float heat, soot = wf(vP.xz * 0.9 + vP.y * 0.7), lick = wf(vec2((vP.x + vP.z) * 1.4, vP.y * 1.1 - t * 1.7));
+      if (vUv.x > 40.0) {
+        float n = wf(vUv * 3.4), seam = 1.0 - smoothstep(0.0, 0.13, abs(n - 0.48));
+        heat = 0.34 + seam * 0.75 + 0.22 * wf(vUv * 1.3 + vec2(t * 0.25, -t * 0.4));
+      } else {
+        float row = floor(vUv.y / 0.17); vec2 f = vec2(fract(vUv.x / 0.36 + 0.5 * mod(row, 2.0)), fract(vUv.y / 0.17));
+        vec2 id = vec2(floor(vUv.x / 0.36 + 0.5 * mod(row, 2.0)), row);
+        float joint = 1.0 - smoothstep(0.02, 0.06, min(f.x, 1.0 - f.x)) * smoothstep(0.05, 0.14, min(f.y, 1.0 - f.y));
+        heat = (0.72 + 0.62 * exp(-vP.y * 0.75)) * (0.7 + 0.5 * lick) * (0.68 + 0.42 * wh(id)) - soot * 0.34;
+        heat *= 1.0 - joint * 0.45;
+      }
+      heat = max(heat, 0.05);
+      vec3 c = vec3(1.0, 0.2, 0.028) * pow(heat, 2.3) * 2.6 + vec3(0.9, 0.62, 0.22) * pow(max(heat - 0.6, 0.0), 2.0) * 4.2;
       gl_FragColor = vec4(c, 1.0); ${OUT} }`, { set: { transparent: false, depthWrite: true } });
-  // Without this the haze pass treats the fire as open sky and washes it out.
-  fireMat.userData.cwPrepass = true;
-  const fires = out.fires.map((k) => {
-    const g = new THREE.PlaneGeometry(k.w + 0.3, k.h + 0.2);
-    g.translate(0, k.h / 2, 0); g.rotateY(k.yaw); g.translate(k.pos.x, 0, k.pos.z);
+  // Opaque to the haze pass, which would otherwise wash it out as open sky.
+  brick.userData.cwPrepass = true;
+  group.add(new THREE.Mesh(merge(out.fires.map(chamber)), brick));
+  for (const k of out.fires) {
     emitters.push({ kind: 'ember', pos: k.light.clone(), dir: k.in.clone().add(v3(0, 0.8, 0)).normalize(), radius: 1.2, rate: 1 });
-    return g;
-  });
-  group.add(new THREE.Mesh(merge(fires), fireMat));
+    // Two hearts of flame deep in the chamber, seen through the grate.
+    const side = v3(k.in.z, 0, -k.in.x);
+    for (const s of [-1, 1]) emitters.push({ kind: 'fire', pos: k.pos.clone().addScaledVector(k.in, -k.depth * 0.45).addScaledVector(side, s * 0.8).setY(0.5), dir: v3(0, 1, 0), radius: 0.75, rate: 0.8, level: 1.7 });
+  }
 
   // ---------------------------------------------------------------- steam
 
@@ -225,8 +296,8 @@ export function createFx(ctx, group, kit, f, props, out) {
   for (const k of out.fires) add(k.light.clone().addScaledVector(k.in, 1.9), 0xff7a2c, 80, 17, 0.3);
   add(v3(1.15, 2.3, 4.25), 0xff6a20, 90, 15, 0.16);
   add(v3(-0.4, 6.4, 0.6), 0xff8238, 60, 16, 0.12);
-  // Lamps nearest to play; the rest are only emissive.
-  for (const p of out.lamps.slice(0, 5)) add(p, 0xffb068, 18, 10, 0.03);
+  // Lamps that light a route; the other bulbs only glow.
+  for (const p of out.lamps) add(p.pos, 0xffb068, p.power, p.range, 0.03);
 
   return {
     lights: lights.map((o) => o.l), emitters, water,

@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three';
 import { merge, noise3, fbm3 } from './geo.js';
-import { heightAt } from './layout.js';
+import { BRIDGE, CHANNEL, WATER, heightAt } from './layout.js';
 
 const E = new THREE.Euler(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3();
 
@@ -64,7 +64,11 @@ export function createKit(ctx, group) {
         k *= 1 - streak * Math.max(0, s - 0.45) * 1.5;
       }
       if (n.y < -0.5) k *= 0.72;
-      out[0] = Math.min(1, tint[0] * k); out[1] = Math.min(1, tint[1] * k); out[2] = Math.min(1, tint[2] * k);
+      // Weed and wet stone around the waterline of the channel.
+      let wet = 0;
+      if (p.y < WATER + 0.34 && p.x > CHANNEL.x0 - 0.4 && p.x < CHANNEL.x1 + 0.4 && p.z < CHANNEL.z1 && (p.z < BRIDGE.z0 + 0.4 || p.z > BRIDGE.z1 - 0.4)) wet = Math.min(1, (WATER + 0.34 - p.y) / 0.2);
+      k *= 1 - wet * 0.6;
+      out[0] = Math.min(1, tint[0] * k * (1 - wet * 0.25)); out[1] = Math.min(1, tint[1] * k); out[2] = Math.min(1, tint[2] * k * (1 - wet * 0.12));
     };
   }
 

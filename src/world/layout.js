@@ -56,31 +56,51 @@ export const PROP = {
   pier: { l: 2.6, d: 1.2, h: 2.6, surface: 'stone' },
   winch: { l: 2.3, d: 1.8, h: 2.35, surface: 'metal' },
   pot: { l: 2.3, d: 2.3, h: 2.35, surface: 'metal' },
+  reel: { l: 2.2, d: 2.2, h: 1.12, surface: 'wood', round: true },
+  cart: { l: 2.6, d: 1.3, h: 1.15, surface: 'metal' },
+  wreck: { l: 3.6, d: 1, h: 1.08, surface: 'metal' },
+  ruin: { l: 3.6, d: 0.85, h: 1.08, tall: 2.5, surface: 'stone' },
+  blower: { l: 2.4, d: 1.4, h: 2.5, surface: 'metal' },
 };
 
 const P = (type, x, z, yaw = 0, o = {}) => ({ type, x, z, yaw, ...PROP[type], ...o });
 export const PROPS = [
   // Casting hall, defended south half.
-  P('wall', -4.6, 12, 0.16), P('mould', 3.9, 13.1, -0.22), P('ingots', 11.4, 11.4, 0.5), P('ingots', -9.6, 9.2, -0.35),
-  P('stack', -11.4, 15.2, 0.12), P('conveyor', 9.6, 17.6, 1.32), P('tank', -5.6, 19.8, 0.05), P('wall', -9.9, 2.2, 1.44),
+  P('ruin', -4.8, 12, 0.16), P('cart', 3.9, 13.1, -0.22), P('ingots', 11.4, 11.4, 0.5), P('reel', -9.6, 9.2, -0.35),
+  P('blower', -11.4, 15.2, 0.12), P('conveyor', 9.6, 17.6, 1.32), P('tank', -5.6, 19.8, 0.05), P('wreck', -9.9, 2.2, 1.44),
   P('pier', 10.4, 5.4, -0.3), P('rubble', -0.6, 7.4, 0.1),
   // Casting hall, seaward half.
-  P('conveyor', -7.7, -5.6, 0.28), P('mould', 6.6, -6, -0.6), P('pier', -1.8, -10.4, 0.12), P('wall', 5, -13, -0.12, { l: 4 }),
-  P('ingots', -8.8, -12.6, 0.42), P('stack', 11.4, -12.2, 0.32), P('rubble', -0.2, -18, 0.06, { l: 3.6 }),
+  P('conveyor', -7.7, -5.6, 0.28), P('reel', 6.6, -6, -0.6), P('ruin', -1.8, -10.4, 0.12, { tall: 3, d: 1 }), P('wreck', 5, -13, -0.12, { l: 4 }),
+  P('cart', -8.8, -12.6, 0.42), P('stack', 11.4, -12.2, 0.32), P('rubble', -0.2, -18, 0.06, { l: 3.6 }),
   P('mould', -9.8, -18.6, 1.18), P('launder', 9.6, -18.4, 0.85), P('launder', 9.8, -1, 1.35),
   // West lane, below the terrace.
-  P('mould', -20.6, -1.6, 0.12), P('tank', -20.4, -14.4, 0.14), P('ingots', -26.2, -15.6, -0.3), P('pier', -20.2, 13, 1.5),
+  P('cart', -20.6, -1.6, 0.12), P('tank', -20.4, -14.4, 0.14), P('reel', -26.2, -15.6, -0.3), P('ruin', -20.2, 13, 1.5, { tall: 2.8 }),
   P('wall', -20.9, -7.4, -0.5, { l: 2.9 }), P('rubble', -18.4, 20, 0.2), P('ingots', -22.6, 17.8, 0.3), P('launder', -26.8, -20.6, 0.08),
   P('mould', -20.4, 2.4, -0.1), P('tank', -30.2, 19.1, Math.PI / 2, { d: 2.2 }), P('ingots', -30, -4.3, 0.02, { l: 2.8, d: 1.5 }),
   // Terrace.
   P('bulkhead', -24.45, 12.8, Math.PI / 2, { y: DECK }), P('bulkhead', -24.45, 1.2, Math.PI / 2, { y: DECK }),
-  P('winch', -29, 8.4, 0, { y: DECK }), P('mould', -28, 2.4, 1.5, { y: DECK }), P('ingots', -28.6, 14, 0.1, { y: DECK }),
+  P('winch', -29, 8.4, 0, { y: DECK }), P('mould', -28, 2.4, 1.5, { y: DECK }), P('reel', -28.6, 13.6, 0.1, { y: DECK, l: 2, d: 2 }),
   // East strip, channel and quay.
-  P('wall', 18, -12.4, 1.5, { l: 3 }), P('mould', 17.9, 9.4, 1.35), P('ingots', 17.6, -1.9, 1.5),
-  P('pier', 24.1, -11.4, 0.34, { y: BED, h: 2.9 }), P('rubble', 22.4, -15.8, 0.1, { y: BED }), P('mould', 25.4, -4.6, 0.25, { y: BED }),
-  P('pot', 22.6, 8.8, 0.3, { y: BED }), P('bulkhead', 24, 0.95, 1.5, { l: 2 }), P('mould', 30.5, -6.4, 1.53, { d: 1 }), P('ingots', 30.6, 8, 1.5, { d: 1.1 }),
+  P('wreck', 18, -12.4, 1.5, { l: 3, d: 0.9 }), P('cart', 17.9, 9.4, 1.35), P('ingots', 17.6, -1.9, 1.5),
+  P('pier', 24.1, -11.4, 0.34, { y: BED, h: 2.9 }), P('rubble', 22.4, -15.8, 0.1, { y: BED }), P('wreck', 25.4, -4.6, 0.25, { y: BED, l: 3 }),
+  P('pot', 22.6, 8.8, 0.3, { y: BED }), P('bulkhead', 24, 0.95, 1.5, { l: 2 }), P('blower', 30.6, -6.4, 1.57, { d: 1.2 }), P('ingots', 30.6, 8, 1.5, { d: 1.1 }),
   P('stack', 30.6, -14.6, 1.55, { d: 1.2 }), P('tank', 22.8, 20.6, 0.08), P('wall', 28.4, 17.9, 0.72), P('rubble', 16.6, 21, 0.4),
 ];
+
+/** Steps of a ruined wall, from its standing end: [length, height]. */
+export const ruinSteps = (p) => [[1.2, p.tall], [0.6, p.h * 1.5], [p.l - 1.8, p.h]];
+
+/** The boxes that stop bodies and bullets for one prop. Most fill a single box; round and stepped props need more. */
+export function solidsOf(p) {
+  if (p.round) return [0, 1, 2, 3].map((i) => ({ ...p, yaw: p.yaw + (i * Math.PI) / 4, d: p.l * Math.tan(Math.PI / 8) }));
+  if (p.type !== 'ruin') return [p];
+  let u = -p.l / 2;
+  return ruinSteps(p).map(([l, h]) => {
+    const c = u + l / 2;
+    u += l;
+    return { ...p, l, h, x: p.x + Math.cos(p.yaw) * c, z: p.z - Math.sin(p.yaw) * c };
+  });
+}
 
 export const CRUCIBLE = { x: 0, z: 0, r: 3.55, h: 6 };
 
@@ -199,11 +219,11 @@ export function buildColliders() {
   const yawBox = (p, l, h, d, surface, extra) => list.push({
     type: 'box', center: v(p.x, (p.y || 0) + h / 2, p.z), half: v(l / 2, h / 2, d / 2), yaw: p.yaw || 0, surface, ...extra,
   });
-  for (const p of PROPS) yawBox(p, p.l, p.h, p.d, p.surface, { prop: p.type });
+  for (const p of PROPS) for (const s of solidsOf(p)) yawBox(s, s.l, s.h, s.d, p.surface, { prop: p.type, ...(p.round && { round: true }) });
   for (const c of COLUMNS) yawBox(c, 1.3, c.h, 1.3, 'metal', { prop: 'column' });
   // Four crossed boxes make an exact octagon around the crucible plinth.
   for (let i = 0; i < 4; i++) {
-    yawBox({ x: 0, z: 0, yaw: (i * Math.PI) / 4 }, CRUCIBLE.r * 2, CRUCIBLE.h, CRUCIBLE.r * 2 * Math.tan(Math.PI / 8), 'metal', { prop: 'crucible' });
+    yawBox({ x: 0, z: 0, yaw: (i * Math.PI) / 4 }, CRUCIBLE.r * 2, CRUCIBLE.h, CRUCIBLE.r * 2 * Math.tan(Math.PI / 8), 'metal', { prop: 'crucible', round: true });
   }
   for (const s of railSegments()) {
     const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z, y0 = Math.min(s.a.y, s.b.y);
@@ -263,7 +283,8 @@ export function buildCovers(colliders, nav) {
     const at = (u, w) => [x + X[0] * u + Z[0] * w, z + X[1] * u + Z[1] * w];
     const add = (p, q, n) => face(p[0], p[1], q[0], q[1], n[0], n[1], base, height);
     // Seen from the standing side, `a` is the left end.
-    if (c.prop !== 'crucible') {
+    // Round props are crossed boxes: only the short ends lie on the outline.
+    if (!c.round) {
       add(at(-L, D), at(L, D), Z);
       add(at(L, -D), at(-L, -D), [-Z[0], -Z[1]]);
     }

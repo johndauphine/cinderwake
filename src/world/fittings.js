@@ -20,7 +20,7 @@ export function createFittings(kit) {
   const f = {
     /** A hewn block from a small pool, so hundreds of blocks stay cheap to generate. */
     block(w, h, d, o = {}) {
-      const q = (x) => Math.max(0.15, Math.round(x / 0.15) * 0.15), id = `${q(w).toFixed(2)},${q(h).toFixed(2)},${q(d).toFixed(2)},${o.amp || 0},${o.chip ?? 0},${o.slant ? 1 : 0}${o.joint ? 1 : 0}`;
+      const q = (x) => Math.max(0.15, Math.round(x / 0.15) * 0.15), id = `${q(w).toFixed(2)},${q(h).toFixed(2)},${q(d).toFixed(2)},${o.amp || 0},${o.chip ?? 0},${o.slant ? 1 : 0}${o.joint ? 1 : 0}${o.open ? 1 : 0}${o.flank ? 1 : 0}${o.seam ?? '-'}`;
       if (!hewn.has(id)) hewn.set(id, []);
       const pool = hewn.get(id);
       if (pool.length < 4) { pool.push(hewnBlock(q(w), q(h), q(d), rng, o)); return { g: pool[pool.length - 1], s: [w / q(w), h / q(h), d / q(d)] }; }
@@ -28,8 +28,10 @@ export function createFittings(kit) {
     },
     stone(w, h, d, x, y, z, ry = 0, o = {}) {
       // Turning a block round doubles the variety; its tilt has to turn with it.
-      const b = f.block(w, h, d, o), turn = rng() < 0.5, k = turn ? -1 : 1;
-      kit.add(o.mat || 'rubble', b.g, M(x, y, z, ry + (turn ? Math.PI : 0), (o.rx || 0) * k, (o.rz || 0) * k, ...b.s), o);
+      const b = f.block(w, h, d, o), turn = rng() < 0.5, fixed = o.joint || o.flank, k = turn && !fixed ? -1 : 1;
+      // Stones with a back to the wall are mirrored instead.
+      if (fixed && turn) b.s[0] *= -1;
+      kit.add(o.mat || 'rubble', b.g, M(x, y, z, ry + (k < 0 ? Math.PI : 0), (o.rx || 0) * k, (o.rz || 0) * k, ...b.s), o);
     },
     box(mat, w, h, d, x, y, z, o = {}) { kit.add(mat, chamferBox(w, h, d, o.c ?? 0.015), M(x, y, z, o.ry || 0, o.rx || 0, o.rz || 0), o); },
 

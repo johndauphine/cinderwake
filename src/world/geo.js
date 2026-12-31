@@ -148,7 +148,7 @@ export function chamferBox(w, h, d, c = 0.02) {
 }
 
 /** Rough-hewn stone block: worn corners, uneven faces, the odd broken edge. */
-export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, chip = 0.5, slant = false, joint = false } = {}) {
+export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, chip = 0.5, slant = false, joint = false, open = false, flank = false, seam = null } = {}) {
   const n = (v) => Math.max(1, Math.min(6, Math.round(v / seg)));
   const src = new THREE.BoxGeometry(w, h, d, n(w) + 1, n(h) + 1, n(d));
   const p = src.attributes.position, s = rng() * 900;
@@ -183,11 +183,48 @@ export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, 
   const g = crease(src, 0.62);
   if (joint) {
     // Faces inside a wall joint see little light; without this, lamps outline every block.
-    const r = g.attributes.position, sh = new Float32Array(r.count);
-    for (let i = 0; i < r.count; i++) sh[i] = Math.min(1, Math.max(0.12, 1 - (d / 2 - Math.abs(r.getZ(i)) - 0.035) * 14));
+    const r = g.attributes.position, nr = g.attributes.normal, sh = new Float32Array(r.count);
+    for (let i = 0; i < r.count; i++) {
+      const side = Math.min(1, Math.max(0, 1.25 - Math.abs(nr.getZ(i)) * 1.8));
+      sh[i] = Math.max(0.1, Math.min(1, 1 - (d / 2 - Math.abs(r.getZ(i)) - 0.035) * 14) * (1 - side * 0.86));
+    }
+    g.setAttribute('shade', new THREE.BufferAttribute(sh, 1));
+    // The back half is buried in the wall, except where the top has come off.
+    if (open) return g;
+    const ix = g.index.array, keep = [];
+    for (let i = 0; i < ix.length; i += 3) if (Math.max(r.getZ(ix[i]), r.getZ(ix[i + 1]), r.getZ(ix[i + 2])) > 0.05) keep.push(ix[i], ix[i + 1], ix[i + 2]);
+    g.setIndex(keep);
+  }
+  if (seam !== null) {
+    // A stone laid against others: its bed is always hidden, 'x' hides the ends too and 't' the top.
+    const nr = g.attributes.normal, sh = new Float32Array(nr.count);
+    for (let i = 0; i < nr.count; i++) {
+      const y = nr.getY(i), hidden = Math.max(seam.includes('x') ? Math.abs(nr.getX(i)) : 0, y < 0 || seam.includes('t') ? Math.abs(y) : 0);
+      sh[i] = 1 - 0.86 * Math.min(1, Math.max(0, hidden * 1.5 - 0.35));
+    }
+    g.setAttribute('shade', new THREE.BufferAttribute(sh, 1));
+  }
+  if (flank) {
+    // Sides and beds of a projecting stone sink into shade towards the wall behind it.
+    const r = g.attributes.position, nr = g.attributes.normal, sh = new Float32Array(r.count);
+    for (let i = 0; i < r.count; i++) {
+      const front = Math.min(1, Math.max(0, r.getZ(i) / d + 0.5)), side = Math.min(1, Math.abs(nr.getX(i)) * 1.2);
+      sh[i] = Math.max(0.1, 1 - side * (0.85 - 0.4 * front * front) - Math.min(1, Math.abs(nr.getY(i)) * 1.2) * 0.75);
+    }
     g.setAttribute('shade', new THREE.BufferAttribute(sh, 1));
   }
   return g;
+}
+
+/** Arch stone filling the ring sector r0..r1, a0..a1: a hewn block bent round the centre, so its joints stay radial. */
+export function voussoir(r0, r1, a0, a1, depth, rng) {
+  const rm = (r0 + r1) / 2, g = hewnBlock((a1 - a0) * rm - 0.012, r1 - r0, depth, rng, { amp: 0.012, round: 0.035, chip: 0.25, seg: 0.3 });
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const a = (a0 + a1) / 2 - p.getX(i) / rm, r = rm + p.getY(i);
+    p.setXYZ(i, Math.cos(a) * r, Math.sin(a) * r, p.getZ(i));
+  }
+  return crease(g, 0.62);
 }
 
 /** Broken stone: an icosphere cut by random planes and roughened. */
