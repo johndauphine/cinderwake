@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Model inspector</title>
+<link rel="icon" href="data:,">
+<style>body{margin:0;background:#30373a}canvas{display:block}</style>
+<script type="importmap">{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}</script>
+<script type="module">
+// tools/model.html?src=/assets/models/x.glb shows front, three-quarter, back and a head close-up side by side.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const src = new URLSearchParams(location.search).get('src');
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setSize(innerWidth, innerHeight);
+r.toneMapping = THREE.ACESFilmicToneMapping;
+r.shadowMap.enabled = true;
+document.body.append(r.domElement);
+const s = new THREE.Scene();
+s.background = new THREE.Color(0x30373a);
+s.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.03).texture;
+s.environmentIntensity = 0.6;
+const key = new THREE.DirectionalLight(0xffdcc0, 3);
+key.position.set(3, 5, 4);
+s.add(key);
+const rim = new THREE.DirectionalLight(0x8fc0d8, 2);
+rim.position.set(-4, 4, -5);
+s.add(rim);
+
+const { scene: model } = await new GLTFLoader().loadAsync(src);
+// &hide=Name,Name drops meshes by material name, for parts that are broken in the source.
+const hide = (new URLSearchParams(location.search).get('hide') || '').split(',').filter(Boolean);
+const drop = [];
+model.traverse((o) => { if (o.isMesh && hide.includes(o.material.name)) drop.push(o); });
+drop.forEach((o) => o.removeFromParent());
+model.updateMatrixWorld(true);
+// Precise bounds follow the skinned pose; then scale to 2 m tall, feet at zero.
+const box = new THREE.Box3().setFromObject(model, true);
+const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+const k = 2 / size.y;
+const root = new THREE.Group();
+root.add(model);
+root.scale.setScalar(k);
+root.position.set(-mid.x * k, -box.min.y * k, -mid.z * k);
+s.add(root);
+window.__INFO = { sourceSize: size.toArray().map((v) => +v.toFixed(3)) };
+
+const views = [[0, 1.1, 4.4, 1], [2.9, 1.5, 3.2, 1], [0, 1.2, -4.4, 1], [0.7, 1.85, 1.35, 1.72]];
+const cam = new THREE.PerspectiveCamera(32, innerWidth / 4 / innerHeight, 0.05, 50);
+r.setScissorTest(true);
+let n = 0;
+r.setAnimationLoop(() => {
+  views.forEach(([x, y, z, ty], i) => {
+    const w = innerWidth / 4;
+    r.setViewport(i * w, 0, w, innerHeight);
+    r.setScissor(i * w, 0, w, innerHeight);
+    cam.position.set(x, y, z);
+    cam.lookAt(0, ty, 0);
+    r.render(s, cam);
+  });
+  if (++n > 5) window.__READY = true;
+});
+</script>
