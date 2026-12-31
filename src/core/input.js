@@ -50,7 +50,7 @@ export async function create(ctx) {
       injected.clear(); injectedMove = null;
       if (!o) return;
       (o.actions || []).forEach((a) => injected.add(a));
-      if (o.move) injectedMove = o.move;
+      if (o.move) injectedMove = Array.isArray(o.move) ? { x: o.move[0] || 0, y: o.move[1] || 0 } : { x: o.move.x || 0, y: o.move.y || 0 };
       if (o.look) { mouse.x += o.look.x / api.sensitivity; mouse.y += o.look.y / api.sensitivity; }
     },
     update() {

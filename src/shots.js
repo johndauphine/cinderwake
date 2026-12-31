@@ -20,7 +20,9 @@ const SHOTS = {
 export async function stage(ctx, name) {
   const s = SHOTS[name];
   if (!s) throw new Error(`unknown shot ${name}; have ${Object.keys(SHOTS).join(', ')}`);
-  const { player, enemies, input, hud } = ctx.systems;
+  const { player, enemies, input, hud, horde } = ctx.systems;
+  // The hero ignores input while the horde menu is up, so gameplay shots need a run in progress.
+  if (s.play) { horde.start?.(); ctx.loop.step(2); }
   if (!s.play) {
     hud.show?.(false);
     const cam = ctx.camera;
