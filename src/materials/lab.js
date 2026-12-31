@@ -8,6 +8,7 @@
  *   <name>.close      the block from 0.7 m
  *   <name>.floor      the material laid flat, 24 m, seen from standing height
  *   grate, instanced, skinned   cut-out shadows, an instanced field, a bending skinned bar
+ *   flat              every material on geometry without normals, which three compiles as flat shaded
  * From a console or capture step: __lab.go('blackIron.graze', { wear: 0.9 }).
  */
 import * as THREE from 'three';
@@ -62,6 +63,15 @@ export async function lab(ctx, api) {
     m.material = api.get(n, n === 'gantryGrate' ? { map: 'object' } : n.startsWith('ceramic') ? { heat: i % 2 ? 0.75 : 0 } : {});
   });
 
+  const bare = new THREE.Group(), bareGeo = metreUV(new THREE.IcosahedronGeometry(0.46, 2));
+  bareGeo.deleteAttribute('normal');
+  // Own copies: three keeps one program per material, so a material must not mix geometry with and without normals.
+  [...shell.map((n) => api.get(n, { unique: true })), api.applyWet(new THREE.MeshStandardMaterial({ color: 0x777777 }))].forEach((mat, i) => {
+    const m = new THREE.Mesh(bareGeo, mat);
+    m.position.set(((i % 7) - 3) * 1.12, 3.9 - Math.floor(i / 7) * 1.08, 0);
+    bare.add(m);
+  });
+
   const inst = new THREE.InstancedMesh(new RoundedBoxGeometry(0.5, 0.5, 0.5, 3, 0.015), api.get('basaltBlock', { map: 'object' }), 24);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), rng = ctx.rng.fork(3);
   for (let i = 0; i < 24; i++) {
@@ -96,6 +106,7 @@ export async function lab(ctx, api) {
     bay.visible = grid.visible = flat.visible = false;
     extra.clear();
     if (view === 'overview') { grid.visible = true; look([0, 2.3, 7.4], [0, 2.2, 0], 40); return view; }
+    if (view === 'flat') { extra.add(bare); look([0, 2.3, 7.4], [0, 2.2, 0], 40); return view; }
     if (view === 'instanced') { extra.add(inst); look([1.6, 1.5, 3.4], [0, 0.3, -0.6]); return view; }
     if (view === 'skinned') { extra.add(bar); look([1.4, 1.3, 2.6], [0, 0.9, 0]); return view; }
     if (view === 'grate') { deck.material = api.get('gantryGrate', opts); extra.add(deck); look([1.7, 2.75, 2.7], [0.2, 1.3, 0.6]); return view; }

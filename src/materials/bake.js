@@ -77,6 +77,26 @@ float fissure(vec2 p, float k, float w) {
   float d = texture(nB, warp(warp(p, 3.0, 0.022), 11.0, 0.004) * k).y;
   return (1.0 - smoothstep(0.0, w * gate + 0.0005, d)) * step(0.02, gate);
 }
+// Quarter turn and mirror picked per block, so one scan feature never faces the same way twice in a row.
+mat2 turn(float id) {
+  float q = floor(h1(id * 17.0) * 4.0), c = q == 0.0 ? 1.0 : q == 2.0 ? -1.0 : 0.0, s = q == 1.0 ? 1.0 : q == 3.0 ? -1.0 : 0.0;
+  return mat2(c, s, -s, c) * mat2(h1(id * 43.0) > 0.5 ? 1.0 : -1.0, 0.0, 0.0, 1.0);
+}
+// Keeps small relief and holds back the few steep features that make a scan recognisable.
+vec2 soften(vec2 s, float k) { return s / (1.0 + k * dot(s, s) + k * length(s)); }
+// Straight scratches with tapered ends, at most one per cell of 1 / k. keep: share of cells used, lean: angle, w: width in cells.
+float scratch(vec2 p, float k, float seed, float keep, float lean, float w) {
+  p *= k; vec2 i = floor(p); float r = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 c = i + vec2(x, y), id = mod(c, k) + seed;
+    if (h2(id) > keep) continue;
+    float a = lean + (h2(id + 3.1) - 0.5) * 0.7, l = 0.25 + 0.7 * h2(id + 9.4);
+    vec2 d = vec2(cos(a), sin(a)), q = p - c - 0.5 - (h22(id + 1.7) - 0.5) * 0.5;
+    float t = dot(q, d) / l, e = abs(q.x * d.y - q.y * d.x + 0.02 * t * t);
+    r = max(r, smoothstep(w, w * 0.25, e) * sat(1.6 - 1.6 * t * t) * (0.35 + 0.65 * h2(id + 5.2)));
+  }
+  return r;
+}
 float joint(float k, float r, float cols, float jit, float seed) {
   return k + (h2(vec2(mod(k, cols), r + seed)) - 0.5) * jit;
 }

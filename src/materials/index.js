@@ -12,6 +12,7 @@
  *     unique   true for an uncached copy, for values animated per object
  *   material.mt.uniforms holds the live values: heat(v), wear(v) and wetness(v) on material.mt set the common ones.
  *   applyWet(mat, amount) adds rain response in place and returns mat. setRain(0..1) drives every wet surface.
+ *   setWaterline(y, band) keeps stone and metal soaked up to `band` metres above water at height y. Off until called.
  *   noise: value, worley, curl (half float, tileable), blue (64 px dither mask).
  */
 import * as THREE from 'three';
@@ -25,24 +26,24 @@ const col = (hex) => new THREE.Color(hex);
 const BASE = {
   map: 'object', tint: '#ffffff', scale: 1, wear: 0.5, wetness: 0, heat: 0, flow: [0, 1, 0], opacity: 1,
   under: ['#7c7f7e', 0.34, 0.95], edge: 0.4, soft: 0.05, macro: [0.22, 0.1, 0.3, 0], det: [3, 0.18, 0.3, 0.12], normal: 1,
-  porous: 0.3, flags: {}, physical: null, patina: null,
+  porous: 0.3, flags: {}, physical: null, patina: null, grain: 'metal',
 };
-const STONE = { under: ['#7b827f', 0.86, 0], edge: 0.3, soft: 0.14, porous: 1, det: [2.6, 0.3, 0.5, 0.16] };
+const STONE = { under: ['#5d676d', 0.88, 0], edge: 0.3, soft: 0.14, porous: 1, det: [2.2, 0.9, 0.85, 0.14], grain: 'stone' };
 
 /** Runtime defaults per material, merged over BASE and under the caller's opts. */
 const SPEC = {
-  basaltBlock: { ...STONE, map: 'world', wetness: 0.55, macro: [0.34, 0.12, 0.5, 0.42], flags: { MT_BLOCKS: 1, MT_ROWS: 1 }, rows: [8, 0] },
-  basaltFloor: { ...STONE, map: 'world', wetness: 0.75, macro: [0.34, 0.12, 0.5, 0.36], flags: { MT_BLOCKS: 1, MT_ROWS: 1, MT_PUDDLE: 1 }, rows: [5, 0] },
-  wetConcrete: { ...STONE, map: 'world', wetness: 0.7, macro: [0.36, 0.12, 0.5, 0], flags: { MT_ROWS: 1, MT_PUDDLE: 1 }, rows: [1, 0] },
-  rubble: { ...STONE, wetness: 0.6, macro: [0.4, 0.12, 0.5, 0], flags: { MT_STOCH: 1 } },
-  blackIron: { under: ['#777a79', 0.32, 0.96], edge: 0.42, wetness: 0.4, flags: { MT_STOCH: 1 }, macro: [0.28, 0.1, 0.2, 0], patina: ['#443026', 0.8, 0.5, 0.24, 0.88, 0.6] },
-  rivetPlate: { under: ['#7d807e', 0.34, 0.96], wetness: 0.5, flags: { MT_ROWS: 1 }, rows: [2, 0], macro: [0.3, 0.12, 0.3, 0], patina: ['#573b2a', 0.72, 0.7, 0.18, 0.88, 0.5] },
-  verdigrisCopper: { under: ['#b07a58', 0.3, 1], edge: 0.44, wetness: 0.45, flags: { MT_ROWS: 1 }, rows: [2, 0.5], macro: [0.26, 0.1, 0.1, 0], patina: ['#3b7070', 1.2, 0.5, 0.36, 0.8, 0.6] },
-  brass: { under: ['#e0b468', 0.2, 1], edge: 0.5, soft: 0.12, flags: { MT_STOCH: 1 }, macro: [0.16, 0.08, 0.1, 0], det: [5, 0.07, 0.12, 0.12], patina: ['#3c3424', 0.86, 0.25, 0.42, 0.62, 0.3] },
+  basaltBlock: { ...STONE, map: 'world', wetness: 0.55, macro: [0.34, 0.06, 0.1, 0.42], flags: { MT_BLOCKS: 1, MT_ROWS: 1 }, rows: [8, 0] },
+  basaltFloor: { ...STONE, map: 'world', wetness: 0.75, macro: [0.34, 0.06, 0.1, 0.36], flags: { MT_BLOCKS: 1, MT_ROWS: 1, MT_PUDDLE: 1 }, rows: [5, 0] },
+  wetConcrete: { ...STONE, map: 'world', wetness: 0.7, macro: [0.36, 0.06, 0.12, 0], flags: { MT_ROWS: 1, MT_PUDDLE: 1 }, rows: [1, 0] },
+  rubble: { ...STONE, wetness: 0.6, macro: [0.4, 0.06, 0.12, 0], flags: { MT_STOCH: 1 } },
+  blackIron: { under: ['#777a79', 0.32, 0.96], edge: 0.42, wetness: 0.4, flags: { MT_STOCH: 1 }, macro: [0.28, 0.1, 0.2, 0], patina: ['#4e3628', 0.74, 0.45, 0.16, 0.9, 0.6, 0.0016] },
+  rivetPlate: { under: ['#7d807e', 0.34, 0.96], wetness: 0.5, flags: { MT_ROWS: 1 }, rows: [2, 0], macro: [0.3, 0.12, 0.3, 0], patina: ['#4c372b', 0.66, 0.3, 0.16, 0.9, 0.5, 0.0014] },
+  verdigrisCopper: { under: ['#8d6f5c', 0.36, 0.9], edge: 0.44, wetness: 0.45, flags: { MT_ROWS: 1 }, rows: [2, 0.5], macro: [0.26, 0.1, 0.1, 0], patina: ['#33727f', 1.27, 0.5, 0.2, 0.84, 0.45, 0.0006, 0.25] },
+  brass: { under: ['#e6cc84', 0.17, 1], edge: 0.55, soft: 0.12, flags: { MT_STOCH: 1 }, macro: [0.08, 0.04, 0.04, 0], det: [5, 0.05, 0.1, 0.1], patina: ['#3a3322', 0.76, 0.2, 0.3, 0.6, 0.35] },
   gantryGrate: { map: 'uv', under: ['#868a89', 0.3, 0.96], edge: 0, wetness: 0.4, flags: { MT_CUTOUT: 1 }, side: THREE.DoubleSide, macro: [0.3, 0.1, 0.4, 0] },
   roofSheet: { under: ['#8b9190', 0.4, 0.9], wetness: 0.6, macro: [0.34, 0.12, 0.3, 0], patina: ['#5b3f2c', 0.86, 0.9, 0.2, 0.88, 0.5] },
-  paintedSteel: { tint: '#94733c', under: ['#6d706f', 0.42, 0.9], edge: 0.5, soft: 0.02, wetness: 0.4, macro: [0.24, 0.12, 0.2, 0], patina: ['#46382e', 0.84, 0.5, 0.035, 0.86, 0.35] },
-  suitPlate: { under: ['#8a8d8b', 0.28, 0.97], edge: 0.44, soft: 0.035, wetness: 0.35, flags: { MT_STOCH: 1 }, macro: [0.2, 0.1, 0.2, 0], det: [6, 0.045, 0.1, 0.12] },
+  paintedSteel: { tint: '#7f7756', under: ['#7b7e7d', 0.36, 0.95], edge: 0.3, soft: 0.03, wetness: 0.4, macro: [0.24, 0.12, 0.1, 0], flags: { MT_CHIP: 1 }, patina: ['#46342a', 0.93, 0, 0.012, 0, 0] },
+  suitPlate: { under: ['#8f9391', 0.27, 0.97], edge: 0.62, soft: 0.05, wetness: 0.35, flags: { MT_STOCH: 1 }, macro: [0.22, 0.16, 0.1, 0], det: [5, 0.07, 0.14, 0.2] },
   canvas: { under: ['#8f866d', 0.95, 0], edge: 0.12, soft: 0.2, porous: 0.9, wetness: 0.3, det: [9, 0.05, 0.1, 0.05] },
   gloves: { under: ['#75614a', 0.8, 0], edge: 0.25, soft: 0.2, porous: 0.6, wetness: 0.3, flags: { MT_STOCH: 1 }, det: [9, 0.05, 0.1, 0.05] },
   straps: { under: ['#8c6b48', 0.75, 0], edge: 0.3, soft: 0.2, porous: 0.6, wetness: 0.3, flags: { MT_STOCH: 1 }, det: [9, 0.05, 0.1, 0.05] },
@@ -54,10 +55,10 @@ const SPEC = {
   ceramicCeladon: { under: ['#87735f', 0.88, 0], edge: 0.5, soft: 0.03, flags: { MT_SEAMS: 1 }, macro: [0.12, 0.05, 0.2, 0], det: [6, 0.02, 0.04, 0.03],
     physical: { clearcoat: 0.9, clearcoatRoughness: 0.08 } },
   darkArmature: { under: ['#85868a', 0.28, 1], edge: 0.44, flags: { MT_STOCH: 1 }, macro: [0.24, 0.1, 0.1, 0], det: [6, 0.1, 0.16, 0.12], patina: ['#1d1a18', 0.85, 0.35, 0.4, 0.78, 0.3] },
-  moltenSlag: { edge: 0, heat: 0.7, flow: [0.25, 0.1, 0.3], under: ['#4a4340', 0.8, 0], flags: { MT_FLOW: 1, MT_SLAG: 1 }, wear: 0, macro: [0.2, 0.05, 0, 0] },
+  moltenSlag: { edge: 0, grain: 'stone', det: [3.2, 0.35, 0.4, 0.08], heat: 0.7, flow: [0.25, 0.1, 0.06], under: ['#4a4340', 0.8, 0], flags: { MT_SLAG: 1 }, wear: 0, macro: [0.2, 0.05, 0, 0] },
   charredWood: { under: ['#5d452e', 0.75, 0], edge: 0.2, soft: 0.14, porous: 0.9, wetness: 0.5, macro: [0.3, 0.1, 0.4, 0] },
   rope: { map: 'uv', under: ['#a8946a', 0.95, 0], edge: 0, porous: 0.9, wetness: 0.5, det: [12, 0.04, 0.1, 0.04], macro: [0.3, 0.05, 0.4, 0] },
-  water: { map: 'world', tint: '#0c1a1b', wetness: 1, opacity: 0.82, edge: 0, normal: 0.55, wear: 0.3, flags: { MT_WATER: 1 }, macro: [0, 0, 0, 0], det: [3, 0, 0, 0], porous: 0,
+  water: { map: 'world', tint: '#0c1a1b', wetness: 1, opacity: 0.82, edge: 0, normal: 0.55, wear: 0.3, flags: { MT_WATER: 1 }, macro: [0, 0, 0, 0], det: [0.9, 0, 0, 0], grain: 'foam', porous: 0,
     physical: { ior: 1.33 } },
 };
 
@@ -67,16 +68,24 @@ const ALIAS = {
   verdigris: ['verdigrisCopper'], wood: ['charredWood'], timber: ['charredWood'], ceramic: ['ceramicWhite'],
   steel: ['darkArmature', { tint: '#ffffff', wear: 0.72 }], bronze: ['brass', { tint: '#c99a78', wear: 0.35 }],
 };
-const PAINT = { ochre: '#94733c', teal: '#4f7573' };
+const PAINT = { ochre: '#7f7756', teal: '#526b69' };
 const MODE = { world: 0, object: 1, uv: 2 };
 
 const DETAIL = /* glsl */`
 uniform sampler2D nA, nB; out vec4 o;
-// Micro relief shared by everything seen from arm's length: grain, pores and hairline scratches.
-vec2 warp(vec2 p) { return p + 0.02 * texture(nA, p * 3.0).rg; }
+// What a surface shows at arm's length. KIND 0 metal: fine tooth and hairlines. 1 stone: grit and pores. 2 water: foam lace.
+vec2 warp(vec2 p, float a) { return p + a * texture(nA, p * 3.0).rg; }
 float H(vec2 p) {
-  float s = 1.0 - smoothstep(0.0, 0.05, abs(texture(nA, p * vec2(3.0, 5.0)).r));
-  return texture(nA, p * 7.0).r * 0.5 + texture(nA, p * 23.0 + 0.3).g * 0.3 - smoothstep(0.2, 0.05, texture(nB, warp(p) * 3.0).w) * smoothstep(-0.1, 0.3, texture(nA, p * 2.0).g) * 0.5 - s * 0.14;
+#if KIND == 0
+  float s = 1.0 - smoothstep(0.0, 0.03, abs(texture(nA, p * vec2(2.0, 7.0)).r));
+  return texture(nA, p * 9.0).r * 0.4 + texture(nA, p * 29.0 + 0.3).g * 0.4 - s * 0.12;
+#elif KIND == 1
+  float pore = smoothstep(0.2, 0.05, texture(nB, warp(p, 0.02) * 2.0).w) * smoothstep(-0.1, 0.3, texture(nA, p * 2.0).g);
+  return (texture(nA, p * 5.0).b - 0.5) * 0.5 + texture(nA, p * 17.0 + 0.3).g * 0.35 + (texture(nB, p * 5.0).w - 0.4) * 0.5 - pore * 0.4;
+#else
+  vec2 q = warp(p, 0.035); vec4 a = texture(nB, q), b = texture(nB, warp(q * 2.0 + 0.4, 0.02));
+  return 1.0 - 1.6 * min(smoothstep(0.0, 0.3, a.y), 0.25 + smoothstep(0.0, 0.3, b.y)) + texture(nA, p * 13.0).r * 0.35;
+#endif
 }
 void main() {
   float e = 1.0 / 1024.0; vec2 p = vUv;
@@ -113,21 +122,25 @@ export async function create(ctx) {
   const { sets, bytes } = await baker.bake(recipes, noise, scans);
   disposeScans(scans);
 
-  const detail = baker.target(1024, { aniso: 8 }), ripple = baker.target(256, { type: THREE.HalfFloatType, aniso: 4 });
-  const detailMat = baker.material(DETAIL, { nA: { value: noise.value }, nB: { value: noise.worley } });
+  const detail = {}, ripple = baker.target(256, { type: THREE.HalfFloatType, aniso: 4 });
+  for (const [i, kind] of ['metal', 'stone', 'foam'].entries()) {
+    const m = baker.material(DETAIL, { nA: { value: noise.value }, nB: { value: noise.worley } }, `#define KIND ${i}\n`);
+    detail[kind] = { value: baker.target(1024, { aniso: 8 }) };
+    baker.draw(m, detail[kind].value);
+    detail[kind].value = detail[kind].value.texture;
+    m.dispose();
+  }
   const rippleMat = baker.material(RIPPLE, { t: { value: 0 } });
-  baker.draw(detailMat, detail);
   baker.draw(rippleMat, ripple);
-  detailMat.dispose();
 
   /** Uniforms every material shares by reference. */
   const shared = {
-    mtNoise: { value: noise.value }, mtDetail: { value: detail.texture }, mtRipple: { value: ripple.texture },
-    mtRain: { value: 1 }, mtTime: { value: 0 },
+    mtNoise: { value: noise.value }, mtRipple: { value: ripple.texture }, mtRain: { value: 1 }, mtTime: { value: 0 },
+    mtShore: { value: new THREE.Vector2(-1e4, 0) },
   };
   const stats = {
     ms: Math.round(performance.now() - t0), loadMs: Math.round(tLoad - t0), scans: Object.keys(scans).length, wantedScans: ids.length,
-    textureMB: Math.round((bytes + 1024 * 1024 * 8 * 2 * 4 / 3 + 512 * 512 * 8 * 4 / 3 + 1024 * 1024 * 4 * 4 / 3 + 256 * 256 * 8 * 4 / 3) / 1e5) / 10,
+    textureMB: Math.round((bytes + 1024 * 1024 * 8 * 2 * 4 / 3 + 512 * 512 * 8 * 4 / 3 + 3 * 1024 * 1024 * 4 * 4 / 3 + 256 * 256 * 8 * 4 / 3) / 1e5) / 10,
   };
 
   const cache = new Map();
@@ -135,14 +148,17 @@ export async function create(ctx) {
   function build(name, opts) {
     const spec = { ...BASE, ...SPEC[name], ...opts }, set = sets[name], size = RECIPES[name].size * spec.scale;
     if (opts.color && PAINT[opts.color]) spec.tint = PAINT[opts.color];
+    const tint = col(spec.tint);
+    // Weathered paint: callers name the hue, the sun and salt have taken nearly half of its strength.
+    if (name === 'paintedSteel') { const l = tint.r * 0.2126 + tint.g * 0.7152 + tint.b * 0.0722; tint.lerp(col(0).setRGB(l * 0.92, l, l * 1.12), 0.45); }
     const flags = { MT_MAP: MODE[spec.map] ?? 1, ...spec.flags };
     if (spec.wetness > 0) flags.MT_WET = 1;
-    if (spec.patina) flags.MT_PATINA = 1;
+    if (spec.patina && !flags.MT_CHIP) flags.MT_PATINA = 1;
     const u = {
-      ...shared,
+      ...shared, mtDetail: detail[spec.grain],
       mtA: { value: set.a }, mtB: { value: set.n }, mtM: { value: set.m },
       mtTile: { value: new THREE.Vector4(1 / size, size, ...(spec.rows || [1, 0])) },
-      mtTint: { value: col(spec.tint) },
+      mtTint: { value: tint },
       mtWearC: { value: new THREE.Vector4(...col(spec.under[0]).toArray(), spec.wear) },
       mtWearP: { value: new THREE.Vector4(spec.under[1], spec.under[2], spec.edge, spec.soft) },
       mtMacro: { value: new THREE.Vector4(...spec.macro) },
@@ -151,9 +167,10 @@ export async function create(ctx) {
       mtFlow: { value: new THREE.Vector4(...spec.flow, spec.opacity) },
     };
     if (spec.patina) {
-      const [c, amount, ...rest] = spec.patina;
+      const [c, amount, streak, soft, rough, stain, lift = 0.0004, broad = 1] = spec.patina;
       u.mtPat = { value: new THREE.Vector4(...col(c).toArray(), amount) };
-      u.mtPatB = { value: new THREE.Vector4(...rest) };
+      u.mtPatB = { value: new THREE.Vector4(streak, soft, rough, stain) };
+      u.mtPatC = { value: new THREE.Vector2(lift, broad) };
     }
     const m = spec.physical ? new THREE.MeshPhysicalMaterial(spec.physical) : new THREE.MeshStandardMaterial();
     m.roughness = 1; m.metalness = 1;
@@ -228,6 +245,7 @@ export async function create(ctx) {
     /** 0 dry .. 1 downpour. */
     setRain(v) { shared.mtRain.value = v; },
     get rain() { return shared.mtRain.value; },
+    setWaterline(y, band = 0.35) { shared.mtShore.value.set(y, band); },
     update(dt) {
       shared.mtTime.value = (shared.mtTime.value + dt) % 3600;
       if (shared.mtRain.value > 0) {
