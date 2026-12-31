@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Texture contact sheet</title>
+<link rel="icon" href="data:,">
+<style>
+body{margin:0;background:#1b1f21;color:#e6e2d6;font:15px "Segoe UI",sans-serif;display:grid;grid-template-columns:repeat(7,1fr);gap:8px;padding:8px}
+figure{margin:0}
+figure div{height:300px;background-size:50% auto}
+figcaption{padding:4px 0}
+</style>
+<script type="module">
+// Each tile repeats the colour map twice across, so tiling problems show up.
+const list = await (await fetch('../assets/textures/manifest.json')).json();
+await Promise.all(Object.entries(list).map(async ([id, t]) => {
+  const img = new Image();
+  img.src = `../assets/textures/${id}/${t.maps.diff}`;
+  const fig = document.createElement('figure');
+  fig.innerHTML = `<div style="background-image:url(${img.src})"></div><figcaption>${id}<br>${t.materials.join(', ')}</figcaption>`;
+  document.body.append(fig);
+  await img.decode();
+}));
+window.__READY = true;
+</script>

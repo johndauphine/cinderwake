@@ -3,7 +3,8 @@
 1. Read `DESIGN.md` in full, then `src/core/*.js`, `src/main.js`, `src/lab.js`. The contracts there are binding.
 2. Edit only the folder you own. Other builders are working at the same time in theirs. If you need something from
    another system, code against its contract, guard for its absence, and list the request in your report.
-3. No installs, no downloads, no external assets. The only external code is three r188 from the import map (including
+3. No installs and no downloads. The only external assets are the CC0 scans the lead puts in `assets/textures/`, and
+   they reach you through the materials system. The only external code is three r188 from the import map (including
    `three/addons/`). Python 3.13 is available for tools; Node and Git are not.
 4. The server already runs at http://localhost:8123. Do not start another or stop this one. Do not use the browser
    pane; use `python tools/capture.py` (read its docstring). Put step files and shots in `shots/<your system>/`.
