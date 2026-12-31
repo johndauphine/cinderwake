@@ -88,6 +88,9 @@ export function createBallistics(ctx, arsenal) {
     if (dmg > t.best) { t.best = dmg; t.part = part; t.point.copy(point); t.normal.copy(normal); t.dir.copy(dir); }
   }
 
+  /** The Kilnborn know their own armour and weak points; the table in specs.js only serves targets that do not. */
+  const partGain = (part) => (S.enemies?.harm ? 1 : partScale(part));
+
   let announced = false;
   ctx.events.on('hit', () => { announced = true; });
 
@@ -180,7 +183,7 @@ export function createBallistics(ctx, arsenal) {
       if (spec.pellets === 1 || i % 2 === 0) S.vfx?.tracer?.(aim.from, end, { weapon: name });
       if (!h) continue;
       if (h.mask === ENEMY && h.object) {
-        score(h.object, h.part, spec.damage * buff * partScale(h.part) * falloff(spec.falloff, h.dist), h.point, h.normal, pellet);
+        score(h.object, h.part, spec.damage * buff * partGain(h.part) * falloff(spec.falloff, h.dist), h.point, h.normal, pellet);
         if (i < 5) S.vfx?.impact?.(h.point, h.normal, h.surface || 'ceramic', spec.pellets > 1 ? 0.8 : 1);
       } else worldImpact(h, name, spec.pellets > 1 ? 0.75 : 1, i === 0);
     }
@@ -225,7 +228,7 @@ export function createBallistics(ctx, arsenal) {
       const foe = nextFoe(b, reach);
       if (foe) {
         const e = foe.object, step = foe.dist + 0.02;
-        const dmg = b.spec.damage * b.buff * b.mult * partScale(foe.part) * falloff(b.spec.falloff, b.flown + foe.dist);
+        const dmg = b.spec.damage * b.buff * b.mult * partGain(foe.part) * falloff(b.spec.falloff, b.flown + foe.dist);
         S.vfx?.impact?.(foe.point, foe.normal, foe.surface || 'ceramic', 1.8);
         b.pos.copy(foe.point); b.flown += foe.dist; todo -= step;
         b.struck.push(e);
@@ -391,6 +394,5 @@ export function createBallistics(ctx, arsenal) {
       stepShots(dt);
     },
     clear() { bolts.forEach(retire); shots.forEach((s) => { s.live = false; }); releaseStop(); },
-    get harpoons() { return bolts; },
   };
 }

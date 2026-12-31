@@ -121,7 +121,7 @@ function contour(input, { round, segs, closed = true, hole = false, fade = FADE 
     // A large sweep is a curved face, not an edge, so it should not wear like one.
     const wear = convex ? Math.min(1, 0.003 / Math.max(r, 1e-5)) : 0;
     const cav = convex ? 0 : Math.min(1, 0.003 / Math.max(r, 1e-5));
-    const steps = Math.max(1, Math.ceil((Math.abs(turn) / (Math.PI / 2)) * (r > 0.008 ? segs * 2.5 : r < 0.003 ? 1 : segs) - 0.05));
+    const steps = Math.max(1, Math.ceil((Math.abs(turn) / (Math.PI / 2)) * (r > 0.008 ? segs * 1.5 : r < 0.003 ? 1 : segs) - 0.05));
     const a1 = Math.atan2(n1[1], n1[0]);
     // Fade points on the straight run before and after the corner.
     if (fade && d1[2] - t > 5 * fade) push(p1[0] - d1[0] * fade, p1[1] - d1[1] * fade, n1[0], n1[1], 0, 0);
@@ -155,7 +155,7 @@ function measure(out, closed) {
 export function plate(profile, depth, o = {}) {
   const { plane = 'side', holes = [], mark, seat = false } = o;
   const xs = profile.map((p) => p[0]), ys = profile.map((p) => p[1]);
-  const lo = o.lo ?? Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 0.03;
+  const lo = o.lo ?? Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 0.045;
   const bevelSegs = lo ? 1 : o.bevelSegs ?? 1, segs = lo ? 1 : o.segs ?? 2, fade = lo ? 0 : FADE;
   let b = Math.min(o.bevel ?? 0.0014, depth * 0.45);
   const round = o.round ?? Math.max(b, 0.0012);
@@ -265,9 +265,11 @@ function safeInset(loops, from, want) {
  * then the face, then back down the bore for a hollow part.
  */
 export function turn(profile, o = {}) {
-  const { segs = 28, round = 0.0012, arc = TAU } = o;
+  const { round = 0.0012, arc = TAU } = o, rMax = Math.max(...profile.map((p) => p[1]));
+  // Facets are judged by their size on screen, so thin parts need fewer.
+  const segs = Math.min(o.segs ?? 28, Math.round(8 + rMax * 480));
   const c = contour(profile, { round, segs: 2, closed: false, fade: segs > 16 ? FADE : 0 });
-  const buf = new Buf(), rMax = Math.max(...profile.map((p) => p[1]));
+  const buf = new Buf();
   // contour() normals are right-handed to travel; outside faces of a back-to-front walk need the left-hand one.
   c.forEach((p) => { p.nx = -p.nx; p.ny = -p.ny; const w = p.wear; p.wear = p.cav; p.cav = w; });
   for (const p of c) {
@@ -292,7 +294,11 @@ export function knurl(r, len, { n = 36, rows = 14, depth = 0.0008 } = {}) {
       buf.v(Math.cos(a) * q, Math.sin(a) * q, z, Math.cos(a), Math.sin(a), 0, a * r, z, ((i + j) & 1) ? 0 : 0.75, ((i + j) & 1) ? 0.8 : 0);
     }
   }
-  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * (nu + 1) + i; buf.quad(a, a + 1, a + nu + 2, a + nu + 1); }
+  // Split each cell along its valley, or the diamonds turn into a one-way thread.
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const a = j * (nu + 1) + i, b = a + 1, c = a + nu + 2, d = a + nu + 1;
+    if ((i + j) & 1) buf.quad(a, b, c, d); else buf.quad(b, c, d, a);
+  }
   const g = buf.geometry();
   // Facet it: each little pyramid needs its own flat sides to catch light.
   const f = g.toNonIndexed();
@@ -377,7 +383,7 @@ function finish(g, m) {
 const cache = new Map();
 const once = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
 
-export const rivet = (r) => once(`rv${r}`, () => turn([[0, r * 1.02], [r * 0.12, r], [r * 0.42, r * 0.8, r * 0.5], [r * 0.6, r * 0.42, r * 0.4], [r * 0.64, 0]], { segs: 9, round: 0 }));
+export const rivet = (r) => once(`rv${r}`, () => turn([[0, r * 1.02], [r * 0.12, r], [r * 0.42, r * 0.8, r * 0.5], [r * 0.6, r * 0.42, r * 0.4], [r * 0.64, 0]], { segs: 8, round: 0 }));
 export const washer = (r) => turn([[0, r], [r * 0.16, r], [r * 0.16, 0]], { segs: 16, round: r * 0.06 });
 export const hexBolt = (r) => once(`hx${r}`, () => join([
   washer(r * 1.42),
@@ -385,11 +391,11 @@ export const hexBolt = (r) => once(`hx${r}`, () => join([
   turn([[r * 0.9, r * 0.62], [r * 1.04, r * 0.56], [r * 1.04, 0]], { segs: 8, round: r * 0.05 }),
 ]));
 export const socketBolt = (r) => once(`sk${r}`, () => join([
-  plate(circle(0, 0, r, 14), r * 0.8, { plane: 'front', holes: [ngon(0, 0, r * 0.52, 6)], bevel: r * 0.14, seat: true }).translate(0, 0, r * 0.4),
+  plate(circle(0, 0, r, 11), r * 0.8, { plane: 'front', holes: [ngon(0, 0, r * 0.52, 6)], bevel: r * 0.14, seat: true }).translate(0, 0, r * 0.4),
   turn([[r * 0.15, r * 0.56], [r * 0.16, 0]], { segs: 6, round: 0 }),
 ]));
 export const slotScrew = (r) => once(`sl${r}`, () => join([
-  plate(circle(0, 0, r, 14), r * 0.5, { plane: 'front', holes: [rect(-r * 0.78, -r * 0.13, r * 0.78, r * 0.13, 0.0001)], bevel: r * 0.1, seat: true }).translate(0, 0, r * 0.25),
+  plate(circle(0, 0, r, 11), r * 0.5, { plane: 'front', holes: [rect(-r * 0.78, -r * 0.13, r * 0.78, r * 0.13, 0.0001)], bevel: r * 0.1, seat: true }).translate(0, 0, r * 0.25),
   turn([[r * 0.12, r * 0.85], [r * 0.13, 0]], { segs: 6, round: 0 }),
 ]));
 /** Hydraulic union: hex nut between two collars. */

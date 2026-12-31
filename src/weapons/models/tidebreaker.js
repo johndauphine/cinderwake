@@ -64,7 +64,7 @@ export function tidebreaker(kit) {
     for (let i = 0; i < 3; i++) K(plate(rect(-0.0012, -0.0052, 0.0012, 0.0052, 0.0004), 0.0015, { bevel: 0.0004 }), 'blackIron', { at: [-0.0374, BORE + 0.001, 0.0655 + i * 0.0045], bone: 'hammer', micro: true });
     for (const y of [-0.013, 0.013]) {
       K(turn([[0.04, 0], [0.04, 0.003], [0.14, 0.003], [0.14, 0]], { segs: 12, round: 0.0004 }), 'blackIron', { at: [-0.0125, BORE + y, 0] });
-      K(G.spring(0.0046, 0.0009, 0.036, 9), 'brass', { at: [-0.0125, BORE + y, 0.112], micro: true });
+      K(G.spring(0.0046, 0.0009, 0.036, 8, 7), 'brass', { at: [-0.0125, BORE + y, 0.112], micro: true });
     }
 
     // Top cover: ribbed heat guard with a carrying channel for the pressure line.
@@ -110,7 +110,6 @@ export function tidebreaker(kit) {
     for (let i = 0; i < 20; i++) {
       const a = (i / 20) * Math.PI * 2, y = at[1] + Math.sin(a) * 0.0425, z = at[2] + Math.cos(a) * 0.0425;
       K(G.rivet(0.0058), 'blackIron', { at: [X + 0.0135, y, z], dir: [1, 0, 0], bone: 'drum' });
-      K(turn([[-0.02, 0.0032], [0.001, 0.0032]], { segs: 8 }), 'blackIron', { at: [X + 0.0135, y, z], dir: [1, 0, 0], bone: 'drum', micro: true });
     }
     K(plate(circle(0, 0, 0.055, 40), 0.003, { bevel: 0.0006 }), 'blackIron', { at: [X + 0.011, at[1], at[2]], bone: 'drum', tone: 0.15 });
     const star = [];
@@ -132,14 +131,14 @@ export function tidebreaker(kit) {
     // Copper fin stack. The profile is notched for the gas tube and flattened under the sight line.
     const fin = [[-0.03, -0.024, 0.006], [0.03, -0.024, 0.006], [0.033, 0.012, 0.008], [0.02, 0.031, 0.008], [0.009, 0.031, 0.003], [0.006, 0.024, 0.003], [-0.006, 0.024, 0.003], [-0.009, 0.031, 0.003], [-0.02, 0.031, 0.008], [-0.033, 0.012, 0.008]];
     const finGeo = plate(fin, 0.0026, { plane: 'front', bevel: 0.0008, lo: true });
-    for (let i = 0; i < 22; i++) K(finGeo, 'verdigrisCopper', { at: [0, BORE, 0.252 + i * 0.012], glow: (x, y, z) => hot(x, y, z) * (0.72 + 0.28 * Math.min(1, Math.hypot(x, y - BORE) / 0.034)) });
+    for (let i = 0; i < 18; i++) K(finGeo, 'verdigrisCopper', { at: [0, BORE, 0.252 + i * 0.0148], glow: (x, y, z) => hot(x, y, z) * (0.95 - 0.4 * Math.min(1, Math.hypot(x, y - BORE) / 0.034)), pulse: 0.12 });
     // Tie rods that clamp the stack.
     for (const x of [-0.0225, 0.0225]) {
       K(turn([[0.236, 0], [0.236, 0.0042], [0.524, 0.0042], [0.524, 0]], { segs: 12, round: 0.0006 }), 'blackIron', { at: [x, BORE - 0.008, 0] });
       K(G.hexBolt(0.0052), 'blackIron', { at: [x, BORE - 0.008, 0.527], dir: [0, 0, 1], micro: true });
     }
     // Glowing throat seen through open louvres.
-    K(plate([[0.25, 0.108], [0.5, 0.108], [0.5, 0.144], [0.25, 0.144]], 0.05, { bevel: 0.002 }), 'blackIron', { scale: [0.94, 1, 1], glow: (x, y, z) => hot(x, y, z) * 0.9, pulse: 0.8, tone: 0.05 });
+    K(plate([[0.25, 0.108], [0.5, 0.108], [0.5, 0.144], [0.25, 0.144]], 0.05, { bevel: 0.002 }), 'blackIron', { scale: [0.94, 1, 1], glow: (x, y, z) => hot(x, y, z) * 0.9, pulse: 0.35, tone: 0.05 });
 
     // Shroud: folded steel frame carrying four louvres a side.
     const frame = [[0.222, 0.098, 0.004], [0.5, 0.098, 0.004], [0.522, 0.112, 0.006], [0.522, 0.146, 0.006], [0.506, 0.158, 0.006], [0.222, 0.158, 0.004]];
@@ -168,12 +167,12 @@ export function tidebreaker(kit) {
     const body = [];
     for (let i = 0; i < 24; i++) { const a = (i / 24) * Math.PI * 2, r = 0.0275 - 0.0032 * Math.max(0, Math.cos(a * 4) - 0.55) * 2.2; body.push([Math.cos(a) * r, Math.sin(a) * r]); }
     body.smooth = true;
-    for (const [z, d] of [[0.5905, 0.019], [0.6205, 0.013], [0.6455, 0.013]]) K(plate(body, d, { plane: 'front', holes: [circle(0, 0, 0.0125, 14)], bevel: 0.0022, lo: true }), 'blackIron', { at: [0, BORE, z], glow: 0.25 });
+    for (const [z, d] of [[0.5905, 0.019], [0.6205, 0.013], [0.6455, 0.013]]) K(plate(body, d, { plane: 'front', holes: [circle(0, 0, 0.0125, 14)], bevel: 0.0022, lo: true }), 'blackIron', { at: [0, BORE, z], glow: 0.1, pulse: 0.1 });
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-      K(plate(rect(0.58, -0.0045, 0.69, 0.0045, 0.0015), 0.0075, { bevel: 0.0015 }), 'blackIron', { at: [Math.cos(a) * 0.0225, BORE + Math.sin(a) * 0.0225, 0], rot: [0, 0, a], glow: 0.2 });
+      K(plate(rect(0.58, -0.0045, 0.69, 0.0045, 0.0015), 0.0075, { bevel: 0.0015 }), 'blackIron', { at: [Math.cos(a) * 0.0225, BORE + Math.sin(a) * 0.0225, 0], rot: [0, 0, a], glow: 0.1 });
     }
-    K(turn([[0.658, 0.0125], [0.658, 0.026], [0.662, 0.0288], [0.688, 0.0288], [0.695, 0.0245], [0.7, 0.0185], [0.7, 0.0115], [0.692, 0.0085], [0.6, 0.0085], [0.58, 0.0085], [0.58, 0]], { segs: 32 }), 'blackIron', { at: [0, BORE, 0], glow: (x, y, z) => (Math.hypot(x, y - BORE) < 0.013 ? 0.5 : 0.16) });
+    K(turn([[0.658, 0.0125], [0.658, 0.026], [0.662, 0.0288], [0.688, 0.0288], [0.695, 0.0245], [0.7, 0.0185], [0.7, 0.0115], [0.692, 0.0085], [0.6, 0.0085], [0.58, 0.0085], [0.58, 0]], { segs: 32 }), 'blackIron', { at: [0, BORE, 0], glow: (x, y, z) => (Math.hypot(x, y - BORE) < 0.013 ? 0.6 : 0.08) });
     for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; K(plate(rect(-0.0028, -0.0024, 0.0028, 0.0024, 0.0008), 0.008, { plane: 'front', bevel: 0.001 }), 'blackIron', { at: [Math.cos(a) * 0.0222, BORE + Math.sin(a) * 0.0222, 0.6985], rot: [0, 0, a] }); }
   }
 
@@ -182,7 +181,7 @@ export function tidebreaker(kit) {
     K(turn([[0.12, 0], [0.12, 0.022], [0.126, 0.027], [0.15, 0.027], [0.153, 0.0225], [0.226, 0.0225], [0.23, 0.0265], [0.242, 0.0265], [0.246, 0.0225]], { segs: 32 }), 'blackIron', { at: [0, RAM, 0] });
     K(turn([[0.384, 0.0225], [0.388, 0.0285], [0.398, 0.0305], [0.426, 0.0305], [0.434, 0.0275], [0.446, 0.0265], [0.45, 0.0165], [0.45, 0.012]], { segs: 32 }), 'blackIron', { at: [0, RAM, 0] });
     const sleeve = [];
-    for (let i = 0; i < 10; i++) { const z = 0.25 + i * 0.0133; sleeve.push([z, 0.0252, 0.0008], [z + 0.0014, 0.0284, 0.001], [z + 0.0096, 0.0284, 0.001], [z + 0.011, 0.0252, 0.0008]); }
+    for (let i = 0; i < 8; i++) { const z = 0.25 + i * 0.0166; sleeve.push([z, 0.0252, 0.0008], [z + 0.0016, 0.0284, 0.001], [z + 0.012, 0.0284, 0.001], [z + 0.0136, 0.0252, 0.0008]); }
     K(turn([[0.246, 0.022], ...sleeve, [0.386, 0.0252], [0.386, 0.022]], { segs: 24 }), 'rubber', { at: [0, RAM, 0] });
     // Hanger clamps to the belly pan.
     for (const z of [0.236, 0.412]) {

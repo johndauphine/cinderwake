@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { FLASK } from './specs.js';
 
-const STEP = 1 / 60, POINTS = 56, MAX_BOUNCES = 3;
+const STEP = 1 / 60, POINTS = 56;
 
 export function createFlasks(ctx, arsenal, ballistics) {
   const S = ctx.systems, group = new THREE.Group();
@@ -57,9 +57,9 @@ export function createFlasks(ctx, arsenal, ballistics) {
   const arc = new THREE.Mesh(geo, new THREE.ShaderMaterial({ ...common, vertexShader, fragmentShader: `
     varying vec2 vUv; uniform float uT, uLen, uHot;
     void main() {
-      float s = fract(vUv.x * uLen * 2.6 - uT * 1.4), dash = smoothstep(0.0, 0.08, s) * smoothstep(0.62, 0.5, s);
-      float across = 1.0 - abs(vUv.y * 2.0 - 1.0), a = dash * smoothstep(0.0, 0.5, across) * smoothstep(0.0, 0.06, vUv.x) * mix(1.0, 0.35, vUv.x);
-      gl_FragColor = vec4(mix(vec3(1.0, 0.55, 0.2), vec3(1.0, 0.16, 0.03), uHot) * 1.5, a * 0.85);
+      float s = fract(vUv.x * uLen * 4.2 - uT * 1.4), dash = smoothstep(0.0, 0.08, s) * smoothstep(0.62, 0.5, s);
+      float across = 1.0 - abs(vUv.y * 2.0 - 1.0), a = dash * smoothstep(0.0, 0.5, across) * smoothstep(0.02, 0.16, vUv.x) * mix(1.0, 0.45, vUv.x);
+      gl_FragColor = vec4(mix(vec3(1.0, 0.3, 0.05), vec3(1.0, 0.1, 0.01), uHot) * 1.1, a * 0.85);
     }` }));
   const ring = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ ...common, vertexShader, fragmentShader: `
     varying vec2 vUv; uniform float uT, uHot;
@@ -67,7 +67,7 @@ export function createFlasks(ctx, arsenal, ballistics) {
       vec2 p = vUv * 2.0 - 1.0; float r = length(p), w = fwidth(r), a = atan(p.y, p.x);
       float edge = smoothstep(0.03 + w, 0.012, abs(r - 0.92)), ticks = step(0.5, fract(a * 1.9099 + uT * 0.3)) * smoothstep(0.03 + w, 0.012, abs(r - 0.8));
       float pulse = smoothstep(0.08, 0.0, abs(r - fract(uT * 0.9) * 0.9)) * (1.0 - fract(uT * 0.9)) * 0.5;
-      gl_FragColor = vec4(mix(vec3(1.0, 0.55, 0.2), vec3(1.0, 0.16, 0.03), uHot) * 1.4, (edge + ticks * 0.6 + pulse) * 0.8);
+      gl_FragColor = vec4(mix(vec3(1.0, 0.3, 0.05), vec3(1.0, 0.1, 0.01), uHot) * 1.1, (edge + ticks * 0.6 + pulse) * 0.8);
     }` }));
   arc.frustumCulled = ring.frustumCulled = false;
   arc.visible = ring.visible = false;

@@ -12,7 +12,7 @@ export function flask(kit) {
   kit.bone('lever', [0, 0.095, 0]);
 
   // Slag core behind the windows, then the copper body in two spun halves.
-  K(turn([[-0.034, 0], [-0.034, 0.03, 0.008], [0.03, 0.03, 0.008], [0.03, 0]], { segs: 32 }), 'blackIron', { dir: up, glow: 1, tone: 0.5 });
+  K(turn([[-0.034, 0], [-0.034, 0.0345, 0.006], [0.03, 0.0345, 0.006], [0.03, 0]], { segs: 32 }), 'blackIron', { dir: up, glow: 1, tone: 0.5 });
   K(turn([[-0.056, 0], [-0.056, 0.02], [-0.052, 0.027, 0.006], [-0.036, 0.0375, 0.01], [-0.018, 0.039], [-0.018, 0.033]], { segs: 36 }), 'verdigrisCopper', { dir: up, tone: 0.55, glow: (x, y) => Math.max(0, 0.35 + y * 8) });
   K(turn([[0.014, 0.033], [0.014, 0.039], [0.03, 0.0375, 0.012], [0.044, 0.026, 0.01], [0.05, 0.0165, 0.004], [0.062, 0.0165]], { segs: 36 }), 'verdigrisCopper', { dir: up, tone: 0.6, glow: (x, y) => Math.max(0, 0.35 - y * 8) });
   // Rolled seams with rivets.

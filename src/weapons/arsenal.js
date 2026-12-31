@@ -35,7 +35,8 @@ export function createArsenal(ctx) {
    */
   function build(name, { lod = 0, own = true } = {}) {
     const b = bake(name, lod);
-    let heat = { value: new THREE.Vector4(0, 0, 3.2, 0) }, mats;
+    // A flask always holds live slag, so it is never quite dark.
+    let heat = { value: new THREE.Vector4(name === 'flask' ? 0.5 : 0, 0, 2.6, 0) }, mats;
     if (own || !b.shared) {
       mats = b.mats.map((m) => finisher.material(m, b.density, heat, PAINT[name]));
       if (!own) b.shared = { mats, heat };

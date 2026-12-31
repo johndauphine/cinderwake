@@ -63,6 +63,35 @@ export async function create(ctx) {
   const worldPos = (node, out) => { node.updateWorldMatrix(true, false); return out.setFromMatrixPosition(node.matrixWorld); };
   const worldDir = (node, axis, out) => out.setFromMatrixColumn(node.matrixWorld, axis).normalize();
 
+  /* ---------------------------------------------------------------- vent flare */
+
+  // The hands may turn the louvres away from the camera, so the pulse is also shown as a flare that always faces it.
+  const flare = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    uniforms: { uLevel: { value: 0 } }, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+    vertexShader: 'varying vec2 vP; void main() { vP = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      varying vec2 vP; uniform float uLevel;
+      void main() {
+        float r = length(vP), edge = smoothstep(1.0, 0.55, r);
+        float glow = exp(-r * r * 9.0) + 0.5 * exp(-abs(vP.y) * 26.0 - abs(vP.x) * 2.6);
+        gl_FragColor = vec4(mix(vec3(1.0, 0.3, 0.05), vec3(1.0, 0.62, 0.24), glow) * glow * uLevel, edge);
+      }`,
+  }));
+  flare.name = 'vent flare';
+  flare.renderOrder = 21;
+  flare.frustumCulled = false;
+  ctx.scene.add(flare);
+
+  function showFlare() {
+    const p = cur.object.visible ? cur.state.pulse() : 0;
+    flare.visible = p > 0.02;
+    if (!flare.visible) return;
+    worldPos(cur.ventNode, flare.position);
+    flare.quaternion.setFromRotationMatrix(ctx.camera.matrixWorld);
+    flare.scale.setScalar(0.2 + 0.3 * p);
+    flare.material.uniforms.uLevel.value = 1.3 * p * p;
+  }
+
   /* ---------------------------------------------------------------- spent collars and casings */
 
   const spent = Object.fromEntries(['collar', 'casing'].map((name) => {
@@ -139,7 +168,7 @@ export async function create(ctx) {
   function steam(gun, on) {
     if (!on) { gun.steam.forEach((s) => s.release()); gun.steam.length = 0; return; }
     if (gun.steam.length || !S.vfx?.emitter) return;
-    for (let i = 0; i < 2; i++) { const s = S.vfx.emitter('steam', { level: 0.5 }); if (s?.release) gun.steam.push(s); }
+    for (let i = 0; i < 2; i++) { const s = S.vfx.emitter('steam', { level: 0.28 }); if (s?.release) gun.steam.push(s); }
   }
 
   function vent() {
@@ -162,7 +191,7 @@ export async function create(ctx) {
       S.render?.addShake?.(0.03, 0.12);
       events.emit('vent:clean', { weapon: g.id, pos, dir, buff: CLEAN.buff, duration: CLEAN.time });
     } else if (result === 'miss') {
-      g.steam.forEach((s) => { s.level = 0.95; });
+      g.steam.forEach((s) => { s.level = 0.6; });
       S.render?.addShake?.(0.05, 0.2);
       // A scald stings but never kills.
       if ((S.player?.hp ?? 0) > MISS.scald * 2) S.player.damage?.(MISS.scald, pos);
@@ -209,7 +238,8 @@ export async function create(ctx) {
   /** Cooling, blooming and glowing, for every gun, so one in the holster cools too. */
   function tend(g, dt) {
     const h = g.state, s = g.spec.spread;
-    const event = h.update(dt);
+    const before = h.t, event = h.update(dt);
+    if (g === cur && h.venting && !h.missed && before < h.a && h.t >= h.a) S.vfx?.light?.(worldPos(g.ventNode, v), 0xffa040, 5, 4, g.spec.vent.time * g.spec.vent.half, 0.12);
     if (event === 'done') { steam(g, false); events.emit('vent:end', { weapon: g.id }); }
     g.wait = Math.max(g === cur && trigger > 0 ? -dt : 0, g.wait - dt);
     g.bloom = Math.max(0, g.bloom - s.settle * dt * (g.calm < 0.09 ? 0.25 : 1));
@@ -218,7 +248,7 @@ export async function create(ctx) {
     const u = g.object.userData.heat;
     // Metal lags the number a little, so glow swells and fades instead of stepping.
     u.x += (h.heat - u.x) * Math.min(1, dt * (h.heat > u.x ? 9 : 5));
-    u.y = h.pulse() * 7;
+    u.y = h.pulse() * 3.6;
     g.motion.update(g.object, dt, h.heat, h.venting ? h.t : 0, trigger, g.interval);
     if (g.steam.length) {
       worldPos(g.ventNode, v);
@@ -256,7 +286,7 @@ export async function create(ctx) {
       if (!spec) return;
       poseVent(gun, t);
       gun.userData.heat.x = Math.max(0, 1 - t) ** 1.3;
-      gun.userData.heat.y = pulseAt(t, spec.vent.slots[1], 2, spec.vent.half) * 7;
+      gun.userData.heat.y = pulseAt(t, spec.vent.slots[1], 2, spec.vent.half) * 3.6;
     },
     fire, vent, equip,
     swap: () => equip(last),
@@ -293,11 +323,13 @@ export async function create(ctx) {
     },
     fixedUpdate(dt) { flasks.fixedUpdate(dt); },
     lateUpdate() {
+      showFlare();
       // Keep the reticle's wall warning live even when not shooting.
       if (S.player?.pos && cur.object.visible) ballistics.solve(worldPos(cur.muzzle, v), cur.spec.range);
     },
     dispose() {
       ballistics.clear(); flasks.dispose();
+      flare.removeFromParent(); flare.geometry.dispose(); flare.material.dispose();
       guns.forEach((g) => { steam(g, false); g.object.removeFromParent(); });
       Object.values(spent).forEach((s) => s.mesh.removeFromParent());
       arsenal.dispose();

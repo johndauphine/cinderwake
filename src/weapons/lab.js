@@ -51,10 +51,13 @@ export async function lab(ctx, api) {
         add('longshore', 0, 0.42, 0); add('tidebreaker', 0, 0.09, 0); add('hullgate', 0, -0.24, 0); add('flask', 0, -0.2, 0.75);
         v = { from: [-1.9, 0.12, 0.3], to: [0, 0.1, 0.25], fov: 42 };
       } else add(name, 0, 0, 0);
-      cam.position.set(...v.from.map((x) => x * small)).add(stand.position);
-      ctx.controls.target.set(...(name === 'flask' ? [0, 0.005, 0] : v.to)).add(stand.position);
+      // The Longshore is half as long again, so its profile views step back and centre further forward.
+      const side = (view === 'left' || view === 'right') && name === 'longshore';
+      cam.position.set(...v.from.map((x) => x * (side ? 1.28 : small))).add(stand.position);
+      ctx.controls.target.set(...(name === 'flask' ? [0, 0.005, 0] : side ? [0, 0.07, 0.26] : v.to)).add(stand.position);
       cam.fov = v.fov;
       cam.updateProjectionMatrix();
+      if (side) cam.position.z += 0.1;
       ctx.controls.update();
     },
     get stats() { return api.stats(); },
@@ -80,14 +83,16 @@ export async function lab(ctx, api) {
         m.position.set(x, y, z); m.castShadow = m.receiveShadow = true;
         ctx.scene.add(m);
         const c = { center: m.position.clone(), half: new THREE.Vector3(w / 2, h / 2, d / 2), yaw: 0, surface: 'stone' };
-        boxes.push(c); S.physics?.addStatic?.(c);
+        boxes.push(c); S.physics?.addCollider?.(c);
       };
       box(0, 2, 16, 14, 4, 0.6); box(-2.6, 0.6, 5, 1.6, 1.2, 0.5); box(2.4, 0.6, 7, 1.6, 1.2, 0.5);
       const dummies = [[-1, 8], [0.6, 11], [0.6, 12.5]].map(([x, z]) => {
         const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 1.1, 6, 18), S.materials.get('ceramic'));
         mesh.position.set(x, 0.95, z); mesh.castShadow = true;
         ctx.scene.add(mesh);
-        return { type: 'potter', pos: new THREE.Vector3(x, 0, z), hp: 160, mesh };
+        const e = { type: 'potter', pos: new THREE.Vector3(x, 0, z), hp: 160, mesh };
+        S.physics?.registerHitVolumes?.(e, 2, [{ shape: 'capsule', bone: mesh, a: new THREE.Vector3(0, -0.55, 0), b: new THREE.Vector3(0, 0.55, 0), radius: 0.4, part: 'chest' }]);
+        return e;
       });
       if (!S.world) S.world = { colliders: boxes };
       if (!S.enemies) S.enemies = { list: dummies, damage(e, hit) { e.hp -= hit.damage; if (e.hp <= 0) e.mesh.rotation.x = 1.2; } };

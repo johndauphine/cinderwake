@@ -11,15 +11,16 @@ const SIZE = 1024;
 
 /**
  * grain: cast texture strength, brush: scratch strength, wear: how far edges have chipped,
+ * lift: brightens the library colour, since a gun in shade must still read against dark ground,
  * layers: 1 if there is paint and primer over the metal, stencil: 1 for painted marks, 0 for stamped ones.
  * base is only used while the materials system is missing.
  */
 const FINISH = {
-  blackIron: { bare: [0.27, 0.262, 0.255], bareRough: 0.34, grain: 0.55, brush: 0.35, wear: 0.26, layers: 0, stencil: 0, ink: [0.5, 0.49, 0.46], base: { color: 0x2b2f31, metalness: 0.85, roughness: 0.5 } },
+  blackIron: { lift: 1.5, bare: [0.27, 0.262, 0.255], bareRough: 0.34, grain: 0.55, brush: 0.35, wear: 0.26, layers: 0, stencil: 0, ink: [0.5, 0.49, 0.46], base: { color: 0x2b2f31, metalness: 0.85, roughness: 0.5 } },
   brass: { bare: [0.86, 0.66, 0.34], bareRough: 0.2, grain: 0.18, brush: 0.55, wear: 0.4, layers: 0, stencil: 0, ink: [0.06, 0.045, 0.03], base: { color: 0x9a7238, metalness: 1, roughness: 0.36 } },
   verdigrisCopper: { bare: [0.8, 0.42, 0.27], bareRough: 0.28, grain: 0.35, brush: 0.4, wear: 0.42, layers: 0, stencil: 0, ink: [0.04, 0.04, 0.03], base: { color: 0x6d6a55, metalness: 0.75, roughness: 0.55 } },
-  paintedSteel: { bare: [0.42, 0.41, 0.4], bareRough: 0.32, grain: 0.22, brush: 0.5, wear: 0.33, layers: 1, stencil: 1, ink: [0.78, 0.7, 0.55], base: { color: 0x43585a, metalness: 0.05, roughness: 0.48 } },
-  rubber: { bare: [0.075, 0.075, 0.072], bareRough: 0.62, grain: 0.7, brush: 0.12, wear: 0.05, layers: 0, stencil: 0, ink: [0.02, 0.02, 0.02], base: { color: 0x191b1c, metalness: 0, roughness: 0.78 } },
+  paintedSteel: { lift: 1.15, bare: [0.42, 0.41, 0.4], bareRough: 0.32, grain: 0.22, brush: 0.5, wear: 0.33, layers: 1, stencil: 1, ink: [0.78, 0.7, 0.55], base: { color: 0x43585a, metalness: 0.05, roughness: 0.48 } },
+  rubber: { lift: 1.35, bare: [0.075, 0.075, 0.072], bareRough: 0.62, grain: 0.7, brush: 0.12, wear: -0.7, layers: 0, stencil: 0, ink: [0.02, 0.02, 0.02], base: { color: 0x191b1c, metalness: 0, roughness: 0.78 } },
   charredWood: { bare: [0.15, 0.088, 0.05], bareRough: 0.5, grain: 0.3, brush: 0.3, wear: 0.24, layers: 0, stencil: 0, ink: [0.02, 0.015, 0.01], base: { color: 0x3a2418, metalness: 0, roughness: 0.62 } },
   suitPlate: { bare: [0.4, 0.39, 0.37], bareRough: 0.32, grain: 0.4, brush: 0.4, wear: 0.45, layers: 1, stencil: 1, ink: [0.72, 0.5, 0.2], base: { color: 0x34393a, metalness: 0.4, roughness: 0.52 } },
 };
@@ -198,7 +199,7 @@ float wpAo = 1.0; vec3 wpGlow = vec3(0.0);
 vec3 wpBlackBody(float t) {
   vec3 c = mix(vec3(0.42, 0.012, 0.0), vec3(1.0, 0.102, 0.007), smoothstep(0.08, 0.55, t));
   c = mix(c, vec3(1.0, 0.546, 0.147), smoothstep(0.5, 1.0, t));
-  return c * t * t * (0.35 + 2.2 * t * t);
+  return c * t * t * (0.3 + 1.1 * t * t);
 }
 float wpMarkAt(vec2 m, float cell) {
   float c = cell - 1.0;
@@ -229,7 +230,7 @@ const FRAG_BODY = /* glsl */`
   float hair = smoothstep(0.35, 0.9, s1.r + s2.r * 0.45) * wpA.y * (0.35 + 0.65 * n1.g);
   bare = max(bare, hair * 0.6);
 
-  vec3 col = diffuseColor.rgb * mix(0.74, 1.22, n1.r) * mix(0.84, 1.14, tone);
+  vec3 col = diffuseColor.rgb * wpB.w * mix(0.74, 1.22, n1.r) * mix(0.84, 1.14, tone);
   col = mix(col, col * vec3(0.55, 0.5, 0.46), smoothstep(0.52, 0.8, n2.g) * 0.55);
   col = mix(col, vec3(0.19, 0.075, 0.035), primer * 0.85);
   col = mix(col, wpBare.rgb * mix(0.72, 1.1, n2.r), bare);
@@ -280,7 +281,7 @@ const FRAG_BODY = /* glsl */`
 
   /* Cooler skin forms where air moves, so hot metal is never one flat colour. */
   float t = clamp(wpHeat.x * vWpFx.z * mix(0.78, 1.14, n2.r), 0.0, 1.1);
-  wpGlow = wpBlackBody(t) * wpHeat.z + vec3(1.0, 0.46, 0.12) * (vWpFx.w > 1.0 ? vWpFx.w - 1.0 : vWpFx.w * wpHeat.y) * mix(0.7, 1.2, n1.r);
+  wpGlow = wpBlackBody(t) * wpHeat.z + vec3(1.0, 0.36, 0.07) * (vWpFx.w > 1.0 ? vWpFx.w - 1.0 : vWpFx.w * wpHeat.y) * mix(0.7, 1.2, n1.r);
 }
 `;
 
@@ -307,7 +308,7 @@ export function createFinisher(ctx) {
       wpSheet: { value: sheet }, wpDensity: { value: density.tex }, wpMin: { value: density.min }, wpSize: { value: density.size },
       wpInk: { value: new THREE.Vector3(...f.ink) }, wpBare: { value: new THREE.Vector4(...f.bare, f.bareRough) },
       wpA: { value: new THREE.Vector4(f.grain, f.brush, f.wear, name === 'rubber' ? 0.35 : 0.8) },
-      wpB: { value: new THREE.Vector4(f.layers, f.stencil, name === 'rubber' || name === 'charredWood' ? 0 : 1, 0) }, wpHeat: heat,
+      wpB: { value: new THREE.Vector4(f.layers, f.stencil, name === 'rubber' || name === 'charredWood' ? 0 : 1, f.lift || 1) }, wpHeat: heat,
     };
     m.onBeforeCompile = (shader, renderer) => {
       Object.assign(shader.uniforms, uniforms);

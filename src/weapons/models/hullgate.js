@@ -3,7 +3,8 @@
  *
  * Two side-by-side bores sit in one forged gate block. External hammers fall one after the other, a screw-lock wheel
  * on the right seals the breech, and a corrugated copper saddle over the bores takes the heat. The saddle's two
- * clamshell louvres lift like bilge hatches to vent. Charred timber where hands go, because iron gets too hot. No rubber: it would not survive this gun.
+ * clamshell louvres lift like bilge hatches to vent. Charred timber where hands go,
+ * because iron gets too hot and rubber would not survive this gun.
  */
 import * as G from '../geo.js';
 import { MARK } from '../finish.js';
@@ -26,7 +27,7 @@ export function hullgate(kit) {
   // Bores.
   for (const s of [-1, 1]) {
     K(turn([[0.13, 0.034], [0.168, 0.034], [0.174, 0.0275], [0.49, 0.0262], [0.49, 0.024]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => hot(x, y, z) * 0.8 });
-    K(turn([[0.548, 0.0215], [0.548, 0.0298], [0.552, 0.0325], [0.572, 0.0325], [0.578, 0.0295], [0.578, 0.0232], [0.57, 0.0205], [0.42, 0.0205], [0.42, 0]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => (Math.hypot(Math.abs(x) - GAP, y - BORE) < 0.0225 ? 0.5 : 0.12) });
+    K(turn([[0.548, 0.0215], [0.548, 0.0298], [0.552, 0.0325], [0.572, 0.0325], [0.578, 0.0295], [0.578, 0.0232], [0.57, 0.0205], [0.42, 0.0205], [0.42, 0]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => (Math.hypot(Math.abs(x) - GAP, y - BORE) < 0.0225 ? 0.6 : 0.08) });
     for (const z of [0.205, 0.415]) K(turn([[z - 0.007, 0.0265], [z - 0.007, 0.0302], [z + 0.007, 0.0302], [z + 0.007, 0.0265]], { segs: 32 }), 'brass', { at: [s * GAP, BORE, 0] });
   }
 
@@ -77,27 +78,26 @@ export function hullgate(kit) {
   // Copper saddle: corrugated plates across both bores.
   const saddle = [[-0.064, 0.092, 0.003], [-0.058, 0.092, 0.003], [-0.0575, 0.118, 0.02], [-0.0345, 0.1405, 0.02], [-0.006, 0.127, 0.01], [0.006, 0.127, 0.01], [0.0345, 0.1405, 0.02], [0.0575, 0.118, 0.02], [0.058, 0.092, 0.003], [0.064, 0.092, 0.003], [0.067, 0.122, 0.02], [0.05, 0.147, 0.012], [-0.05, 0.147, 0.012], [-0.067, 0.122, 0.02]];
   const finGeo = plate(saddle, 0.003, { plane: 'front', bevel: 0.0009, lo: true });
-  for (let i = 0; i < 17; i++) K(finGeo, 'verdigrisCopper', { at: [0, 0, 0.226 + i * 0.0108], glow: (x, y, z) => hot(x, y, z) * (0.75 + 0.25 * Math.min(1, Math.abs(x) / 0.05)) });
-  K(plate(rect(0.222, -0.045, 0.402, 0.045, 0.004), 0.004, { plane: 'top', bevel: 0.001 }), 'blackIron', { at: [0, 0.1375, 0], glow: (x, y, z) => hot(x, y, z), pulse: 0.8, tone: 0.1 });
+  for (let i = 0; i < 17; i++) K(finGeo, 'verdigrisCopper', { at: [0, 0, 0.226 + i * 0.0108], glow: (x, y, z) => hot(x, y, z) * (0.92 - 0.4 * Math.min(1, Math.abs(x) / 0.05)), pulse: 0.08 });
+  K(plate(rect(0.222, -0.045, 0.402, 0.045, 0.004), 0.004, { plane: 'top', bevel: 0.001 }), 'blackIron', { at: [0, 0.1375, 0], glow: (x, y, z) => hot(x, y, z), pulse: 0.35, tone: 0.1 });
   for (const s of [-1, 1]) {
     const bone = s > 0 ? 'louvreL0' : 'louvreR0';
     // Hatch leaves meet on the centre line and hinge at the outside.
     K(plate([[0.219, s * 0.0015, 0.004], [0.405, s * 0.0015, 0.004], [0.405, s * 0.05, 0.008], [0.219, s * 0.05, 0.008]], 0.0045, { plane: 'top', bevel: 0.0015, holes: Array.from({ length: 6 }, (_, i) => slot(0.24 + i * 0.0288, s * 0.014, 0.24 + i * 0.0288, s * 0.036, 0.0052)) }), 'paintedSteel', { at: [0, 0.152, 0], bone, tone: 0.5 });
-    for (let i = 0; i < 6; i++) K(plate([[-0.0068, -0.001, 0.0006], [0.0068, 0.0036, 0.0008], [0.0062, 0.0056, 0.0008], [-0.0074, 0.001, 0.0006]], 0.025, { bevel: 0.0007 }), 'paintedSteel', { at: [s * 0.025, 0.1535, 0.2405 + i * 0.0288], bone, tone: 0.5, micro: true });
+    for (let i = 0; i < 6; i++) K(plate([[-0.0068, -0.001, 0.0006], [0.0068, 0.0036, 0.0008], [0.0062, 0.0056, 0.0008], [-0.0074, 0.001, 0.0006]], 0.025, { bevel: 0.0007 }), 'paintedSteel', { at: [s * 0.025, 0.1535, 0.2405 + i * 0.0288], bone, tone: 0.5, wear: 0.45, micro: true });
     K(turn([[0.216, 0], [0.216, 0.0046], [0.262, 0.0046], [0.262, 0.0036], [0.362, 0.0036], [0.362, 0.0046], [0.408, 0.0046], [0.408, 0]], { segs: 16, round: 0.0006 }), 'brass', { at: [s * 0.053, 0.149, 0], bone });
     K(plate(rect(-0.007, -0.0035, 0.007, 0.0035, 0.0025), 0.006, { bevel: 0.0014 }), 'brass', { at: [s * 0.009, 0.156, 0.392], bone, micro: true });
   }
 
-  // Timber fore-end, bellied and strapped, with finger grooves.
+  // Timber fore-end, bellied and strapped.
   const fore = plate([[-0.052, 0.082, 0.006], [-0.061, 0.056, 0.02], [-0.044, 0.026, 0.02], [0, 0.017, 0.05], [0.044, 0.026, 0.02], [0.061, 0.056, 0.02], [0.052, 0.082, 0.006]], 0.232, { plane: 'front', bevel: 0.007, bevelSegs: 3 });
-  G.warp(fore, (p) => { const t = p.z / 0.116; const k = 1 - 0.12 * t * t; p.x *= k; p.y = 0.082 + (p.y - 0.082) * (1 - 0.16 * t * t + 0.05 * Math.cos(t * 3)); });
+  G.warp(fore, (p) => { const t = p.z / 0.116; const k = 1 - 0.05 * t * t; p.x *= k; p.y = 0.082 + (p.y - 0.082) * (1.02 - 0.05 * t * t); });
   K(fore, 'charredWood', { at: [0, 0, 0.314], tone: 0.5 });
-  for (const s of [-1, 1]) for (let i = 0; i < 7; i++) K(plate(slot(-0.0085, -0.012, 0.0085, 0.012, 0.0022), 0.004, { bevel: 0.0015, lo: true }), 'charredWood', { at: [s * 0.0578, 0.054, 0.25 + i * 0.0205], rot: [0, 0, s * -0.12], tone: 0.42, micro: true });
   for (const z of [0.212, 0.4]) {
     K(plate([[-0.062, 0.095, 0.004], [-0.065, 0.055, 0.02], [-0.046, 0.0215, 0.02], [0, 0.0125, 0.05], [0.046, 0.0215, 0.02], [0.065, 0.055, 0.02], [0.062, 0.095, 0.004], [0.057, 0.095, 0.002], [0.0595, 0.055, 0.02], [0.043, 0.0275, 0.02], [0, 0.0185, 0.05], [-0.043, 0.0275, 0.02], [-0.0595, 0.055, 0.02], [-0.057, 0.095, 0.002]], 0.017, { plane: 'front', bevel: 0.0016 }), 'verdigrisCopper', { at: [0, 0, z], tone: 0.7 });
     for (const s of [-1, 1]) kit.fasten(G.hexBolt(0.0042), 'brass', [[s * 0.063, 0.082, z]], [s, 0, 0.0]);
   }
-  K(turn([[0, 0.012], [0.004, 0.012], [0.006, 0.0095], [0.006, 0]], { segs: 24 }), 'brass', { at: [0, 0.019, 0.306], dir: [0, -1, 0] });
+  K(turn([[0, 0.012], [0.004, 0.012], [0.006, 0.0095], [0.006, 0]], { segs: 24 }), 'brass', { at: [0, 0.0235, 0.306], dir: [0, -1, 0] });
 
   // Trigger group.
   K(plate([[-0.01, 0.058, 0.004], [-0.002, 0.006, 0.014], [0.03, -0.004, 0.014], [0.082, 0.004, 0.016], [0.096, 0.058, 0.004]], 0.019, { bevel: 0.0026, bevelSegs: 2, holes: [[[0.003, 0.05, 0.004], [0.008, 0.014, 0.01], [0.031, 0.0045, 0.01], [0.075, 0.0115, 0.012], [0.085, 0.05, 0.004]]] }), 'blackIron');
@@ -107,7 +107,6 @@ export function hullgate(kit) {
   const gripG = plate([[-0.036, 0.062, 0.01], [0.014, 0.056, 0.008], [0.018, 0.012, 0.02], [0.004, -0.058, 0.02], [-0.004, -0.078, 0.008], [-0.05, -0.068, 0.012], [-0.036, -0.01, 0.05]], 0.044, { bevel: 0.0135, bevelSegs: 4, rim: 0.001 });
   K(gripG, 'charredWood', { tone: 0.6 });
   for (const s of [-1, 1]) {
-    for (let i = 0; i < 5; i++) for (let j = 0; j < 7; j++) K(plate(ngon(0, 0, 0.0031, 4), 0.0024, { bevel: 0.0011, seat: true }), 'charredWood', { at: [s * 0.0222, 0.024 - j * 0.0092 + (i & 1) * 0.0046, -0.021 + i * 0.0062 - j * 0.0024], tone: 0.45, micro: true });
     kit.fasten(G.slotScrew(0.0046), 'brass', [[s * 0.0222, 0.041, -0.011]], [s, 0, 0]);
   }
   K(plate([[-0.054, -0.083, 0.005], [-0.002, -0.093, 0.005], [-0.001, -0.075, 0.004], [-0.052, -0.066, 0.004]], 0.036, { bevel: 0.0035, bevelSegs: 2 }), 'brass', { tone: 0.3 });
