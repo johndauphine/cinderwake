@@ -495,6 +495,7 @@ export async function create(ctx) {
     } else {
       waveT += dt;
       release(dt);
+      alive(); // Count whoever just walked in, or a lone last arrival would clear the wave.
       hazards(dt);
       if (phase === 'down') {
         bleed -= dt;
