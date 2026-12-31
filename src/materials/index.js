@@ -35,13 +35,13 @@ const SPEC = {
   basaltFloor: { ...STONE, map: 'world', wetness: 0.75, macro: [0.34, 0.12, 0.5, 0.36], flags: { MT_BLOCKS: 1, MT_ROWS: 1, MT_PUDDLE: 1 }, rows: [5, 0] },
   wetConcrete: { ...STONE, map: 'world', wetness: 0.7, macro: [0.36, 0.12, 0.5, 0], flags: { MT_ROWS: 1, MT_PUDDLE: 1 }, rows: [1, 0] },
   rubble: { ...STONE, wetness: 0.6, macro: [0.4, 0.12, 0.5, 0], flags: { MT_STOCH: 1 } },
-  blackIron: { under: ['#777a79', 0.32, 0.96], edge: 0.42, wetness: 0.4, flags: { MT_STOCH: 1 }, macro: [0.28, 0.1, 0.2, 0], patina: ['#5b3d2a', 0.78, 0.5, 0.16, 0.88, 0.5] },
+  blackIron: { under: ['#777a79', 0.32, 0.96], edge: 0.42, wetness: 0.4, flags: { MT_STOCH: 1 }, macro: [0.28, 0.1, 0.2, 0], patina: ['#443026', 0.8, 0.5, 0.24, 0.88, 0.6] },
   rivetPlate: { under: ['#7d807e', 0.34, 0.96], wetness: 0.5, flags: { MT_ROWS: 1 }, rows: [2, 0], macro: [0.3, 0.12, 0.3, 0], patina: ['#573b2a', 0.72, 0.7, 0.18, 0.88, 0.5] },
-  verdigrisCopper: { under: ['#b07a58', 0.3, 1], edge: 0.44, wetness: 0.45, flags: { MT_ROWS: 1 }, rows: [2, 0.5], macro: [0.26, 0.1, 0.1, 0], patina: ['#3f716a', 1.1, 0.75, 0.32, 0.8, 0.6] },
+  verdigrisCopper: { under: ['#b07a58', 0.3, 1], edge: 0.44, wetness: 0.45, flags: { MT_ROWS: 1 }, rows: [2, 0.5], macro: [0.26, 0.1, 0.1, 0], patina: ['#3b7070', 1.2, 0.5, 0.36, 0.8, 0.6] },
   brass: { under: ['#e0b468', 0.2, 1], edge: 0.5, soft: 0.12, flags: { MT_STOCH: 1 }, macro: [0.16, 0.08, 0.1, 0], det: [5, 0.07, 0.12, 0.12], patina: ['#3c3424', 0.86, 0.25, 0.42, 0.62, 0.3] },
   gantryGrate: { map: 'uv', under: ['#868a89', 0.3, 0.96], edge: 0, wetness: 0.4, flags: { MT_CUTOUT: 1 }, side: THREE.DoubleSide, macro: [0.3, 0.1, 0.4, 0] },
   roofSheet: { under: ['#8b9190', 0.4, 0.9], wetness: 0.6, macro: [0.34, 0.12, 0.3, 0], patina: ['#5b3f2c', 0.86, 0.9, 0.2, 0.88, 0.5] },
-  paintedSteel: { tint: '#94733c', under: ['#6d706f', 0.42, 0.9], edge: 0.5, soft: 0.02, wetness: 0.4, macro: [0.24, 0.12, 0.2, 0], patina: ['#4a3426', 0.8, 0.55, 0.035, 0.88, 0.35] },
+  paintedSteel: { tint: '#94733c', under: ['#6d706f', 0.42, 0.9], edge: 0.5, soft: 0.02, wetness: 0.4, macro: [0.24, 0.12, 0.2, 0], patina: ['#46382e', 0.84, 0.5, 0.035, 0.86, 0.35] },
   suitPlate: { under: ['#8a8d8b', 0.28, 0.97], edge: 0.44, soft: 0.035, wetness: 0.35, flags: { MT_STOCH: 1 }, macro: [0.2, 0.1, 0.2, 0], det: [6, 0.045, 0.1, 0.12] },
   canvas: { under: ['#8f866d', 0.95, 0], edge: 0.12, soft: 0.2, porous: 0.9, wetness: 0.3, det: [9, 0.05, 0.1, 0.05] },
   gloves: { under: ['#75614a', 0.8, 0], edge: 0.25, soft: 0.2, porous: 0.6, wetness: 0.3, flags: { MT_STOCH: 1 }, det: [9, 0.05, 0.1, 0.05] },
@@ -161,11 +161,10 @@ export async function create(ctx) {
     if (spec.side !== undefined) m.side = spec.side;
     if (spec.flags.MT_CUTOUT) {
       // `map` is only there so shadow and depth passes cut the same holes. It needs metre UVs, like the surface.
-      const cut = set.a.clone();
-      cut.repeat.setScalar(1 / size);
-      cut.updateMatrix();
-      m.map = cut;
-      m.alphaTest = 0.5;
+      // It must be the baked texture itself: a clone of a render target's texture has no pixels. So all scales share one repeat.
+      set.a.repeat.setScalar(1 / size);
+      m.map = set.a;
+      m.alphaTest = 0.38; // below the mean coverage, so the coarse mips used for shadows stay solid
     }
     if (spec.flags.MT_WATER) { m.transparent = true; m.depthWrite = false; }
     return dress(m, { name, opts, flags, uniforms: u });

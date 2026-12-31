@@ -260,7 +260,7 @@ export const RECIPES = {
     shade: /* glsl */`${SH} {
       float tarn = sat(m.x * 0.3 + cav * 0.8 - edge * 0.4 + m.y * 0.4);
       s.mask = sat(0.4 + n1(p, 9.0) * 0.14 + n2(p, 27.0) * 0.12 + cav * 0.4 + m.y * 0.2);
-      vec3 b = mix(${C('#8b7442')}, ${C('#bfa566')}, sat(0.5 + n1(p, 5.0) * 0.5));
+      vec3 b = mix(${C('#8f6d38')}, ${C('#c39c58')}, sat(0.5 + n1(p, 5.0) * 0.5));
       vec3 t = mix(${C('#33261a')}, ${C('#5e4a2a')}, sat(0.5 + n2(p, 8.0)));
       s.col = mix(b, t, tarn * 0.75);
       s.col = mix(s.col, ${C('#4d7f70')}, sat(cav * 1.4 + m.y * 0.5 - 0.35) * 0.4);
@@ -276,9 +276,9 @@ export const RECIPES = {
     height: /* glsl */`vec4 height(vec2 p) {
       // Serrated bearing bars every 40 mm, twisted cross rods every 100 mm.
       float x = abs(fract(p.x * 10.0) - 0.5) * 0.04, y = abs(fract(p.y * 4.0) - 0.5) * 0.1;
-      float bar = smoothstep(0.0048, 0.0041, x), rod = smoothstep(0.0056, 0.0048, y);
+      float bar = smoothstep(0.0066, 0.0056, x), rod = smoothstep(0.0076, 0.0066, y);
       float serr = abs(fract(p.y * 32.0) - 0.5) * 0.18, tw = sin((p.x * 20.0 + y * 90.0) * 6.2832) * 0.05;
-      float hb = 0.86 - serr - x * x * 3600.0, hr = 0.55 + tw + sqrt(max(0.0, 1.0 - y * y / 0.000031)) * 0.2;
+      float hb = 0.86 - serr - x * x * 1900.0, hr = 0.55 + tw + sqrt(max(0.0, 1.0 - y * y / 0.000058)) * 0.2;
       float weld = smoothstep(0.011, 0.004, length(vec2(x, y))) * 0.1;
       float on = max(bar, rod);
       return vec4(max(max(bar * hb, rod * hr) + weld * on, 0.05) + n1(p, 5.0) * 0.03 * on, on, bar, weld * 8.0);
@@ -354,22 +354,22 @@ export const RECIPES = {
     size: 0.6, res: 1024, depth: 0.0011, scans: ['rusty_metal_02'],
     height: /* glsl */`vec4 height(vec2 p) {
       float peel = n2(p, 25.0) * 0.1 + n1(p, 11.0) * 0.08;
-      float s1 = 1.0 - smoothstep(0.0, 0.016, abs(n1(p, vec2(3.0, 5.0)) + 0.06));
-      float s2 = 1.0 - smoothstep(0.0, 0.014, abs(n2(p + 0.3, vec2(6.0, 2.0))));
+      float s1 = 1.0 - smoothstep(0.0, 0.016, abs(n1(p, vec2(1.0, 9.0)) + 0.06));
+      float s2 = 1.0 - smoothstep(0.0, 0.014, abs(n2(p + 0.3, vec2(11.0, 1.0))));
       float scr = max(s1 * step(0.05, sm(p, 5.0)), s2 * step(0.1, sm(p + 0.4, 4.0)));
       vec4 w = wo(p, 2.0); float ding = smoothstep(0.2, 0.03, w.x) * step(0.78, w.z);
       return vec4(0.62 + peel + n1(p, 2.0) * 0.08 - scr * 0.2 - ding * 0.45, scr, ding, 0.0);
     }`,
     shade: /* glsl */`${SH} {
       vec3 mc = scanCol0(p, vec2(0.0)); g += scanSlope0(p, vec2(0.0)) * 0.3;
-      vec3 c = mix(${C('#1d2022')}, ${C('#363b3d')}, sat(0.45 + n1(p, 4.0) * 0.6)) * toned(mc, 0.25, 0.05);
+      vec3 c = mix(${C('#1d2022')}, ${C('#363b3d')}, sat(0.45 + n1(p, 2.0) * 0.35)) * toned(mc, 0.1, 0.05);
       c = mix(c, ${C('#2b3140')}, sat(n2(p, 2.0)) * 0.35);
-      float dust = sat(n2(p, 3.0) * 0.9 + cav * 0.9 - 0.12);
+      float dust = sat(n2(p, 1.0) * 0.5 + cav * 1.1 - 0.08);
       c = mix(c, ${C('#4c4a45')}, dust * 0.2);
       s.col = mix(c, ${C('#74797a')}, m.x * 0.45 + m.y * 0.3);
       s.metal = mix(0.62, 0.9, max(m.x, m.y)) * (1.0 - dust * 0.4);
-      s.rough = clamp(0.43 + 0.13 * n1(p, 6.0) + (1.0 - lum(mc)) * 0.12 + dust * 0.26 - m.x * 0.08, 0.24, 0.85);
-      s.wear = sat(0.34 + n1(p, 5.0) * 0.3 + n2(p, 15.0) * 0.18 + edge * 0.3 + m.y * 0.2);
+      s.rough = clamp(0.43 + 0.05 * n1(p, 3.0) + (1.0 - lum(mc)) * 0.05 + dust * 0.22 - m.x * 0.08, 0.24, 0.85);
+      s.wear = sat(0.34 + n1(p, 2.0) * 0.2 + n2(p, 15.0) * 0.1 + edge * 0.3 + m.y * 0.2);
       s.keep = dust * 0.5;
     }`,
   },
@@ -585,11 +585,11 @@ function leather(lo, hi, rough) {
     shade: /* glsl */`${SH} {
       vec3 k = scanCol0(p, vec2(0.0)), a = scanArm0(p, vec2(0.0));
       g += scanSlope0(p, vec2(0.0)) * 0.9;
-      vec3 c = mix(${C(lo)}, ${C(hi)}, sat(0.4 + n1(p, 2.0) * 0.5 + m.x * 0.35)) * toned(k, 0.6, 0.2);
+      vec3 c = mix(${C(lo)}, ${C(hi)}, sat(0.45 + n1(p, 2.0) * 0.5 + m.x * 0.1)) * toned(k, 0.6, 0.2);
       s.col = c * (1.0 - 0.2 * m.y - 0.3 * cav);
       s.ao *= a.r;
       s.rough = clamp(${rough.toFixed(2)} + a.g * 0.8 + m.x * 0.16 - 0.1 * sat(n1(p, 1.0)), 0.32, 0.95);
-      s.wear = sat(0.3 + m.x * 0.4);
+      s.wear = sat(0.3 + m.x * 0.15);
     }`,
   };
 }

@@ -98,7 +98,7 @@ export async function lab(ctx, api) {
     if (view === 'overview') { grid.visible = true; look([0, 2.3, 7.4], [0, 2.2, 0], 40); return view; }
     if (view === 'instanced') { extra.add(inst); look([1.6, 1.5, 3.4], [0, 0.3, -0.6]); return view; }
     if (view === 'skinned') { extra.add(bar); look([1.4, 1.3, 2.6], [0, 0.9, 0]); return view; }
-    if (view === 'grate') { deck.material = api.get('gantryGrate', opts); extra.add(deck); look([2.4, 3.1, 3.6], [0, 1.2, -1]); return view; }
+    if (view === 'grate') { deck.material = api.get('gantryGrate', opts); extra.add(deck); look([1.7, 2.75, 2.7], [0.2, 1.3, 0.6]); return view; }
     const mat = api.get(name, opts);
     if (cam === 'floor') { flat.visible = true; slab.material = mat; look([0, 1.7, 9], [0, 0.4, 2], 60, 1); return view; }
     bay.visible = true;

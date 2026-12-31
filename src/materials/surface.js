@@ -166,14 +166,18 @@ void mtSurface( inout vec4 diffuseColor ) {
   #ifdef MT_PATINA
   {
     // Rust or verdigris. Placement comes from noise in metres, not from the tile, so it never repeats with it.
-    float run = texture2D( mtNoise, vec2( ( vMtP.x + vMtP.z ) * 0.67, vMtP.y * 0.055 ) ).r;
-    float drip = texture2D( mtNoise, vec2( ( vMtP.x + vMtP.z ) * 2.9, vMtP.y * 0.17 ) ).g;
+    float across = vMtP.x + vMtP.z + mi.r * 0.14 + mi.b * 0.05; // bent, so runs never end in straight sides
+    float run = texture2D( mtNoise, vec2( across * 0.67, vMtP.y * 0.11 ) ).r;
+    float drip = texture2D( mtNoise, vec2( across * 2.9, vMtP.y * 0.17 ) ).g;
     float f = s.m.b + lo.g * 0.75 + lo.r * 0.35 + mi.g * 0.32 + ( run + drip * 0.5 ) * mtPatB.x + grain * 0.2 + mtPat.a - 1.0;
     float stain = smoothstep( 0.28 - mtPatB.y, 0.5, f ), pat = smoothstep( 0.5 - mtPatB.y, 0.5 + mtPatB.y, f );
     float deep = clamp( ( f - 0.5 ) * 0.9, 0.0, 1.0 );
     vec3 pc = mtPat.rgb * ( 0.62 + deep * 0.75 + mi.r * 0.3 + drip * 0.35 + grain * 0.7 + ( s.m.b - 0.45 ) * 0.7 );
     col *= mix( 1.0, 0.6, stain * mtPatB.w );
     col = mix( col, pc, pat * 0.94 );
+    // A crisp layer such as paint shows its broken lip: pale on the coat, shadowed just inside.
+    float lip = 1.0 - smoothstep( 0.05, 0.2, mtPatB.y );
+    col *= 1.0 + lip * ( smoothstep( 0.36, 0.45, f ) * ( 1.0 - pat ) * 0.45 - pat * smoothstep( 0.66, 0.52, f ) * 0.55 );
     mtMetal *= 1.0 - max( pat, stain * 0.35 ); mtRough = mix( mix( mtRough, 0.66, stain * 0.6 ), mtPatB.z + grain * 0.12, pat );
     s.m.g *= 1.0 - 0.55 * pat;
   }
@@ -243,13 +247,11 @@ void mtSurface( inout vec4 diffuseColor ) {
     float streak = texture2D( mtNoise, vec2( across * 0.61, vMtP.y * 0.045 ) ).r + 0.5 * texture2D( mtNoise, vec2( across * 2.3, vMtP.y * 0.13 + 0.4 ) ).g;
     float film = wet * clamp( mix( 0.72 + lo.r * 0.5, 0.45 + streak * 1.5, side ), 0.0, 1.0 ) * smoothstep( -0.55, 0.0, wn.y );
     float runny = 0.0;
-    #ifndef MT_CALM
     if ( side > 0.35 && near > 0.0 ) {
       // Beads sliding down inside the wettest streaks.
       float lane = texture2D( mtNoise, vec2( across * 3.1, vMtP.y * 0.21 + mtTime * 0.085 ) ).r;
       runny = smoothstep( 0.16, 0.4, lane + streak * 0.3 ) * film * near * smoothstep( 0.35, 0.8, side );
     }
-    #endif
     float puddle = 0.0;
     #ifdef MT_PUDDLE
       float bowl = lo.a * 0.55 + mi.r * 0.28 + ( s.m.b - 0.5 ) * 0.7 + ( 0.62 - h ) * 0.55;
@@ -267,12 +269,10 @@ void mtSurface( inout vec4 diffuseColor ) {
     mtRough = mix( mtRough, 0.045, puddle );
     col = mix( col, col * 0.7 + vec3( 0.004, 0.006, 0.006 ), puddle );
     mtAO = mix( mtAO, 1.0, puddle * 0.8 );
-    #ifndef MT_CALM
     if ( up > 0.8 && near > 0.0 ) {
       vec2 r = texture2D( mtRipple, vMtW.xz * 0.72 ).rg + 0.6 * texture2D( mtRipple, vMtW.zx * 1.17 + 0.37 ).gr;
       mtSlope.xz += r * mix( 0.05 * film, 0.3, puddle ) * mtRain * near;
     }
-    #endif
   }
   #endif
 
@@ -280,7 +280,7 @@ void mtSurface( inout vec4 diffuseColor ) {
     // Keep bars their true width up close, and dissolve into an even screen of holes once they are under a pixel.
     float cw = fwidth( s.a.a ), far = smoothstep( 0.5, 1.4, max( length( px ), length( py ) ) * 90.0 );
     float ign = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
-    alpha = mix( ( s.a.a - 0.5 ) / max( cw, 0.02 ) + 0.5, step( ign, s.a.a * 1.15 ), far );
+    alpha = mix( ( s.a.a - 0.5 ) / max( cw, 0.02 ) + alphaTest, step( ign, s.a.a * 1.15 ), far );
   #endif
 
   mtRough = clamp( mtRough, 0.04, 1.0 );

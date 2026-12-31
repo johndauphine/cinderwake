@@ -62,7 +62,7 @@ const NOISE_FRAG = {
 
 const RECIPE_LIB = /* glsl */`
 ${PERIODIC}
-uniform sampler2D nA, nB, nC;
+uniform sampler2D nA, nB;
 float n1(vec2 p, vec2 k) { return texture(nA, p * k).r; }
 float n1(vec2 p, float k) { return texture(nA, p * k).r; }
 float n2(vec2 p, vec2 k) { return texture(nA, p * k + 0.37).g; }
@@ -193,7 +193,7 @@ export function createBaker(renderer) {
   async function bake(recipes, nz, scans = {}) {
     const jobs = Object.entries(recipes).map(([name, r]) => {
       const defs = `#define SIZE ${FLT(r.size)}\n#define DEPTH ${FLT(r.depth)}\n#define RES ${FLT(r.res)}\n`;
-      const base = { nA: { value: nz.value }, nB: { value: nz.worley }, nC: { value: nz.curl } };
+      const base = { nA: { value: nz.value }, nB: { value: nz.worley } };
       const scanU = {}, ids = r.scans || [];
       ids.forEach((id, i) => {
         const s = scans[id];
