@@ -1,0 +1,382 @@
+/**
+ * Audio bench: lab.html?sys=audio&view=<name>
+ * Views: weapons, distant, impacts, voices, saint, foley, ui, place, instruments   waveform + spectrogram per sound
+ *        takes    every take of six busy sounds, to see that repeats differ
+ *        loops    the join of each loop, zoomed
+ *        score    12 s of every music state through the real mixer
+ *        mix      a scripted fight, a quiet minute and a worst case through the real mixer
+ *        table    all measurements
+ * Click a cell to hear it. window.__AUDIO holds the full report, window.__AUDIO_DONE is set when it is drawn.
+ */
+import { SR, createMixer, createVoices, renderImpulses, toDb } from './engine.js';
+import { loudness } from './kit.js';
+import { createScore, STATES } from './music.js';
+import { createRng } from '../core/context.js';
+
+const INK = '#d9d6c8', DIM = '#8fa09f', PANEL = '#141b1e', LINE = '#2a3438', WAVE = '#9fb8a6', BAD = '#ff7a5c';
+
+const GROUPS = {
+  weapons: ['tidebreaker', 'hullgate', 'longshore', 'potter_shot', 'bellows_gout', 'dry_click', 'vent_open', 'vent_steam', 'vent_clean', 'vent_scald', 'weapon_swap', 'splitter', 'flask_throw', 'flask_bounce', 'explosion'],
+  distant: ['tidebreaker_far', 'hullgate_far', 'longshore_far', 'potter_shot_far', 'explosion_far', 'thunder'],
+  impacts: ['impact_stone', 'impact_metal', 'impact_ceramic', 'impact_water', 'impact_wood', 'impact_suit', 'ceramic_crack_s', 'ceramic_crack_m', 'ceramic_crack_l', 'ceramic_shatter_s', 'ceramic_shatter_m', 'ceramic_shatter_l'],
+  voices: ['shard_voice', 'shard_hurt', 'shard_death', 'potter_voice', 'potter_hurt', 'potter_death', 'bellows_voice', 'bellows_hurt', 'bellows_death', 'lantern_voice', 'lantern_hurt', 'lantern_death'],
+  saint: ['lantern_veil', 'saint_voice', 'saint_hurt', 'saint_death', 'saint_slam', 'saint_pour'],
+  foley: ['step_stone', 'step_metal', 'step_grate', 'step_water', 'cover_slam', 'roll', 'vault', 'hurt', 'heartbeat', 'down'],
+  ui: ['ui_confirm', 'ui_deny', 'ui_hover', 'ui_build', 'ui_purchase', 'wave_start', 'wave_clear'],
+  place: ['rain_loop', 'rain_iron_loop', 'sea_loop', 'furnace_loop', 'drip', 'creak'],
+};
+
+// ---------------------------------------------------------------- analysis
+
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; }
+  }
+  im.fill(0);
+  for (let len = 2; len <= n; len <<= 1) {
+    const a = (-2 * Math.PI) / len, half = len >> 1;
+    for (let k = 0; k < half; k++) {
+      const c = Math.cos(a * k), s = Math.sin(a * k);
+      for (let i = k; i < n; i += len) {
+        const j = i + half, xr = re[j] * c - im[j] * s, xi = re[j] * s + im[j] * c;
+        re[j] = re[i] - xr; im[j] = im[i] - xi; re[i] += xr; im[i] += xi;
+      }
+    }
+  }
+}
+
+const mono = (b) => {
+  if (b.numberOfChannels === 1) return b.getChannelData(0);
+  const l = b.getChannelData(0), r = b.getChannelData(1), o = new Float32Array(l.length);
+  for (let i = 0; i < o.length; i++) o[i] = (l[i] + r[i]) / 2;
+  return o;
+};
+
+/** cols power spectra in dB across the sound. */
+function spectra(x, cols, N = 1024) {
+  const re = new Float64Array(N), im = new Float64Array(N), out = [];
+  for (let c = 0; c < cols; c++) {
+    const mid = Math.floor(((c + 0.5) / cols) * x.length);
+    for (let i = 0; i < N; i++) re[i] = (x[mid - N / 2 + i] || 0) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+    fft(re, im);
+    const p = new Float32Array(N / 2);
+    for (let i = 0; i < N / 2; i++) p[i] = (re[i] ** 2 + im[i] ** 2) / (N * N / 16);
+    out.push(p);
+  }
+  return out;
+}
+
+function analyse(buf, def, take) {
+  const n = buf.length, loop = !!def.loop, fails = [];
+  let peak = 0, dc = 0, edge = 0, nan = false;
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c);
+    let sum = 0;
+    for (let i = 0; i < n; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; sum += d[i]; if (d[i] !== d[i]) nan = true; }
+    dc = Math.max(dc, Math.abs(sum / n));
+    if (!loop) edge = Math.max(edge, Math.abs(d[0]), Math.abs(d[n - 1]), Math.abs(d[n - 24]));
+  }
+  const x = mono(buf);
+  let at = 0, m = 0;
+  for (let i = 0; i < n; i++) if (Math.abs(x[i]) > m) { m = Math.abs(x[i]); at = i; }
+  let start = 0;
+  while (start < at && Math.abs(x[start]) < m * 0.05) start++;
+  // Length to -40 dB, from 5 ms blocks.
+  let len = 0, best = 0;
+  const block = 240, env = [];
+  for (let i = 0; i + block <= n; i += block) { let s = 0; for (let j = 0; j < block; j++) s += x[i + j] ** 2; env.push(s); best = Math.max(best, s); }
+  env.forEach((e, i) => { if (e > best * 1e-4) len = ((i + 1) * block) / SR; });
+  let num = 0, den = 0;
+  for (const p of spectra(x, 24)) for (let i = 1; i < p.length; i++) { num += p[i] * i; den += p[i]; }
+  const centroid = ((num / den) * SR) / 1024;
+  const level = take.lk + toDb(take.gain);
+  let join = null;
+  if (loop) {
+    // The step across the join against the ordinary sample-to-sample steps, and the level either side.
+    const steps = new Float32Array(n - 1);
+    for (let i = 1; i < n; i++) steps[i - 1] = Math.abs(x[i] - x[i - 1]);
+    const p999 = steps.slice().sort()[Math.floor(steps.length * 0.999)];
+    const rms = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += x[i] ** 2; return Math.sqrt(s / (b - a)); };
+    join = { step: Math.abs(x[0] - x[n - 1]) / p999, diff: toDb(rms(0, 7200) / rms(n - 7200, n)) };
+    if (join.step > 1) fails.push('loop step');
+    if (Math.abs(join.diff) > 5) fails.push('loop level');
+  }
+  if (nan) fails.push('NaN');
+  if (peak > 0.9) fails.push('clip');
+  if (dc > 0.002) fails.push('DC');
+  if (edge > 0.004) fails.push('edge');
+  if (def.level !== undefined && Math.abs(level - def.level) > 1.5) fails.push('level');
+  return { peak, dc, edge, attack: ((at - start) / SR) * 1000, len, centroid, lk: take.lk, level, join, fails };
+}
+
+/** Loudness lost, in dB, on a speaker that rolls off below 250 Hz (fourth order), as laptops do. */
+function speakerLoss(buf) {
+  const w = Math.tan((Math.PI * 250) / SR), out = new AudioBuffer({ length: buf.length, numberOfChannels: buf.numberOfChannels, sampleRate: SR });
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c).slice();
+    for (const q of [0.541, 1.307]) {
+      const n = 1 / (1 + w / q + w * w), a1 = 2 * (w * w - 1) * n, a2 = (1 - w / q + w * w) * n;
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let i = 0; i < d.length; i++) { const x = d[i], y = n * (x - 2 * x1 + x2) - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; d[i] = y; }
+    }
+    out.copyToChannel(d, c);
+  }
+  return loudness(buf) - loudness(out);
+}
+
+/** Normalised difference between two takes: 0 identical, about 1.4 unrelated. */
+function difference(a, b) {
+  const x = mono(a), y = mono(b), n = Math.min(x.length, y.length);
+  let d = 0, s = 0;
+  for (let i = 0; i < n; i++) { d += (x[i] - y[i]) ** 2; s += (x[i] ** 2 + y[i] ** 2) / 2; }
+  return Math.sqrt(d / s);
+}
+
+/** Pairs that must keep this order in the finished mix, louder first. */
+const ORDER = [
+  ['explosion', 'hullgate'], ['hullgate', 'tidebreaker'], ['longshore', 'tidebreaker'], ['tidebreaker', 'potter_shot'],
+  ['tidebreaker', 'ceramic_crack_m'], ['ceramic_shatter_l', 'ceramic_shatter_m'], ['ceramic_shatter_m', 'ceramic_shatter_s'],
+  ['ceramic_shatter_s', 'impact_stone'], ['vent_clean', 'vent_steam'], ['cover_slam', 'step_stone'], ['impact_stone', 'step_metal'],
+  ['step_stone', 'rain_loop'], ['potter_voice', 'step_stone'], ['saint_voice', 'bellows_voice'], ['bellows_voice', 'shard_voice'],
+];
+
+// ---------------------------------------------------------------- drawing
+
+const heat = (v) => {
+  // One hue, dark to light.
+  const t = Math.max(0, Math.min(1, v));
+  return [16 + 239 * t ** 0.9, 22 + 190 * t ** 1.5, 26 + 130 * t ** 2.4];
+};
+
+function wave(g, x, X, Y, W, H, colour = WAVE) {
+  g.fillStyle = LINE;
+  g.fillRect(X, Y + H / 2, W, 1);
+  g.fillStyle = colour;
+  for (let c = 0; c < W; c++) {
+    let lo = 1, hi = -1;
+    const a = Math.floor((c / W) * x.length), b = Math.max(a + 1, Math.floor(((c + 1) / W) * x.length));
+    for (let i = a; i < b; i++) { if (x[i] < lo) lo = x[i]; if (x[i] > hi) hi = x[i]; }
+    g.fillRect(X + c, Y + H / 2 - hi * H / 2, 1, Math.max(1, (hi - lo) * H / 2));
+  }
+}
+
+function sonogram(g, x, X, Y, W, H) {
+  const cols = Math.min(W, 420), sp = spectra(x, cols, 2048), img = g.createImageData(W, H);
+  let max = 1e-12;
+  for (const p of sp) for (const v of p) if (v > max) max = v;
+  for (let r = 0; r < H; r++) {
+    const f = 30 * (20000 / 30) ** (1 - r / H), f2 = 30 * (20000 / 30) ** (1 - (r - 1) / H);
+    const a = Math.max(1, Math.floor((f * 2048) / SR)), b = Math.max(a + 1, Math.ceil((f2 * 2048) / SR));
+    for (let c = 0; c < W; c++) {
+      const p = sp[Math.floor((c / W) * cols)];
+      let v = 0;
+      for (let i = a; i < b && i < 1024; i++) if (p[i] > v) v = p[i];
+      const [R, G, B] = heat((10 * Math.log10(v / max + 1e-12) + 78) / 78), o = (r * W + c) * 4;
+      img.data[o] = R; img.data[o + 1] = G; img.data[o + 2] = B; img.data[o + 3] = 255;
+    }
+  }
+  g.putImageData(img, X, Y);
+  g.font = '10px "Segoe UI"';
+  g.fillStyle = DIM;
+  for (const f of [100, 1000, 10000]) {
+    const y = Y + H * (1 - Math.log(f / 30) / Math.log(20000 / 30));
+    g.fillRect(X, y, 5, 1);
+    g.fillText(f >= 1000 ? `${f / 1000}k` : f, X + 8, y + 3);
+  }
+}
+
+const f1 = (v) => v.toFixed(1);
+
+export async function lab(ctx, api) {
+  ctx.controls.enabled = false;
+  const W = innerWidth, H = innerHeight, cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  cv.style.cssText = 'position:fixed;inset:0;pointer-events:auto;cursor:pointer';
+  ctx.ui.appendChild(cv);
+  const g = cv.getContext('2d');
+  const clear = () => { g.fillStyle = '#0b0f11'; g.fillRect(0, 0, W, H); };
+  clear();
+  g.fillStyle = INK; g.font = '20px "Segoe UI"'; g.fillText('Rendering', 40, 50);
+
+  await api.ready;
+  const view = ctx.params.get('view') || 'weapons', all = { ...api.bank, ...api.instruments };
+  const report = { loadMs: api.loadMs, sounds: {}, fails: [], order: [], seconds: 0, megabytes: 0 };
+  for (const [name, e] of Object.entries(all)) {
+    const rows = e.takes.map((t) => analyse(t.buffer, e.def, t));
+    for (const t of e.takes) { report.seconds += t.buffer.duration; report.megabytes += (t.buffer.length * t.buffer.numberOfChannels * 4) / 1048576; }
+    let same = 9;
+    for (let i = 1; i < e.takes.length; i++) same = Math.min(same, difference(e.takes[i - 1].buffer, e.takes[i].buffer));
+    if (same < 0.12 && e.def.bus !== 'ui') report.fails.push(`${name}: takes nearly identical (${same.toFixed(2)})`);
+    rows.forEach((r, i) => r.fails.forEach((f) => report.fails.push(`${name}#${i}: ${f}`)));
+    const mean = (k) => rows.reduce((s, r) => s + r[k], 0) / rows.length;
+    report.sounds[name] = {
+      takes: rows.length, peak: Math.max(...rows.map((r) => r.peak)), dc: Math.max(...rows.map((r) => r.dc)), edge: Math.max(...rows.map((r) => r.edge)),
+      attack: mean('attack'), len: mean('len'), centroid: mean('centroid'), lk: mean('lk'), level: mean('level'), want: e.def.level, differ: same === 9 ? null : same,
+      join: rows[0].join, small: speakerLoss(e.takes[0].buffer),
+    };
+    // Anything the player must notice has to survive small speakers. Distant and bed sounds may be all low end.
+    if (['weapons', 'impacts', 'enemies', 'foley'].includes(e.def.bus) && !/_far|heartbeat/.test(name) && report.sounds[name].small > 9) report.fails.push(`${name}: lost on small speakers (${f1(report.sounds[name].small)} dB)`);
+  }
+  for (const [a, b] of ORDER) {
+    const gap = report.sounds[a].level - report.sounds[b].level;
+    if (gap < 0.5) { report.fails.push(`order: ${a} should be louder than ${b}`); }
+    report.order.push([a, b, +gap.toFixed(1)]);
+  }
+
+  const cells = [];
+  function header(title) {
+    clear();
+    g.fillStyle = INK; g.font = '600 20px "Segoe UI"';
+    g.fillText(title, 20, 30);
+    const n = report.fails.length;
+    g.font = '14px "Segoe UI"';
+    g.fillStyle = n ? BAD : INK;
+    g.fillText(n ? `\u2715 ${n} failed: ${report.fails.slice(0, 7).join('; ')}` : '\u2713 all checks pass', 320, 29);
+    g.fillStyle = DIM;
+    g.fillText(`${report.seconds.toFixed(0)} s of audio, ${report.megabytes.toFixed(0)} MB, rendered in ${report.loadMs} ms`, W - 420, 29);
+  }
+  /** items: [title, samples, caption, onclick, colour] */
+  function grid(items, cols) {
+    const rows = Math.ceil(items.length / cols), cw = Math.floor((W - 20) / cols), ch = Math.floor((H - 56) / rows);
+    items.forEach(([title, x, caption, click, bad], i) => {
+      const X = 14 + (i % cols) * cw, Y = 48 + Math.floor(i / cols) * ch, w = cw - 10, h = ch - 8;
+      g.fillStyle = PANEL; g.fillRect(X, Y, w, h);
+      g.fillStyle = bad ? BAD : INK; g.font = '600 14px "Segoe UI"'; g.fillText(title, X + 8, Y + 18);
+      g.fillStyle = DIM; g.font = '12px "Segoe UI"'; g.fillText(caption, X + 8, Y + 35);
+      const wh = Math.floor((h - 48) * 0.34);
+      wave(g, x, X + 8, Y + 42, w - 16, wh);
+      sonogram(g, x, X + 8, Y + 46 + wh, w - 16, h - 54 - wh);
+      cells.push([X, Y, w, h, click]);
+    });
+  }
+  cv.addEventListener('click', (e) => {
+    for (const [X, Y, w, h, click] of cells) if (e.clientX > X && e.clientX < X + w && e.clientY > Y && e.clientY < Y + h) click?.();
+  });
+
+  const cell = (name) => {
+    const s = report.sounds[name], e = all[name], b = e.takes[0].buffer;
+    const caption = `peak ${f1(toDb(s.peak))}  loud ${f1(s.lk)}  in mix ${f1(s.level)} dB  attack ${f1(s.attack)} ms  centroid ${(s.centroid / 1000).toFixed(2)} kHz  ${s.len.toFixed(2)} s`;
+    return [`${name}  \u00d7${s.takes}`, mono(b), caption, () => api.play(name), report.fails.some((f) => f.startsWith(`${name}#`) || f.startsWith(`${name}:`))];
+  };
+
+  // The finished mix, measured offline through the same mixer and voices as the game.
+  async function through(seconds, script) {
+    const ac = new OfflineAudioContext(2, seconds * SR, SR);
+    const mixer = createMixer(ac, irs);
+    const voices = createVoices(mixer, api.bank);
+    script({ ac, mixer, voices, score: createScore(ac, api.instruments, mixer.buses.music.input, createRng(7)) });
+    const b = await ac.startRendering();
+    let peak = 0, sq = 0;
+    for (let c = 0; c < 2; c++) for (const v of b.getChannelData(c)) { peak = Math.max(peak, Math.abs(v)); sq += v * v; }
+    const res = { peak: toDb(peak), rms: 10 * Math.log10(sq / b.length / 2), loud: loudness(b), stats: voices.stats };
+    if (peak > 0.97) report.fails.push('mix over -0.3 dBFS');
+    return [b, res];
+  }
+  const say = (r) => `peak ${f1(r.peak)} dBFS  loudest 100 ms ${f1(r.loud)}  rms ${f1(r.rms)} dB  voices ${r.stats.peak}  played ${r.stats.played}  stolen ${r.stats.stolen}  culled ${r.stats.culled}`;
+  const beds = (v) => {
+    v.play('rain_loop', { at: 0 });
+    v.play('rain_iron_loop', { at: 0, pos: { x: -15, y: 7, z: 4 } });
+    v.play('sea_loop', { at: 0, pos: { x: 0, y: 1, z: -34 } });
+    v.play('furnace_loop', { at: 0, pos: { x: 0, y: 1.4, z: -8 } });
+  };
+  let irs = null;
+  if (view === 'score' || view === 'mix') irs = await renderImpulses();
+
+  if (GROUPS[view] || view === 'instruments') {
+    const names = GROUPS[view] || Object.keys(api.instruments);
+    header(view);
+    grid(names.map(cell), names.length > 12 ? 4 : 3);
+  } else if (view === 'takes') {
+    header('takes');
+    const list = ['tidebreaker', 'step_stone', 'impact_stone', 'ceramic_shatter_m', 'potter_voice', 'cover_slam'];
+    grid(list.flatMap((n) => [0, 1, 2, 3].map((i) => {
+      const r = analyse(all[n].takes[i].buffer, all[n].def, all[n].takes[i]);
+      return [`${n} #${i}`, mono(all[n].takes[i].buffer), `centroid ${(r.centroid / 1000).toFixed(2)} kHz  attack ${f1(r.attack)} ms  ${r.len.toFixed(2)} s`];
+    })), 4);
+  } else if (view === 'loops') {
+    header('loop joins (join at centre)');
+    grid(GROUPS.place.slice(0, 4).flatMap((n) => [2, 0.02].map((s) => {
+      const x = mono(all[n].takes[0].buffer), h = Math.floor((s * SR) / 2), o = new Float32Array(h * 2);
+      o.set(x.subarray(x.length - h)); o.set(x.subarray(0, h), h);
+      const j = report.sounds[n].join;
+      return [`${n}, ${s * 1000} ms around the join`, o, `step ${j.step.toFixed(2)} of the 99.9th percentile step, level change ${f1(j.diff)} dB`];
+    })), 2);
+  } else if (view === 'score') {
+    const items = [];
+    report.score = {};
+    for (const s of Object.keys(STATES)) {
+      const [b, r] = await through(23, ({ score }) => { score.set(s); score.schedule(22); });
+      report.score[s] = { peak: r.peak, rms: r.rms, loud: r.loud };
+      items.push([`music: ${s}, 8 bars`, mono(b), `peak ${f1(r.peak)}  loudest 100 ms ${f1(r.loud)}  rms ${f1(r.rms)} dB`, () => api.music(s)]);
+    }
+    header('score');
+    grid(items, 2);
+  } else if (view === 'mix') {
+    const gun = { x: 0.5, y: 1.5, z: -2 };
+    const shots = (v, name, t0, n, gap, pos) => { for (let i = 0; i < n; i++) v.play(name, { at: t0 + i * gap, pos }); };
+    const quiet = await through(12, ({ voices, score }) => {
+      beds(voices); score.set('build'); score.schedule(12);
+      for (let i = 0; i < 16; i++) voices.play('step_stone', { at: 1 + i * 0.52, pos: { x: 0, y: 0, z: -2.4 } });
+      voices.play('ui_purchase', { at: 4 }); voices.play('ui_build', { at: 7 });
+    });
+    const fight = await through(12, ({ voices, score }) => {
+      beds(voices); score.set('combat'); score.schedule(12);
+      for (let i = 0; i < 18; i++) {
+        const at = 0.5 + i * 0.6, p = { x: Math.sin(i * 2.1) * 12, y: 1.4, z: -12 - (i % 5) * 5 };
+        voices.play('potter_shot', { at, pos: p });
+        voices.play('potter_shot', { at: at + 0.12, pos: p });
+        voices.play('potter_voice', { at: at + 0.3, pos: p });
+      }
+      shots(voices, 'tidebreaker', 1, 12, 0.1, gun);
+      shots(voices, 'impact_ceramic', 1.04, 12, 0.1, { x: 2, y: 1.3, z: -14 });
+      voices.play('ceramic_shatter_m', { at: 2.3, pos: { x: 2, y: 1, z: -14 } });
+      voices.play('vent_open', { at: 2.8, pos: gun }); voices.play('vent_steam', { at: 2.9, pos: gun }); voices.play('vent_clean', { at: 3.7, pos: gun });
+      shots(voices, 'hullgate', 4.5, 3, 0.8, gun);
+      voices.play('explosion', { at: 7.2, pos: { x: -4, y: 0.2, z: -11 } });
+      voices.play('ceramic_shatter_l', { at: 7.3, pos: { x: -5, y: 1, z: -12 } });
+      shots(voices, 'tidebreaker', 9, 14, 0.1, gun);
+    });
+    const worst = await through(6, ({ voices, score }) => {
+      beds(voices); score.set('boss'); score.schedule(6);
+      for (let t = 0.5; t < 5; t += 0.05) {
+        const a = t * 9, p = { x: Math.cos(a) * 8, y: 1, z: Math.sin(a) * 8 };
+        for (const n of ['tidebreaker', 'potter_shot', 'impact_metal', 'ceramic_shatter_l', 'step_metal', 'hullgate']) voices.play(n, { at: t, pos: p });
+        if (Math.round(t * 20) % 8 === 0) { voices.play('explosion', { at: t, pos: p }); voices.play('saint_slam', { at: t, pos: p }); }
+      }
+    });
+    report.mix = { quiet: quiet[1], fight: fight[1], worst: worst[1] };
+    // Small signals must come through the limiter unchanged.
+    const probe = new OfflineAudioContext(2, SR, SR), pm = createMixer(probe, irs), osc = probe.createOscillator(), og = probe.createGain();
+    osc.frequency.value = 1000; og.gain.value = 0.03; osc.connect(og).connect(pm.buses.weapons.input); osc.start();
+    const pb = (await probe.startRendering()).getChannelData(0).subarray(SR / 2);
+    let pk = 0;
+    for (const v of pb) pk = Math.max(pk, Math.abs(v));
+    report.unity = toDb(pk / 0.03);
+    if (Math.abs(report.unity) > 1.5) report.fails.push(`mixer gain ${f1(report.unity)} dB at low level`);
+    // Cost of one play() on the live context.
+    await api.context.resume();
+    const t0 = performance.now();
+    for (let i = 0; i < 200; i++) api.voices.play('impact_stone', { pos: { x: i * 3 % 40, y: 1, z: -i % 37 }, gain: 0.0001 + i % 2 * 0.2 });
+    report.playMicros = Math.round(((performance.now() - t0) / 200) * 1000);
+    header('mix');
+    grid([['quiet: build phase, walking', mono(quiet[0]), say(quiet[1])], ['fight: carbine, vent, shotgun, flask', mono(fight[0]), say(fight[1])], ['worst case: 120 loud requests a second', mono(worst[0]), say(worst[1])]], 1);
+  } else {
+    header('table');
+    const names = Object.keys(report.sounds), per = Math.ceil(names.length / 2);
+    g.font = '13px Consolas';
+    g.fillStyle = INK;
+    for (const c of [0, 1]) g.fillText('sound                n   peak   loud  inmix   want  attack  centroid   len  differ  small', 20 + c * (W / 2), 62);
+    names.forEach((n, i) => {
+      const s = report.sounds[n];
+      g.fillStyle = report.fails.some((f) => f.startsWith(`${n}#`) || f.startsWith(`${n}:`)) ? BAD : DIM;
+      g.fillText(`${n.padEnd(19)}${String(s.takes).padStart(3)}${f1(toDb(s.peak)).padStart(7)}${f1(s.lk).padStart(7)}${f1(s.level).padStart(7)}${String(s.want ?? '').padStart(7)}${f1(s.attack).padStart(8)}${String(Math.round(s.centroid)).padStart(10)}${s.len.toFixed(2).padStart(6)}${(s.differ === null ? '' : s.differ.toFixed(2)).padStart(8)}${f1(s.small).padStart(7)}`,
+        20 + Math.floor(i / per) * (W / 2), 84 + (i % per) * Math.min(21, (H - 100) / per));
+    });
+  }
+  window.__AUDIO = report;
+  window.__AUDIO_DONE = true;
+}

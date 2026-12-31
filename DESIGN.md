@@ -8,9 +8,11 @@ CINDERWAKE is its own game. The target from other AAA cover shooters is **produc
 logos, weapons, creatures, maps, HUD layout, dialogue, music or sounds. Specifically not allowed: chainsaw bayonets,
 skull-in-gear emblems, glowing blue chest-lamp armour, bandana soldiers, pale reptilian humanoids, burrow-hole spawns,
 a sliding reload-timing bar. If something you made reads as another game's asset, redesign it.
-Models, animation, effects, interface and audio are authored in code. The only downloaded assets are CC0 surface scans
-from Poly Haven in `assets/textures/` (listed with sources in `manifest.json`), used as base layers by the materials
-system. Only the lead adds downloads. Glazed ceramic, molten slag, water and glass stay procedural.
+Models, effects, interface and audio are authored in code. Outside assets are limited to CC0 surface scans from Poly
+Haven in `assets/textures/`, used as base layers by the materials system, and licensed motion clips in
+`assets/motion/`, retargeted onto our own rigs under procedural layers. Each folder has a `manifest.json` with authors,
+licences and links. The CC BY and MIT motion sources must be credited in the game's credits screen (HUD owner). Only
+the lead adds downloads. Glazed ceramic, molten slag, water and glass stay procedural.
 
 ## 1. World
 **Setting.** Hesper Deep: a geothermal foundry built into a flooded sea-cliff caldera. The sea broke in years ago.

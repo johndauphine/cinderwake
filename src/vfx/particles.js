@@ -1,0 +1,310 @@
+﻿/**
+ * Particle core. Spawn data is written once; the vertex shader evaluates motion (drag, gravity, bounces, curl drift)
+ * from age. Every frame the CPU depth-sorts the live records with a counting sort and uploads them compacted, so
+ * smoke, fire, sparks and water share ONE premultiplied draw call and still layer correctly.
+ */
+import * as THREE from 'three';
+import { RAMP, sceneBridge } from './glsl.js';
+import { SPRITE } from './atlas.js';
+
+const STRIDE = 36;
+const BINS = 1024;
+export const MAX_GLOWS = 10;
+
+/** Billboard modes. AXIS and PLANE treat velocity as a direction and do not move. */
+export const FACE = 0, STREAK = 1, AXIS = 2, PLANE = 3;
+
+const vert = (bridge) => /* glsl */`
+${bridge.vertex}
+attribute vec4 iPos, iVel, iSize, iPhys, iCol, iFrame, iMisc, iFade, iExt;
+uniform float uTime;
+uniform vec3 uSunDir, uSunCol, uSky, uGround;
+uniform vec4 uGlowPos[${MAX_GLOWS}];
+uniform vec3 uGlowCol[${MAX_GLOWS}];
+uniform vec2 uRes;
+varying vec2 vUv;
+flat varying vec3 vL0, vL1, vL2, vL3, vL4, vL5;
+flat varying vec4 vFrame;   // layer a, layer b, mix, heat
+flat varying vec4 vTint;    // rgb, coverage
+flat varying vec3 vFx;      // emission gain, erosion, soft distance
+flat varying vec4 vFog;
+varying float vViewZ;
+
+vec3 drift(vec3 p){
+  return vec3(sin(p.y * 1.7 + 0.6) + cos(p.z * 1.3), sin(p.z * 1.9 + 2.1) + cos(p.x * 1.5), sin(p.x * 1.6 + 4.2) + cos(p.y * 1.2)) * 0.5
+       + vec3(sin(p.y * 4.1 + p.z * 1.1), sin(p.z * 3.7 + p.x * 1.3), sin(p.x * 4.3 + p.y * 0.9)) * 0.22;
+}
+
+/** World position at age t. */
+vec3 motion(float t){
+  vec3 v = iVel.xyz; float k = iPhys.x, g = iPhys.y;
+  float ek = k > 0.001 ? (1.0 - exp(-k * t)) / k : t;
+  vec3 p = iPos.xyz;
+  p.xz += v.xz * ek;
+  if (iPhys.w > 0.0) {
+    // Ballistic with restitution: closed form, up to four bounces off the floor plane.
+    float h = max(p.y - iMisc.z, 0.0), vi = sqrt(v.y * v.y + 2.0 * g * h), t1 = (v.y + vi) / g;
+    if (t < t1) p.y += v.y * t - 0.5 * g * t * t;
+    else {
+      float tt = t - t1; p.y = iMisc.z;
+      vi *= iPhys.w;
+      for (int i = 0; i < 4; i++) {
+        float T = 2.0 * vi / g;
+        if (tt < T) { p.y += vi * tt - 0.5 * g * tt * tt; break; }
+        tt -= T; vi *= iPhys.w;
+      }
+    }
+  } else {
+    float fall = k > 0.001 ? (t - ek) / k : 0.5 * t * t;
+    p.y += v.y * ek - g * fall;
+  }
+  if (iPhys.z > 0.0) p += drift(iPos.xyz * 0.6 + vec3(iExt.w * 1.7, iPos.w * 0.35 + t * 0.35, iExt.w)) * iPhys.z * (1.0 - exp(-1.6 * t));
+  p.y = max(p.y, iMisc.z);
+  return p;
+}
+
+void main(){
+  float t = uTime - iPos.w, u = clamp(t / iVel.w, 0.0, 1.0);
+  float mode = iMisc.y;
+  float grow = iSize.z > 0.0 ? (1.0 - exp(-iSize.z * u)) / (1.0 - exp(-iSize.z)) : u;
+  float size = mix(iSize.x, iSize.y, grow) * 0.5;
+  vec2 c = position.xy * 2.0;
+
+  vec3 centre, dir = vec3(0.0, 1.0, 0.0); float halfLen = size;
+  if (mode < 0.5) centre = motion(t);
+  else if (mode < 1.5) {
+    vec3 a = motion(max(t - iFrame.w, 0.0)), b = motion(t);
+    vec3 d = b - a; float l = length(d);
+    centre = (a + b) * 0.5; halfLen = l * 0.5 + size; dir = l > 1e-5 ? d / l : normalize(iVel.xyz + vec3(0.0, 1e-4, 0.0));
+  } else {
+    centre = iPos.xyz; dir = normalize(iVel.xyz);
+    halfLen = size * iFrame.w;
+    if (mode < 2.5) centre += dir * halfLen;   // anchored at the base
+  }
+
+  vec3 toCam = cameraPosition - centre; float dist = length(toCam); toCam /= max(dist, 1e-4);
+  // Never thinner than about a pixel: widen and dim, so sparks do not shimmer.
+  float px = size * projectionMatrix[1][1] * uRes.y / max(dist, 0.05), dim = 1.0;
+  if (px < 1.1 && mode > 0.5 && mode < 1.5) { dim = px / 1.1; size /= max(dim, 0.02); }
+
+  vec3 R, U, F = toCam, wp;
+  float a = iSize.w + iExt.x * t;
+  if (mode < 0.5) {
+    vec3 r0 = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), u0 = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+    R = r0 * cos(a) + u0 * sin(a); U = u0 * cos(a) - r0 * sin(a);
+    wp = centre + (R * c.x + U * c.y) * size;
+  } else if (mode < 2.5) {
+    R = cross(dir, toCam); float rl = length(R);
+    R = rl > 0.02 ? R / rl : normalize(cross(vec3(0.0, 1.0, 0.01), toCam));
+    U = cross(toCam, R);
+    // Seen end on, the length foreshortens to nothing; keep at least a round footprint.
+    float slack = mode < 1.5 ? size : size * (1.0 - rl);
+    wp = centre + R * c.x * size * (iExt.w > 0.5 ? 1.0 : -1.0) + dir * c.y * (halfLen - (mode < 1.5 ? size : 0.0)) + U * c.y * slack;
+    U = dir;
+  } else {
+    vec3 ref = abs(dir.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 r0 = normalize(cross(ref, dir)), u0 = cross(dir, r0);
+    R = r0 * cos(a) + u0 * sin(a); U = u0 * cos(a) - r0 * sin(a); F = dir;
+    wp = centre + (R * c.x + U * c.y) * size;
+  }
+
+  float n = iFrame.y, cyc = iFrame.z, f;
+  if (cyc > 0.0) f = min(u * cyc, 1.0) * (n - 1.0); else f = fract(iExt.w * 7.31 - u * cyc) * n;
+  float f0 = floor(f);
+  vFrame = vec4(iFrame.x + f0, iFrame.x + (cyc > 0.0 ? min(f0 + 1.0, n - 1.0) : mod(f0 + 1.0, n)), n > 1.5 ? fract(f) : 0.0,
+                iMisc.x * exp(-iExt.y * u));
+
+  float fade = (iFade.x > 0.0 ? smoothstep(0.0, iFade.x, u) : 1.0) * pow(max(1.0 - u, 0.0), iFade.y);
+  // Large soft sprites thin out as they reach the lens; it looks right and saves fill.
+  if (mode < 0.5) fade *= smoothstep(0.12, 0.35 + size * 1.1, dist);
+  vTint = vec4(iCol.rgb, iCol.a * fade * dim);
+  vFx = vec3(iExt.z * fade * dim, iFade.w * u, iFade.z);
+
+  // Three taps through the puff give a soft shadow edge instead of a switch.
+  float shade = iMisc.w;
+  if (shade > 0.0 && iCol.a > 0.0) shade *= (sunAt(centre) + sunAt(centre + uSunDir * size * 0.7 + R * size * 0.5) + sunAt(centre + uSunDir * size * 0.4 - R * size * 0.5)) / 3.0;
+  vFog = fogAt(centre);
+
+  // Light gathered per sprite axis; the fragment shader weights it with the six baked responses.
+  vec3 L[6]; L[0] = L[1] = L[2] = L[3] = L[4] = L[5] = vec3(0.0);
+  vec3 ax[3]; ax[0] = R; ax[1] = U; ax[2] = F;
+  for (int i = 0; i < 3; i++) {
+    float s = dot(ax[i], uSunDir), y = ax[i].y;
+    vec3 sun = uSunCol * shade;
+    L[i * 2] += sun * max(s, 0.0) + mix(uGround, uSky, 0.5 + 0.5 * y) * 0.36;
+    L[i * 2 + 1] += sun * max(-s, 0.0) + mix(uGround, uSky, 0.5 - 0.5 * y) * 0.36;
+  }
+  for (int j = 0; j < ${MAX_GLOWS}; j++) {
+    if (uGlowPos[j].w <= 0.0) continue;
+    vec3 d = uGlowPos[j].xyz - centre; float q = dot(d, d), r = uGlowPos[j].w;
+    float w = max(1.0 - q / (r * r), 0.0);
+    vec3 col = uGlowCol[j] * w * w / (q + 0.25 + size * size * 0.5); d /= sqrt(q + 1e-4);
+    for (int i = 0; i < 3; i++) { float s = dot(ax[i], d); L[i * 2] += col * (max(s, 0.0) + 0.12); L[i * 2 + 1] += col * (max(-s, 0.0) + 0.12); }
+  }
+  vL0 = L[0]; vL1 = L[1]; vL2 = L[2]; vL3 = L[3]; vL4 = L[4]; vL5 = L[5];
+
+  vUv = c * 0.5 + 0.5;
+  vec4 mv = viewMatrix * vec4(wp, 1.0);
+  vViewZ = mv.z;
+  gl_Position = projectionMatrix * mv;
+  if (vTint.a + vFx.x * step(0.001, iMisc.x) < 0.002) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+
+const frag = (bridge) => /* glsl */`
+uniform sampler2DArray uA, uB;
+${bridge.fragment}
+${RAMP}
+varying vec2 vUv;
+flat varying vec3 vL0, vL1, vL2, vL3, vL4, vL5;
+flat varying vec4 vFrame, vTint;
+flat varying vec3 vFx;
+flat varying vec4 vFog;
+varying float vViewZ;
+void main(){
+  vec4 a = texture(uA, vec3(vUv, vFrame.x)), b = texture(uB, vec3(vUv, vFrame.x));
+  if (vFrame.z > 0.004) {
+    a = mix(a, texture(uA, vec3(vUv, vFrame.y)), vFrame.z);
+    b = mix(b, texture(uB, vec3(vUv, vFrame.y)), vFrame.z);
+  }
+  float cover = clamp((b.a - vFx.y) / max(1.0 - vFx.y, 0.05), 0.0, 1.0);
+  float soft = softness(vViewZ, vFx.z);
+  vec3 lit = vL0 * a.r + vL1 * a.g + vL2 * a.b + vL3 * a.a + vL4 * b.r + vL5 * b.g;
+  float alpha = cover * vTint.a * soft;
+  vec3 col = lit * vTint.rgb * alpha + heatColor(b.b * vFrame.w) * vFx.x * soft;
+  if (alpha + col.r < 0.0015) discard;
+  gl_FragColor = vec4(col * vFog.a + vFog.rgb * alpha, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+const DEFAULTS = {
+  x: 0, y: 0, z: 0, delay: 0, vx: 0, vy: 0, vz: 0, life: 1,
+  s0: 0.1, s1: 0.1, grow: 0, rot: 0, drag: 0, grav: 0, turb: 0, bounce: 0,
+  r: 1, g: 1, b: 1, op: 1, sprite: SPRITE.billow, variant: -1, cycles: 1, stretch: 1,
+  heat: 0, mode: FACE, floor: -1000, sun: 1, fin: 0, fout: 1, soft: 0.3, erode: 0, spin: 0, cool: 0, gain: 1,
+};
+const KEYS = Object.keys(DEFAULTS);
+
+export class ParticleCore {
+  constructor(ctx, atlas, rng, capacity) {
+    this.cap = capacity;
+    this.rng = rng;
+    this.now = 0;
+    this.src = new Float32Array(capacity * STRIDE);
+    this.live = new Uint32Array(capacity);
+    this.free = new Uint32Array(capacity);
+    for (let i = 0; i < capacity; i++) this.free[i] = capacity - 1 - i;
+    this.freeCount = capacity;
+    this.count = 0;
+    this.drawn = 0;
+    this.bin = new Uint16Array(capacity);
+    this.heads = new Uint32Array(BINS + 1);
+    this.P = { ...DEFAULTS };
+
+    const geo = this.geometry = new THREE.InstancedBufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]), 3));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    this.buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity * STRIDE), STRIDE, 1);
+    this.buffer.setUsage(THREE.DynamicDrawUsage);
+    ['iPos', 'iVel', 'iSize', 'iPhys', 'iCol', 'iFrame', 'iMisc', 'iFade', 'iExt'].forEach((n, i) =>
+      geo.setAttribute(n, new THREE.InterleavedBufferAttribute(this.buffer, 4, i * 4)));
+    geo.instanceCount = 0;
+    this.range = { start: 0, count: 0 };   // reused: addUpdateRange would allocate
+
+    this.uniforms = {
+      uA: { value: atlas.a }, uB: { value: atlas.b }, uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(0.4, 0.5, 0.6).normalize() }, uSunCol: { value: new THREE.Color(1, 0.82, 0.66) },
+      uSky: { value: new THREE.Color(0.20, 0.29, 0.33) }, uGround: { value: new THREE.Color(0.055, 0.06, 0.06) },
+      uRes: { value: new THREE.Vector2(1920, 1080) },
+      uGlowPos: { value: Array.from({ length: MAX_GLOWS }, () => new THREE.Vector4()) },
+      uGlowCol: { value: Array.from({ length: MAX_GLOWS }, () => new THREE.Vector3()) },
+    };
+    const bridge = sceneBridge();
+    this.material = new THREE.ShaderMaterial({
+      name: 'vfx-particles', vertexShader: vert(bridge), fragmentShader: frag(bridge), uniforms: this.uniforms,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+    });
+    this.mesh = new THREE.Mesh(geo, this.material);
+    this.mesh.name = 'vfx-particles';
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 20;
+  }
+
+  /** Shared spawn record, reset to defaults. Fill it in, then call emit(). Reuse avoids garbage. */
+  begin() {
+    const P = this.P;
+    for (let i = 0; i < KEYS.length; i++) P[KEYS[i]] = DEFAULTS[KEYS[i]];
+    P.rot = this.rng() * 6.2831853;
+    return P;
+  }
+
+  emit() {
+    if (!this.freeCount) return;
+    const P = this.P, i = this.free[--this.freeCount], d = this.src, sp = P.sprite;
+    this.live[this.count++] = i;
+    let o = i * STRIDE;
+    let base = sp.base, n = sp.count;
+    // Flat shapes with several layers are variants, not frames.
+    if (P.variant >= 0) { base += P.variant % n; n = 1; }
+    d[o++] = P.x; d[o++] = P.y; d[o++] = P.z; d[o++] = this.now + P.delay;
+    d[o++] = P.vx; d[o++] = P.vy; d[o++] = P.vz; d[o++] = P.life;
+    d[o++] = P.s0; d[o++] = P.s1; d[o++] = P.grow; d[o++] = P.rot;
+    d[o++] = P.drag; d[o++] = P.grav; d[o++] = P.turb; d[o++] = P.bounce;
+    d[o++] = P.r; d[o++] = P.g; d[o++] = P.b; d[o++] = P.op;
+    d[o++] = base; d[o++] = n; d[o++] = P.cycles; d[o++] = P.stretch;
+    d[o++] = P.heat; d[o++] = P.mode; d[o++] = P.floor; d[o++] = P.sun;
+    d[o++] = P.fin; d[o++] = P.fout; d[o++] = P.soft; d[o++] = P.erode;
+    d[o++] = P.spin; d[o++] = P.cool; d[o++] = P.gain; d[o++] = this.rng();
+  }
+
+  /** Retire dead records, sort the rest far to near, upload. Called once per frame just before drawing. */
+  flush(camera) {
+    const { src, live, free, bin, heads, now } = this;
+    const e = camera.matrixWorldInverse.elements, zx = e[2], zy = e[6], zz = e[10], zw = e[14];
+    heads.fill(0);
+    let n = this.count, drawn = 0;
+    for (let k = 0; k < n;) {
+      const i = live[k], o = i * STRIDE, t = now - src[o + 3];
+      if (t >= src[o + 7]) { live[k] = live[--n]; free[this.freeCount++] = i; continue; }
+      let b = BINS;                                  // not born yet, or behind the camera
+      if (t >= 0) {
+        // Turbulence and bounces are ignored here: ordering only needs an approximate centre.
+        const drag = src[o + 12], ek = src[o + 25] > 1.5 ? 0 : drag > 0.001 ? (1 - Math.exp(-drag * t)) / drag : t;
+        const fall = drag > 0.001 ? (t - ek) / drag : 0.5 * t * t;
+        const y = Math.max(src[o + 1] + src[o + 5] * ek - (src[o + 25] > 1.5 ? 0 : src[o + 13] * fall), src[o + 26]);
+        const depth = -(zx * (src[o] + src[o + 4] * ek) + zy * y + zz * (src[o + 2] + src[o + 6] * ek) + zw);
+        const reach = Math.max(src[o + 8], src[o + 9]) * Math.max(1, src[o + 25] > 1.5 && src[o + 25] < 2.5 ? src[o + 23] : 1) + 1;
+        if (depth > -reach) { b = Math.max(0, BINS - 1 - ((Math.log2(1 + Math.max(depth, 0)) * 148) | 0)); drawn++; }
+      }
+      bin[i] = b;
+      heads[b]++;
+      k++;
+    }
+    this.count = n;
+    this.drawn = drawn;
+    for (let b = 0, sum = 0; b <= BINS; b++) { const c = heads[b]; heads[b] = sum; sum += c; }
+    const dst = this.buffer.array;
+    for (let k = 0; k < n; k++) {
+      const i = live[k], b = bin[i];
+      if (b === BINS) continue;
+      let o = i * STRIDE, w = heads[b]++ * STRIDE;
+      for (const end = o + STRIDE; o < end;) dst[w++] = src[o++];
+    }
+    this.geometry.instanceCount = drawn;
+    this.uniforms.uTime.value = now;
+    if (drawn) {
+      this.range.start = 0; this.range.count = drawn * STRIDE;
+      const ranges = this.buffer.updateRanges;
+      if (!ranges.length) ranges.push(this.range);
+      this.buffer.needsUpdate = true;
+    }
+  }
+
+  clear() {
+    while (this.count) this.free[this.freeCount++] = this.live[--this.count];
+  }
+}
+

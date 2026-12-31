@@ -1,0 +1,73 @@
+/** Bakes each weapon once and hands out light instances that share geometry. */
+import * as THREE from 'three';
+import { Kit } from './geo.js';
+import { createFinisher } from './finish.js';
+import { tidebreaker } from './models/tidebreaker.js';
+import { hullgate } from './models/hullgate.js';
+import { longshore, harpoon } from './models/longshore.js';
+import { flask } from './models/flask.js';
+
+const MODELS = { tidebreaker, hullgate, longshore, flask, harpoon };
+
+/** Yard colours, linear RGB, so a gun can be told apart at a glance: weathered oxide red and faded ochre. */
+const PAINT = { hullgate: [0.115, 0.034, 0.022], longshore: [0.25, 0.135, 0.032] };
+
+export function createArsenal(ctx) {
+  const finisher = createFinisher(ctx), baked = new Map();
+
+  function bake(name, lod) {
+    const key = `${name}|${lod}`;
+    if (!baked.has(key)) {
+      if (!MODELS[name]) throw new Error(`unknown weapon ${name}`);
+      const kit = new Kit({ lod });
+      MODELS[name](kit);
+      baked.set(key, { ...kit.bake(), shared: null });
+    }
+    return baked.get(key);
+  }
+
+  /**
+   * Returns an Object3D whose origin is the firing grip, +Z forward. Children: `muzzle`, `grip`, `support`, `eject`,
+   * `sight`, `vent` and one bone per moving part, all reachable with getObjectByName.
+   * own: true gives the instance its own heat glow; otherwise it shares cold materials with its siblings.
+   */
+  function build(name, { lod = 0, own = true } = {}) {
+    const b = bake(name, lod);
+    let heat = { value: new THREE.Vector4(0, 0, 3.2, 0) }, mats;
+    if (own || !b.shared) {
+      mats = b.mats.map((m) => finisher.material(m, b.density, heat, PAINT[name]));
+      if (!own) b.shared = { mats, heat };
+    } else ({ mats, heat } = b.shared);
+
+    const bones = b.bones.map((d) => Object.assign(new THREE.Bone(), { name: d.name }));
+    b.bones.forEach((d, i) => {
+      const parent = b.bones[d.parent], p = bones[i].position.set(...d.pos);
+      if (parent) { p.x -= parent.pos[0]; p.y -= parent.pos[1]; p.z -= parent.pos[2]; bones[d.parent].add(bones[i]); }
+    });
+    const mesh = new THREE.SkinnedMesh(b.geometry, mats);
+    mesh.name = `${name}:mesh`;
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.boundingSphere = b.geometry.boundingSphere.clone();
+    mesh.boundingSphere.radius += 0.12;
+    mesh.boundingBox = b.geometry.boundingBox;
+    mesh.add(bones[0]);
+    mesh.updateMatrixWorld(true);
+    mesh.bind(new THREE.Skeleton(bones));
+
+    const root = new THREE.Group();
+    root.name = name;
+    root.add(mesh);
+    for (const [k, p] of Object.entries(b.nodes)) {
+      const n = new THREE.Object3D();
+      n.name = k;
+      n.position.set(...p);
+      root.add(n);
+    }
+    const parts = {};
+    bones.forEach((o) => { parts[o.name] = o; o.userData.rest = o.position.clone(); });
+    root.userData = { weapon: name, parts, heat: heat.value, tris: b.tris, draws: mats.length, mesh, ownMaterials: own ? mats : null };
+    return root;
+  }
+
+  return { build, stats: () => [...baked].map(([k, b]) => ({ name: k, tris: b.tris, draws: b.mats.length })), dispose() { baked.forEach((b) => { b.geometry.dispose(); b.density.tex.dispose(); }); finisher.dispose(); } };
+}

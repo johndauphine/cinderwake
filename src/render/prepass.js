@@ -1,0 +1,216 @@
+/**
+ * Depth, normal and motion prepass. Every opaque object is drawn once with a small stand-in material that writes
+ * octahedral view normals (rg) and screen motion since the last frame (ba), plus a readable depth texture.
+ */
+import * as THREE from 'three';
+
+export const PRE_BIT = 1 << 29; // objects that take part in the prepass
+export const LIGHT_BIT = 1 << 28; // all lights, so each pass sees the same light list and programs stay valid
+
+const VERT = /* glsl */`
+#include <common>
+#include <batching_pars_vertex>
+#include <morphtarget_pars_vertex>
+#include <skinning_pars_vertex>
+uniform mat4 uPrevMVP;
+uniform vec2 uJitter;
+varying vec3 vN;
+varying vec3 vVp;
+varying vec3 vCur, vPrev;
+#ifdef CW_CUT
+  uniform mat3 uUvM;
+  varying vec2 vUvA;
+#endif
+#ifdef USE_SKINNING
+  uniform highp sampler2D uPrevBones;
+  mat4 prevBone(const in float i) {
+    int size = textureSize(uPrevBones, 0).x, j = int(i) * 4, x = j % size, y = j / size;
+    return mat4(texelFetch(uPrevBones, ivec2(x, y), 0), texelFetch(uPrevBones, ivec2(x + 1, y), 0),
+      texelFetch(uPrevBones, ivec2(x + 2, y), 0), texelFetch(uPrevBones, ivec2(x + 3, y), 0));
+  }
+#endif
+void main() {
+  #include <batching_vertex>
+  #include <beginnormal_vertex>
+  #include <morphinstance_vertex>
+  #include <morphnormal_vertex>
+  #include <skinbase_vertex>
+  #include <skinnormal_vertex>
+  #include <defaultnormal_vertex>
+  #include <begin_vertex>
+  #include <morphtarget_vertex>
+  vec4 was = vec4(transformed, 1.0);
+  #include <skinning_vertex>
+  #include <project_vertex>
+  #ifdef USE_SKINNING
+    vec4 b = bindMatrix * was;
+    was = bindMatrixInverse * (prevBone(skinIndex.x) * b * skinWeight.x + prevBone(skinIndex.y) * b * skinWeight.y
+      + prevBone(skinIndex.z) * b * skinWeight.z + prevBone(skinIndex.w) * b * skinWeight.w);
+  #endif
+  #ifdef USE_BATCHING
+    was = batchingMatrix * was;
+  #endif
+  #ifdef USE_INSTANCING
+    was = instanceMatrix * was;
+  #endif
+  vN = transformedNormal;
+  vVp = mvPosition.xyz;
+  vCur = vec3(gl_Position.xy - uJitter * gl_Position.w, gl_Position.w);
+  vPrev = (uPrevMVP * was).xyw;
+  #ifdef CW_CUT
+    vUvA = (uUvM * vec3(uv, 1.0)).xy;
+  #endif
+}`;
+
+const FRAG = /* glsl */`
+varying vec3 vN;
+varying vec3 vVp;
+varying vec3 vCur, vPrev;
+#ifdef CW_CUT
+  uniform sampler2D uCut;
+  uniform float uCutAt, uCutG;
+  varying vec2 vUvA;
+#endif
+vec2 oct(vec3 n) {
+  n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-5);
+  vec2 s = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+  return n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * s;
+}
+void main() {
+  #ifdef CW_CUT
+    vec4 cut = texture2D(uCut, vUvA);
+    if (mix(cut.a, cut.g, uCutG) < uCutAt) discard;
+  #endif
+  vec3 face = cross(dFdx(vVp), dFdy(vVp));
+  vec3 n = dot(vN, vN) > 1e-6 ? normalize(vN) : face / max(length(face), 1e-9);
+  #ifdef DOUBLE_SIDED
+    if (!gl_FrontFacing) n = -n;
+  #endif
+  vec2 vel = vec2(0.0);
+  if (vCur.z > 0.02 && vPrev.z > 0.02) vel = (vCur.xy / vCur.z - vPrev.xy / vPrev.z) * 0.5;
+  gl_FragColor = vec4(oct(n), clamp(vel, -1.0, 1.0));
+}`;
+
+export function createPrepass(ctx) {
+  const { scene } = ctx;
+  const jitter = { value: new THREE.Vector2() };
+  const prevVP = new THREE.Matrix4(), mvp = new THREE.Matrix4();
+  const cutouts = new WeakMap(), bones = new WeakMap();
+  const objects = [], originals = [];
+  let count = 0, frame = 0, noBones = null;
+
+  function motion(renderer, _scene, camera, geometry, object) {
+    // `object.cwWas` is last frame's world matrix; a gap means the object was culled or has only just appeared.
+    let was = object.cwWas;
+    if (!was) { was = object.cwWas = object.matrixWorld.clone(); object.cwSeen = frame; }
+    if (object.cwSeen !== frame && object.cwSeen !== frame - 1) was.copy(object.matrixWorld);
+    if (object.cwSeen !== frame) {
+      if (!object.cwMvp) object.cwMvp = new THREE.Matrix4();
+      object.cwMvp.multiplyMatrices(prevVP, was);
+      was.copy(object.matrixWorld);
+      object.cwSeen = frame;
+    } else if (!object.cwMvp) object.cwMvp = new THREE.Matrix4().multiplyMatrices(prevVP, was);
+    this.uniforms.uPrevMVP.value = object.cwMvp;
+    if (object.isSkinnedMesh) this.uniforms.uPrevBones.value = previousBones(object.skeleton);
+    this.uniformsNeedUpdate = true;
+  }
+
+  /** Two copies of the bone matrices, swapped every frame, give last frame's pose without touching the skeleton. */
+  function previousBones(skeleton) {
+    let b = bones.get(skeleton);
+    const src = skeleton.boneTexture;
+    if (!src) return noBones;
+    if (!b || b.size !== src.image.width) {
+      const size = src.image.width;
+      const make = () => {
+        const t = new THREE.DataTexture(new Float32Array(skeleton.boneMatrices), size, size, THREE.RGBAFormat, THREE.FloatType);
+        t.needsUpdate = true;
+        return t;
+      };
+      b = { size, tex: [make(), make()], seen: frame, i: 0 };
+      bones.set(skeleton, b);
+    }
+    if (b.seen !== frame) {
+      const stale = b.seen !== frame - 1;
+      b.i ^= 1;
+      b.tex[b.i].image.data.set(skeleton.boneMatrices);
+      b.tex[b.i].needsUpdate = true;
+      if (stale) { b.tex[b.i ^ 1].image.data.set(skeleton.boneMatrices); b.tex[b.i ^ 1].needsUpdate = true; }
+      b.seen = frame;
+    }
+    return b.tex[b.i ^ 1];
+  }
+
+  function make(side, cut) {
+    const m = new THREE.ShaderMaterial({
+      vertexShader: VERT, fragmentShader: FRAG, side, blending: THREE.NoBlending,
+      uniforms: { uPrevMVP: { value: mvp }, uJitter: jitter, uPrevBones: { value: null } },
+      defines: cut ? { CW_CUT: 1 } : {},
+    });
+    if (cut) {
+      Object.assign(m.uniforms, { uCut: { value: null }, uCutAt: { value: 0.5 }, uCutG: { value: 0 }, uUvM: { value: new THREE.Matrix3() } });
+    }
+    m.onBeforeRender = motion;
+    return m;
+  }
+  const solid = [make(THREE.FrontSide), make(THREE.BackSide), make(THREE.DoubleSide)];
+
+  function standIn(material) {
+    const tex = material.alphaMap || material.map;
+    if (!(material.alphaTest > 0) || !tex) return solid[material.side];
+    let m = cutouts.get(material);
+    if (!m) { m = make(material.side, true); cutouts.set(material, m); }
+    m.uniforms.uCut.value = tex;
+    m.uniforms.uCutAt.value = material.alphaTest;
+    m.uniforms.uCutG.value = material.alphaMap ? 1 : 0;
+    m.uniforms.uUvM.value = tex.matrix;
+    return m;
+  }
+
+  /** Which stand-in an object gets, or null when it stays out of the prepass. */
+  function pick(object) {
+    const list = object.material, m = Array.isArray(list) ? list[0] : list;
+    if (!m || !m.visible || object.userData.cwNoPrepass) return null;
+    const own = m.userData.cwPrepass;
+    if (own && own.isMaterial) return own;
+    if (m.transparent || !m.depthWrite || !m.colorWrite || m.transmission > 0) return null;
+    if (m.isShaderMaterial && own !== true) return null;
+    return standIn(m);
+  }
+
+  function visit(object) {
+    if (!object.visible) return;
+    if (object.isMesh) {
+      const m = pick(object);
+      if (m) {
+        object.layers.mask |= PRE_BIT;
+        objects[count] = object; originals[count] = object.material; count++;
+        object.material = m;
+      } else object.layers.mask &= ~PRE_BIT;
+    } else if (object.isLight) {
+      object.layers.mask |= LIGHT_BIT;
+      if (object.castShadow && object.shadow) object.shadow.camera.layers.mask |= 1 << 30;
+    }
+    const c = object.children;
+    for (let i = 0; i < c.length; i++) visit(c[i]);
+  }
+
+  return {
+    jitter: jitter.value,
+    prevVP,
+    /** Tag lights so the shadow-only render sees the same list as the main one. */
+    tagLights() { scene.traverseVisible(tag); },
+    begin(n) { frame = n; count = 0; visit(scene); },
+    end() {
+      for (let i = 0; i < count; i++) { objects[i].material = originals[i]; originals[i] = null; objects[i] = null; }
+      count = 0;
+    },
+    materials: solid,
+  };
+}
+
+function tag(object) {
+  if (!object.isLight) return;
+  object.layers.mask |= LIGHT_BIT;
+  if (object.castShadow && object.shadow) object.shadow.camera.layers.mask |= 1 << 30;
+}

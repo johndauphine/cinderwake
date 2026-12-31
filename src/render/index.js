@@ -1,0 +1,535 @@
+/**
+ * CINDERWAKE render pipeline (WebGL2). Everything is linear HDR until the last pass, which writes sRGB itself.
+ *
+ * ORDER EACH FRAME
+ *   sun shadow atlas -> prepass (depth, normal, motion) -> AO -> screen buffer (AO, sun shadow, depth) -> haze march
+ *   -> main scene [opaque -> sky -> haze composite -> transparent] -> temporal AA -> depth of field (aiming)
+ *   -> motion blur -> bloom -> meter -> grade, and out to the canvas.
+ *
+ * WHAT OTHER SYSTEMS NEED TO KNOW
+ * Opaque built-in materials (Standard, Physical, Lambert, Phong, Toon) need nothing. They get filtered sun shadow,
+ *   contact shadow, AO on indirect light only, and reflections when roughness < 0.46. No layers to set.
+ *   Your own onBeforeCompile hooks still work, chained or not. Reserve 5 of the 16 texture units for render
+ *   (screen, previous frame, noise, sun atlas, environment) plus three's own lookup table: use 10 or fewer.
+ * Alpha-tested materials work in the prepass through `alphaTest` with `map` or `alphaMap`.
+ * Opaque materials that move vertices, and opaque ShaderMaterials, are left out of the prepass unless told otherwise:
+ *     material.userData.cwPrepass = true      ShaderMaterial that uses the standard transforms only
+ *     material.userData.cwPrepass = material  your own stand-in; write vec4(octNormal.xy, 0., 0.) to gl_FragColor
+ *     object.userData.cwNoPrepass = true      keep out; the surface falls back to plain shadows and no AO.
+ *                                             Set this when onBeforeCompile displaces vertices.
+ *   Something left out is fogged as if it were the surface behind it, so prefer a stand-in for large objects.
+ * Transparent objects and particles: set `transparent = true` (and `depthWrite = false`). They draw after the haze
+ *   composite, sorted by renderOrder then distance. Do not use renderOrder below -1e8. Built-in transparent materials
+ *   fog themselves at their own depth; AdditiveBlending ones are dimmed by haze but do not add any.
+ *   Output linear HDR colour, no tone mapping: 1 is a lit white wall, 4 to 20 is fire. Values are clamped to 200.
+ * Soft particles, in your ShaderMaterial fragment shader:
+ *     #include <cw_scene>                       // uniforms are supplied automatically
+ *     float viewDepth = -vViewPos.z;            // metres in front of the camera
+ *     alpha *= cwSoft(viewDepth, 0.4);          // fades within 0.4 m of the scene
+ *     color = cwApplyFog(color, worldPos, 1.0, 0.0); // last argument 1.0 for additive blending
+ *     float lit = cwSunAt(worldPos);            // sun shadow at any point
+ *     float d = cwSceneDepth(gl_FragCoord.xy);  // raw depth in metres, 10000 for sky
+ * The sun is the only directional light that may cast shadows, and it must stay the first one.
+ *
+ * API beyond DESIGN.md
+ *   addVolume({ position:Vector3, color, intensity, radius }) -> { position, color, intensity, radius, remove() }
+ *       glow in the haze around a furnace; the nearest six are drawn. It does not light surfaces.
+ *   setGrade({ exposure, auto, bloom, saturation, contrast, vignette, grain, sharpen, fringe, shadowTint, highTint,
+ *       lift, desaturate, fog:{ density, falloff, base, range, color }, dof, shutter }) merges into the current grade.
+ *       dof: null follows the camera (on when the field of view narrows below 56 degrees), or 0 to 1 to force it.
+ *   prewarm(object3D) compiles an object's materials for this pipeline. Call it while loading for anything that
+ *       appears later in play; it does not need to be in the scene.
+ *   cut() drops temporal history. Call it on a camera cut or a respawn.
+ *   captureSky() rebuilds the environment after moving the sun. Slow (about 10 ms); never call it in play.
+ *   stats.gpu holds milliseconds per pass when the page has ?gpu.
+ */
+import * as THREE from 'three';
+import { U } from './shared.js';
+import { blueNoise, hazeNoise } from './noise.js';
+import { createSun, syncSun } from './sun.js';
+import { createPrepass, PRE_BIT, LIGHT_BIT } from './prepass.js';
+import { createSky } from './sky.js';
+import * as P from './passes.js';
+
+const TIERS = {
+  low: { slices: 1, steps: 4, taps: 7, ssr: 0, bloom: 5, motion: false },
+  high: { slices: 2, steps: 4, taps: 12, ssr: 26, bloom: 6, motion: true },
+  ultra: { slices: 3, steps: 5, taps: 18, ssr: 40, bloom: 6, motion: true },
+};
+
+const GRADE = {
+  exposure: 1.12, auto: 0.35, bloom: 0.055, saturation: 1.04, contrast: 1.06, vignette: 0.34, grain: 0.016,
+  sharpen: 0.16, fringe: 0.0022, desaturate: 0.7, shutter: 0.32, dof: null,
+  shadowTint: [0.86, 1.02, 1.09], highTint: [1.045, 1.0, 0.94], lift: [0.0016, 0.0026, 0.0031],
+  fog: { density: 0.015, falloff: 0.12, base: 0, range: 70, color: [0.036, 0.066, 0.080] },
+};
+
+const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+const JITTER = Array.from({ length: 16 }, (_, i) => [halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5]);
+
+export async function create(ctx) {
+  const { renderer, scene, camera, q } = ctx;
+  const tier = TIERS[q.tier] || TIERS.high;
+
+  // The last pass encodes sRGB, so three must never add a transfer curve. This also makes programs compiled by
+  // renderer.compileAsync() identical to the ones used when drawing into the HDR target.
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.setClearColor(0x000000, 0);
+
+  const tri = new THREE.Mesh(new THREE.BufferGeometry());
+  tri.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  tri.frustumCulled = false;
+  const flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  function blit(material, target) {
+    tri.material = material;
+    renderer.setRenderTarget(target);
+    renderer.render(tri, flat);
+  }
+
+  U.cwNoise.value = blueNoise(ctx.rng.fork(11));
+  const haze = hazeNoise(ctx.rng.fork(12));
+  const sun = createSun(ctx);
+  renderer.autoClear = false;
+  const sky = createSky(ctx, blit);
+  renderer.autoClear = true;
+  const pre = createPrepass(ctx);
+  const timer = createTimer(renderer, ctx.params.has('gpu'));
+
+  // ---- targets
+  const color = (o = {}) => new THREE.WebGLRenderTarget(4, 4, {
+    type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false,
+    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, ...o,
+  });
+  const nearest = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
+  const T = {
+    pre: color({ ...nearest, depthBuffer: true, depthTexture: new THREE.DepthTexture(4, 4, THREE.FloatType) }),
+    ao: color({ ...nearest, format: THREE.RGFormat }),
+    screen: color(nearest),
+    vol: [color(), color()],
+    hdr: color({ depthBuffer: true }),
+    hist: [color(), color()],
+    post: [color(), color()],
+    half: color({ generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }),
+    down: Array.from({ length: tier.bloom - 1 }, () => color()),
+    up: Array.from({ length: tier.bloom - 1 }, () => color()),
+    meter: [color(nearest), color(nearest)],
+    tiny: color(),
+  };
+  T.pre.depthTexture.minFilter = T.pre.depthTexture.magFilter = THREE.NearestFilter;
+
+  // ---- passes
+  const ao = P.ao(tier.slices, tier.steps), screen = P.screen(tier.taps), vol = P.volume(q.volumetricSteps || 24);
+  const fog = P.fogQuad(), taa = P.taa(), down = P.down(), up = P.up(), meter = P.meter();
+  const dof = P.dof(), motion = P.motion(), final = P.final();
+  vol.uniforms.tHaze.value = haze;
+  U.cwPrev.value = T.half.texture;
+  U.cwScreen.value = T.screen.texture;
+  U.cwSsr.value = q.ssr ? tier.ssr : 0;
+
+  const fogMesh = new THREE.Mesh(tri.geometry, fog);
+  fogMesh.name = 'haze';
+  fogMesh.frustumCulled = false;
+  fogMesh.renderOrder = -1e9;
+  fogMesh.visible = false;
+  scene.add(fogMesh);
+
+  // ---- state
+  const grade = { ...GRADE, fog: { ...GRADE.fog } };
+  const volumes = [];
+  const pulses = { damage: pulse(), explosion: pulse(), cleanVent: pulse(), lowHealth: pulse() };
+  const shakes = Array.from({ length: 8 }, () => ({ amp: 0, dur: 1, t: 1 }));
+  const viewProj = new THREE.Matrix4(), invViewProj = new THREE.Matrix4(), sunView = new THREE.Vector3();
+  const keepPos = new THREE.Vector3(), keepQuat = new THREE.Quaternion(), twist = new THREE.Quaternion(), euler = new THREE.Euler();
+  const axis = new THREE.Vector3(), size = new THREE.Vector2();
+  let frame = 0, reset = true, flip = 0, clock = 0, aim = 0, width = 0, height = 0;
+
+  function setSize(w, h) {
+    renderer.setSize(w, h, false);
+    renderer.getDrawingBufferSize(size);
+    if (size.x === width && size.y === height) return;
+    width = Math.max(size.x, 8); height = Math.max(size.y, 8);
+    const hw = Math.ceil(width / 2), hh = Math.ceil(height / 2);
+    for (const t of [T.pre, T.screen, T.hdr, ...T.hist, ...T.post]) t.setSize(width, height);
+    for (const t of [T.ao, ...T.vol, T.half]) t.setSize(hw, hh);
+    for (let i = 0; i < T.down.length; i++) {
+      const dw = Math.max(1, hw >> (i + 1)), dh = Math.max(1, hh >> (i + 1));
+      T.down[i].setSize(dw, dh);
+      T.up[i].setSize(Math.max(1, hw >> i), Math.max(1, hh >> i));
+    }
+    T.meter.forEach((t) => t.setSize(1, 1));
+    U.cwRes.value.set(width, height, 1 / width, 1 / height);
+    reset = true;
+  }
+
+  function applyGrade() {
+    const g = grade, u = final.uniforms;
+    u.uAuto.value = g.auto; u.uBloom.value = g.bloom; u.uSharp.value = g.sharpen; u.uFringe.value = g.fringe;
+    u.uVignette.value = g.vignette; u.uGrain.value = g.grain; u.uDesat.value = g.desaturate;
+    u.uSat.value = g.saturation; u.uContrast.value = g.contrast; u.uExposure.value = g.exposure;
+    vec(u.uShadow.value, g.shadowTint); vec(u.uHigh.value, g.highTint); vec(u.uLift.value, g.lift);
+    U.cwFog.value.set(g.fog.density, g.fog.falloff, g.fog.base, g.fog.range);
+    col(U.cwFogCol.value, g.fog.color);
+  }
+  filmCurve(final.uniforms.uCurve.value);
+  applyGrade();
+
+  function shake(dt) {
+    let rot = 0;
+    for (const s of shakes) {
+      if (s.t >= s.dur) continue;
+      s.t += dt;
+      const k = Math.max(0, 1 - s.t / s.dur);
+      rot += s.amp * k * k;
+    }
+    if (rot < 1e-4) return false;
+    rot = Math.min(rot, 2);
+    const t = clock * 31, n = (a, b) => Math.sin(t * a + b) * 0.6 + Math.sin(t * a * 1.73 + b * 2.1) * 0.4;
+    euler.set(n(1.0, 0.3) * 0.016 * rot, n(0.87, 2.2) * 0.013 * rot, n(0.71, 4.1) * 0.020 * rot);
+    camera.quaternion.multiply(twist.setFromEuler(euler));
+    axis.set(n(0.93, 5.0), n(1.11, 1.2), 0).multiplyScalar(0.022 * rot).applyQuaternion(camera.quaternion);
+    camera.position.add(axis);
+    return true;
+  }
+
+  function sortVolumes() {
+    // Insertion sort: the list is short and nearly sorted from the last frame.
+    for (const v of volumes) v.far = v.position.distanceToSquared(camera.position);
+    for (let i = 1; i < volumes.length; i++) {
+      const v = volumes[i]; let j = i - 1;
+      while (j >= 0 && volumes[j].far > v.far) { volumes[j + 1] = volumes[j]; j--; }
+      volumes[j + 1] = v;
+    }
+    const uL = vol.uniforms.uL.value, uC = vol.uniforms.uC.value;
+    for (let i = 0; i < P.LIGHTS; i++) {
+      const v = volumes[i];
+      if (!v) { uL[i].w = 0; continue; }
+      uL[i].set(v.position.x, v.position.y, v.position.z, v.radius);
+      uC[i].set(v.color.r, v.color.g, v.color.b).multiplyScalar(v.intensity);
+    }
+  }
+
+  function render(dt = 0) {
+    if (!width) setSize(innerWidth, innerHeight);
+    const raw = ctx.time.raw || dt;
+    clock += raw; frame++;
+
+    // ---- camera: shake, jitter, matrices
+    keepPos.copy(camera.position); keepQuat.copy(camera.quaternion);
+    const shaken = shake(raw);
+    scene.updateMatrixWorld();
+    const auto = scene.matrixWorldAutoUpdate;
+    scene.matrixWorldAutoUpdate = false;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    invViewProj.copy(viewProj).invert();
+    if (reset) pre.prevVP.copy(viewProj);
+    U.cwPrevVP.value.copy(pre.prevVP);
+    const [jx, jy] = JITTER[frame % JITTER.length];
+    const pe = camera.projectionMatrix.elements, p8 = pe[8], p9 = pe[9];
+    pe[8] += (2 * jx) / width; pe[9] += (2 * jy) / height;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    // Perspective divides by -z, so the picture moves opposite to the change in the matrix.
+    pre.jitter.set((-2 * jx) / width, (-2 * jy) / height);
+    taa.uniforms.uJit.value.set(jx, jy);
+
+    U.cwProj.value.copy(camera.projectionMatrix);
+    U.cwInvProj.value.copy(camera.projectionMatrixInverse);
+    U.cwInvView.value.copy(camera.matrixWorld);
+    U.cwTime.value = ctx.time.t;
+    U.cwFrame.value = frame % 64;
+    syncSun(sun);
+    sky.sync(U.cwSunDir.value, ctx.time.t);
+    sunView.copy(U.cwSunDir.value).transformDirection(camera.matrixWorldInverse);
+    sortVolumes();
+
+    const mask = camera.layers.mask, background = scene.background;
+    const cur = frame & 1, old = cur ^ 1;
+
+    // ---- shadows: an empty view that only triggers three's shadow pass
+    timer.begin('shadow');
+    pre.tagLights();
+    fogMesh.visible = false;
+    camera.layers.mask = LIGHT_BIT;
+    renderer.setRenderTarget(T.tiny);
+    renderer.shadowMap.autoUpdate = true;
+    renderer.render(scene, camera);
+    renderer.shadowMap.autoUpdate = false;
+    syncSun(sun);
+    timer.end();
+
+    // ---- prepass
+    timer.begin('prepass');
+    scene.background = null;
+    camera.layers.mask = PRE_BIT | LIGHT_BIT;
+    pre.begin(frame);
+    try {
+      renderer.setRenderTarget(T.pre);
+      renderer.render(scene, camera);
+    } finally {
+      pre.end();
+      camera.layers.mask = mask;
+      scene.background = background;
+    }
+    timer.end();
+
+    renderer.autoClear = false;
+    timer.begin('ao');
+    link(ao); blit(ao, T.ao);
+    timer.end();
+    timer.begin('screen');
+    link(screen); screen.uniforms.tAo.value = T.ao.texture; screen.uniforms.uSunV.value.copy(sunView);
+    blit(screen, T.screen);
+    timer.end();
+    timer.begin('haze');
+    vol.uniforms.tHist.value = T.vol[old].texture;
+    vol.uniforms.uKeep.value = reset ? 0 : 0.9;
+    vol.uniforms.uJitUv.value.set(-jx / width, -jy / height);
+    // Full-screen passes use their own camera, so the eye position has to be put back for them.
+    flat.position.setFromMatrixPosition(camera.matrixWorld);
+    flat.updateMatrixWorld();
+    blit(vol, T.vol[cur]);
+    timer.end();
+    renderer.autoClear = true;
+
+    // ---- main scene
+    timer.begin('scene');
+    fog.uniforms.tVol.value = T.vol[cur].texture;
+    fogMesh.visible = true;
+    U.cwOn.value = 1;
+    try {
+      renderer.setRenderTarget(T.hdr);
+      renderer.render(scene, camera);
+    } finally {
+      U.cwOn.value = 0;
+      fogMesh.visible = false;
+      scene.matrixWorldAutoUpdate = auto;
+      renderer.shadowMap.autoUpdate = true;
+    }
+    timer.end();
+
+    // ---- temporal resolve
+    renderer.autoClear = false;
+    timer.begin('taa');
+    taa.uniforms.tNow.value = T.hdr.texture;
+    taa.uniforms.tHist.value = T.hist[old].texture;
+    taa.uniforms.tPre.value = T.pre.texture;
+    taa.uniforms.uReset.value = reset ? 1 : 0;
+    taa.uniforms.uInvVP.value.copy(invViewProj);
+    blit(taa, T.hist[cur]);
+    timer.end();
+    let image = T.hist[cur].texture;
+
+    // ---- bloom chain; its first level doubles as next frame's reflection source
+    timer.begin('bloom');
+    down.uniforms.tSrc.value = image; down.uniforms.uFirst.value = 1;
+    down.uniforms.uPx.value.set(1 / width, 1 / height);
+    blit(down, T.half);
+    down.uniforms.uFirst.value = 0;
+    let from = T.half;
+    for (const t of T.down) {
+      down.uniforms.tSrc.value = from.texture;
+      down.uniforms.uPx.value.set(1 / from.width, 1 / from.height);
+      blit(down, t);
+      from = t;
+    }
+    for (let i = T.up.length - 1; i >= 0; i--) {
+      up.uniforms.tSrc.value = from.texture;
+      up.uniforms.tBase.value = i === 0 ? T.half.texture : T.down[i - 1].texture;
+      up.uniforms.uPx.value.set(1 / from.width, 1 / from.height);
+      up.uniforms.uMix.value = 0.62;
+      blit(up, T.up[i]);
+      from = T.up[i];
+    }
+    timer.end();
+
+    timer.begin('meter');
+    meter.uniforms.tSmall.value = T.down[T.down.length - 1].texture;
+    meter.uniforms.tLast.value = T.meter[old].texture;
+    meter.uniforms.uRate.value = 1 - Math.exp(-raw * 1.6);
+    meter.uniforms.uFocusRate.value = 1 - Math.exp(-raw * 9);
+    meter.uniforms.uReset.value = reset ? 1 : 0;
+    blit(meter, T.meter[cur]);
+    timer.end();
+
+    // ---- lens
+    for (const k in pulses) step(pulses[k], raw);
+    const wantAim = grade.dof ?? THREE.MathUtils.clamp((56 - camera.fov) / 12, 0, 1);
+    aim += (wantAim - aim) * (reset ? 1 : 1 - Math.exp(-raw * 12));
+    flip = 0;
+    if (aim > 0.02 && tier.motion) {
+      timer.begin('dof');
+      dof.uniforms.tSrc.value = image; dof.uniforms.tMeter.value = T.meter[cur].texture; dof.uniforms.uAmount.value = aim;
+      blit(dof, T.post[flip]);
+      image = T.post[flip].texture; flip ^= 1;
+      timer.end();
+    }
+    if (tier.motion && !reset) {
+      timer.begin('motion');
+      motion.uniforms.tSrc.value = image; motion.uniforms.tPre.value = T.pre.texture;
+      motion.uniforms.uInvVP.value.copy(invViewProj);
+      // The shutter is a share of a 60 Hz frame, so blur length does not depend on the frame rate.
+      motion.uniforms.uShutter.value = grade.shutter * THREE.MathUtils.clamp(1 / 60 / Math.max(raw, 1e-3), 0.25, 2);
+      motion.uniforms.uRadial.value = pulses.explosion.v * 0.10 + pulses.damage.v * 0.02;
+      blit(motion, T.post[flip]);
+      image = T.post[flip].texture;
+      timer.end();
+    }
+
+    timer.begin('grade');
+    const f = final.uniforms;
+    f.tSrc.value = image; f.tBloom.value = T.up[0].texture; f.tMeter.value = T.meter[cur].texture;
+    f.uFlash.value = pulses.explosion.v; f.uHurt.value = pulses.damage.v;
+    f.uLow.value = pulses.lowHealth.v; f.uVent.value = pulses.cleanVent.v;
+    blit(final, null);
+    timer.end();
+
+    renderer.autoClear = true;
+    pe[8] = p8; pe[9] = p9;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    pre.prevVP.copy(viewProj);
+    if (shaken) { camera.position.copy(keepPos); camera.quaternion.copy(keepQuat); }
+    reset = false;
+    timer.poll();
+  }
+
+  function link(m) {
+    m.uniforms.tDepth.value = T.pre.depthTexture;
+    m.uniforms.tPre.value = T.pre.texture;
+    m.uniforms.uNF.value.set(camera.near, camera.far);
+  }
+
+  function prewarm(object) {
+    const target = renderer.getRenderTarget();
+    renderer.setRenderTarget(T.hdr);
+    renderer.compile(object, camera, scene);
+    renderer.setRenderTarget(target);
+  }
+
+  /** Draw one of each kind of object so that no pipeline shader is left to compile during play. */
+  function warm() {
+    const g = new THREE.Group(), geo = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+    const n = geo.attributes.position.count;
+    geo.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(n * 4), 4));
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(n * 4).fill(0.25), 4));
+    for (const side of [THREE.FrontSide, THREE.BackSide, THREE.DoubleSide]) {
+      const m = new THREE.MeshStandardMaterial({ side });
+      const skin = new THREE.SkinnedMesh(geo, m), bone = new THREE.Bone();
+      skin.add(bone); skin.bind(new THREE.Skeleton([bone]));
+      const inst = new THREE.InstancedMesh(geo, m, 1), tinted = new THREE.InstancedMesh(geo, m, 1);
+      inst.setMatrixAt(0, new THREE.Matrix4()); tinted.setMatrixAt(0, new THREE.Matrix4());
+      tinted.setColorAt(0, new THREE.Color(1, 1, 1));
+      g.add(new THREE.Mesh(geo, m), skin, inst, tinted);
+    }
+    g.traverse((o) => { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; });
+    g.position.set(0, 0, -3).applyMatrix4(camera.matrixWorld);
+    scene.add(g);
+    grade.dof = 1;
+    render(1 / 60); render(1 / 60); render(1 / 60);
+    grade.dof = null;
+    scene.remove(g);
+    g.traverse((o) => { o.material?.dispose?.(); o.skeleton?.dispose?.(); });
+    geo.dispose();
+    reset = true;
+  }
+
+  const api = {
+    sun, sky, grade, targets: T, stats: { gpu: timer.ms },
+    render, setSize, prewarm,
+    cut() { reset = true; },
+    captureSky() { syncSunNow(); sky.capture(); },
+    addShake(amp = 0.5, dur = 0.4) {
+      let s = shakes[0];
+      for (const c of shakes) if (c.dur - c.t < s.dur - s.t) s = c;
+      s.amp = amp; s.dur = Math.max(dur, 0.01); s.t = 0;
+    },
+    pulse({ kind, strength = 1, dur = 0.5 } = {}) {
+      const p = pulses[kind];
+      if (!p) return;
+      if (strength >= p.v) { p.peak = Math.min(strength, 1.5); p.dur = Math.max(dur, 0.01); p.t = 0; }
+    },
+    setGrade(o = {}) {
+      const { fog: f, ...rest } = o;
+      Object.assign(grade, rest);
+      if (f) Object.assign(grade.fog, f);
+      applyGrade();
+    },
+    addVolume({ position, color: c = 0xff7a2e, intensity = 6, radius = 6 }) {
+      const v = {
+        position: position.clone(), color: new THREE.Color(c), intensity, radius, far: 0,
+        remove() { const i = volumes.indexOf(v); if (i >= 0) volumes.splice(i, 1); },
+      };
+      volumes.push(v);
+      return v;
+    },
+    dispose() {
+      Object.values(T).flat().forEach((t) => { t.depthTexture?.dispose(); t.dispose(); });
+      [ao, screen, vol, fog, taa, down, up, meter, dof, motion, final].forEach((m) => m.dispose());
+      scene.remove(fogMesh, sky.mesh, sun, sun.target);
+    },
+  };
+
+  function syncSunNow() {
+    sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
+    syncSun(sun);
+    sky.sync(U.cwSunDir.value, ctx.time.t);
+  }
+
+  setSize(innerWidth, innerHeight);
+  syncSunNow();
+  sky.capture();
+  camera.position.set(0, 2, 6);
+  warm();
+  return api;
+}
+
+function pulse() { return { v: 0, peak: 0, dur: 1, t: 1 }; }
+function step(p, dt) {
+  if (p.t >= p.dur) { p.v = 0; return; }
+  p.t += dt;
+  const k = Math.max(0, 1 - p.t / p.dur);
+  p.v = p.peak * k * k * (3 - 2 * k);
+}
+function vec(out, v) { if (Array.isArray(v)) out.fromArray(v); else if (v.isColor) out.set(v.r, v.g, v.b); else out.copy(v); }
+function col(out, v) { if (Array.isArray(v)) out.setRGB(v[0], v[1], v[2]); else out.set(v); }
+
+/** Solve the film curve so that middle grey lands where we want it and `white` maps exactly to 1. */
+function filmCurve(out) {
+  const a = 1.22, d = 0.97, midIn = 0.18, midOut = 0.185, white = 14;
+  const wa = white ** a, wad = white ** (a * d), ma = midIn ** a, mad = midIn ** (a * d), den = (wad - mad) * midOut;
+  out.set(a, d, (-ma + wa * midOut) / den, (wad * ma - wa * mad * midOut) / den);
+}
+
+/** GPU time per pass, smoothed. Does nothing unless enabled, because queries cost a little. */
+function createTimer(renderer, on) {
+  const gl = renderer.getContext(), ext = on ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
+  const ms = {};
+  if (!ext) return { ms, begin() {}, end() {}, poll() {} };
+  const free = [], live = [];
+  let open = null;
+  return {
+    ms,
+    begin(name) {
+      if (live.length > 200) return;
+      const query = free.pop() || gl.createQuery();
+      gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+      open = { name, query };
+    },
+    end() {
+      if (!open) return;
+      gl.endQuery(ext.TIME_ELAPSED_EXT);
+      live.push(open);
+      open = null;
+    },
+    poll() {
+      const bad = gl.getParameter(ext.GPU_DISJOINT_EXT);
+      while (live.length && gl.getQueryParameter(live[0].query, gl.QUERY_RESULT_AVAILABLE)) {
+        const { name, query } = live.shift();
+        const t = gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6;
+        if (!bad) ms[name] = ms[name] === undefined ? t : ms[name] * 0.9 + t * 0.1;
+        free.push(query);
+      }
+    },
+  };
+}

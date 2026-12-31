@@ -1,0 +1,153 @@
+﻿/**
+ * Effects system. Everything lives in one group; a full fight costs about a dozen draw calls.
+ *
+ * Contract:   muzzle({pos, dir, weapon, scale}), tracer(a, b, {weapon, width, speed}), impact(p, n, surface, scale),
+ *             explosion(p, {radius, kind}), shatter({pos, dir, count, scale, power, color, heat}), decal(p, n, kind, size, life),
+ *             ember({pos, count, speed, spread})
+ * Also:       coreBurst(p, {scale}), slag(p, n, size), melee({pos, dir}), ventClean({pos, dir}), footstep(p, {dry, strength}),
+ *             spawn({kind, pos, dir, from}), light(p, color, peak, range, hold, decay)
+ * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, steam, slag, embers, fire, drip, sluice, haze:
+ *             move pos/dir, toggle `on`, scale `level`, call release(). veil() for the Lantern: pos, radius, strength, hit(p).
+ * Weather:    rain(amount 0..1), setCover(roof(x, z) => height | null, floor(x, z) => height)
+ * Surfaces:   stone, metal, ceramic, water, wood, core. Weapons: tidebreaker, hullgate, longshore, potter, turret.
+ */
+import * as THREE from 'three';
+import { bakeAtlas } from './atlas.js';
+import { ParticleCore, MAX_GLOWS } from './particles.js';
+import { Debris } from './debris.js';
+import { DecalPool } from './decals.js';
+import { LightPool } from './lights.js';
+import { Rain } from './rain.js';
+import { VeilPool } from './veil.js';
+import { EmitterPool } from './emitters.js';
+import { createEffects } from './effects.js';
+
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _size = new THREE.Vector2();
+const NONE = Object.freeze({});
+
+export async function create(ctx) {
+  const scale = ctx.q.particles ?? 1, rng = ctx.rng.fork(77);
+  const atlas = bakeAtlas(ctx.renderer);
+  const group = new THREE.Group();
+  group.name = 'vfx';
+  ctx.scene.add(group);
+
+  const core = new ParticleCore(ctx, atlas, rng, Math.round(7000 * Math.max(scale, 0.75)));
+  group.add(core.mesh);
+  const debris = new Debris(rng, group, scale);
+  const decals = new DecalPool(atlas, core.uniforms, rng, group);
+  const lights = new LightPool(group);
+  const rain = new Rain(core, atlas, rng, group, scale);
+  const veils = new VeilPool(core, atlas, group);
+  const floorAt = (x, z) => ctx.systems.world?.heightAt?.(x, z) ?? 0;
+  const fx = createEffects({ core, debris, decals, lights, rng, floorAt, scale });
+  const emitters = new EmitterPool(fx.STREAMS, lights, scale);
+
+  // Nearby permanent lights also colour the smoke. The list refreshes slowly; choosing the nearest is per frame.
+  const fixed = [], own = new Set(lights.slots.map((s) => s.light));
+  let scan = 0;
+  const collect = (o) => { if (o.isPointLight && !own.has(o) && fixed.length < 64) fixed.push(o); };
+
+  // The brightest effect light also glows in the volumetric haze.
+  const halo = ctx.systems.render?.addVolume && !ctx.systems.render.stub
+    ? ctx.systems.render.addVolume({ position: new THREE.Vector3(0, -50, 0), color: new THREE.Color(1, 0.4, 0.12), intensity: 0, radius: 6 }) : null;
+
+  function gatherLight(camera) {
+    if (halo) {
+      let top = lights.slots[0].light;
+      for (const s of lights.slots) if (s.light.intensity > top.intensity) top = s.light;
+      halo.position.copy(top.position); halo.color.copy(top.color); halo.radius = Math.max(top.distance * 0.7, 2); halo.intensity = Math.min(top.intensity * 0.02, 3);
+    }
+    const u = core.uniforms, pos = u.uGlowPos.value, col = u.uGlowCol.value;
+    let n = 0;
+    for (const s of lights.slots) {
+      const l = s.light;
+      pos[n].set(l.position.x, l.position.y, l.position.z, l.intensity > 0 ? l.distance : 0);
+      col[n++].set(l.color.r, l.color.g, l.color.b).multiplyScalar(l.intensity / Math.PI);
+    }
+    for (; n < MAX_GLOWS; n++) {
+      let best = null, near = 900;
+      for (const l of fixed) {
+        if (!l.visible || l.intensity <= 0 || l.userData.vfxPicked === core.now) continue;
+        const d = _w.setFromMatrixPosition(l.matrixWorld).distanceToSquared(camera.position);
+        if (d < near) { near = d; best = l; }
+      }
+      if (!best) { pos[n].w = 0; continue; }
+      best.userData.vfxPicked = core.now;
+      _w.setFromMatrixPosition(best.matrixWorld);
+      pos[n].set(_w.x, _w.y, _w.z, best.distance || 12);
+      col[n].set(best.color.r, best.color.g, best.color.b).multiplyScalar(best.intensity / Math.PI);
+    }
+    const sun = ctx.systems.render?.sun;
+    if (sun) {
+      u.uSunDir.value.setFromMatrixPosition(sun.matrixWorld).sub(_v.setFromMatrixPosition(sun.target.matrixWorld)).normalize();
+      u.uSunCol.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
+    }
+  }
+
+  let flushed = -1;
+  function flush() {
+    const camera = ctx.camera;
+    camera.updateMatrixWorld();
+    ctx.renderer.getDrawingBufferSize(_size);
+    core.uniforms.uRes.value.copy(_size);
+    gatherLight(camera);
+    core.flush(camera);
+    debris.flush(core.now);
+    decals.flush(core.now);
+  }
+  // The renderer updates world matrices at the start of a frame, after every system has run and before it reads any
+  // buffer. Uploading there means a shot fired late in the frame is still visible in that same frame.
+  const base = group.updateMatrixWorld;
+  group.updateMatrixWorld = function updateMatrixWorld(force) {
+    if (flushed !== api.frame) { flushed = api.frame; flush(); }
+    base.call(this, force);
+  };
+
+  const api = {
+    group, atlas, frame: 0,
+    muzzle: fx.muzzle,
+    tracer: fx.tracer,
+    impact: fx.impact,
+    explosion: fx.explosion,
+    shatter: fx.shatter,
+    ember: fx.ember,
+    decal(p, n, kind = 'stone', size = 0.18, life = 30) { decals.add(p.x, p.y, p.z, n.x, n.y, n.z, kind, size, life, 1, Math.max(0.1, size * 0.08)); },
+    coreBurst: fx.coreBurst,
+    slag(p, n, size = 0.4, life = 7) { fx.slagMark(p.x, p.y, p.z, n.x, n.y, n.z, size, life); },
+    melee: fx.melee,
+    ventClean: fx.ventClean,
+    footstep: fx.footstep,
+    spawn: fx.spawn,
+    light(p, color, peak, range = 8, hold = 0.03, decay = 0.1) { lights.flash(p.x, p.y, p.z, color, peak, range, hold, decay); },
+    emitter(kind, o = NONE) { return emitters.acquire(kind, o); },
+    veil() { return veils.acquire(); },
+    rain(amount) { rain.target = amount; },
+    setCover(roof, floor = floorAt) { rain.setCover(roof, floor); },
+    get stats() { return { particles: core.drawn, live: core.count, capacity: core.cap }; },
+    clear() { core.clear(); debris.clear(); decals.clear(); lights.clear(); veils.clear(); emitters.clear(); },
+    update(dt) {
+      api.frame++;
+      core.now += dt;
+      debris.now = decals.now = core.now;
+      if ((scan -= dt) <= 0) { scan = 3; fixed.length = 0; ctx.scene.traverseVisible(collect); }
+      lights.update(dt, core.now);
+      emitters.update(dt, ctx.camera);
+      rain.update(dt, ctx.camera);
+      veils.update(dt);
+    },
+    dispose() { ctx.scene.remove(group); atlas.dispose(); },
+  };
+
+  const world = ctx.systems.world;
+  if (world && !world.stub) {
+    const up = new THREE.Vector3(0, 1, 0), cast = ctx.systems.physics?.raycast && !ctx.systems.physics.stub ? ctx.systems.physics : null;
+    api.setCover(world.roofAt ? (x, z) => world.roofAt(x, z) : cast ? (x, z) => {
+      const hit = cast.raycast(_v.set(x, floorAt(x, z) + 2.6, z), up, 30, 1);
+      return hit ? (hit.point ? hit.point.y : 9) : null;
+    } : null);
+  } else api.setCover(null);
+  fx.warm();
+  return api;
+}
+

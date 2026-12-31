@@ -1,0 +1,538 @@
+/** Architecture of the foundry: floor, walls, terrace, channel, gates, colonnade, roof and services. */
+import * as THREE from 'three';
+import { cBeam, chamferBox, drum, extrude, fbm3, lathe, noise3, railBar, roofSheet, slab, splitPoly, tube, bendPath } from './geo.js';
+import { M, along } from './kit.js';
+import { IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, v3 } from './fittings.js';
+import {
+  BED, BREACH, BRIDGE, BUTTRESS, CHANNEL, COLUMNS, CRUCIBLE, DECK, GATES, HALF_X, HALF_Z, PROPS, RAMPS, TERRACE, WALL, onWall, railSegments,
+} from './layout.js';
+
+/** Sign of the wall-local X axis relative to the `at` coordinate. */
+const SIGN = { N: 1, S: -1, W: -1, E: 1 };
+
+export function buildShell(kit, f, props, out) {
+  const { rng } = kit;
+  const UP = v3(0, 1, 0);
+
+  // ---------------------------------------------------------------- floor
+
+  function paving(x0, x1, z0, z1, y, { max = 2.7, mat = 'basaltFloor', tint = [1, 1, 1], thick = 0.16, crack = 0.3 } = {}) {
+    const w = x1 - x0, d = z1 - z0;
+    const lim = max * rng.range(0.72, 1);
+    if (w > lim || d > lim) {
+      const t = rng.range(0.4, 0.6);
+      const o = { max, mat, tint, thick, crack };
+      // The floor material lays its courses every 0.8 m in z, so slab joints follow them.
+      let zc = Math.round((z0 + d * t) / 0.8) * 0.8;
+      if (zc < z0 + 0.5 || zc > z1 - 0.5) zc = z0 + d * t;
+      if (w > d) { paving(x0, x0 + w * t, z0, z1, y, o); paving(x0 + w * t, x1, z0, z1, y, o); } else { paving(x0, x1, z0, zc, y, o); paving(x0, x1, zc, z1, y, o); }
+      return;
+    }
+    const e = 0.011, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    let polys = [[[x0 + e - cx, z0 + e - cz], [x1 - e - cx, z0 + e - cz], [x1 - e - cx, z1 - e - cz], [x0 + e - cx, z1 - e - cz]]];
+    const cracked = rng() < crack;
+    if (cracked) for (let i = rng.int(1, 3); i > 0; i--) {
+      const a = rng() * 6.283, p = [rng.range(-0.3, 0.3) * w, rng.range(-0.3, 0.3) * d];
+      polys = polys.flatMap((q) => splitPoly(q, p, [Math.cos(a), Math.sin(a)]));
+      if (rng() < 0.4) break;
+    }
+    const base = y + rng.range(-0.02, 0.006), t = rng.range(0.8, 1);
+    for (const p of polys) {
+      const g = slab(p, thick, cracked ? 0.018 : 0.026, 0.14);
+      kit.add(mat, g, M(cx, base + (cracked ? rng.range(-0.022, 0.004) : 0), cz, 0, rng.range(-0.005, 0.005), rng.range(-0.005, 0.005)), { tint: tint.map((c) => c * t), grime: 0, streak: 0, vary: 0.12, shadow: false });
+    }
+    if (cracked) f.chips(cx, cz, Math.min(w, d) * 0.4, 5, y, 0.022);
+  }
+
+  function floor() {
+    const X = HALF_X, Z = HALF_Z, C = CHANNEL, D0 = -11.15, D1 = -10.05;
+    paving(-X, C.x0, -Z, D0, 0); paving(TERRACE.x1, C.x0, D1, Z, 0); paving(-X, TERRACE.x1, D1, TERRACE.z0, 0);
+    paving(-X, TERRACE.x1, TERRACE.z1, Z, 0); paving(C.x0, C.x1, C.z1, Z, 0); paving(C.x1, X, -Z, Z, 0, { max: 2 });
+    paving(C.x0, C.x1, BRIDGE.z0, BRIDGE.z1, 0, { max: 2, crack: 0.15 });
+    paving(C.x0, C.x1, C.z0 - 3, C.z1, BED, { max: 3, tint: [0.7, 0.8, 0.76] });
+    // Bed of dark mortar that shows in the joints.
+    for (const [x0, x1, z0, z1, y] of [[-X, C.x0, -Z, Z, 0], [C.x1, X, -Z, Z, 0], [C.x0, C.x1, C.z1, Z, 0], [C.x0, C.x1, BRIDGE.z0, BRIDGE.z1, 0], [C.x0, C.x1, C.z0 - 3, C.z1, BED]]) {
+      f.box('basaltFloor', x1 - x0, 0.1, z1 - z0, (x0 + x1) / 2, y - 0.105, (z0 + z1) / 2, { tint: [0.4, 0.4, 0.4], grime: 0, streak: 0, shadow: false });
+    }
+    // Drain trench from the west sluice to the channel, under iron grates.
+    for (const z of [D0 + 0.05, D1 - 0.05]) f.box('blackIron', C.x0 + X, 0.05, 0.09, (C.x0 - X) / 2, -0.012, z, { grime: 0, c: 0.01 });
+    for (let x = -X; x < C.x0 - 0.1; x += 1.3) {
+      const w = Math.min(1.28, C.x0 - x), y = rng.range(-0.03, -0.018);
+      f.box('gantryGrate', w, 0.03, 0.9, x + w / 2, y, (D0 + D1) / 2, { rx: rng.range(-0.012, 0.012), grime: 0, c: 0.006 });
+      for (const s of [-1, 1]) f.box('blackIron', 0.04, 0.045, 0.92, x + w / 2 + s * (w / 2 - 0.03), y, (D0 + D1) / 2, { grime: 0, c: 0.006 });
+    }
+    f.box('basaltBlock', C.x0 + X, 0.05, 1.1, (C.x0 - X) / 2, -0.42, (D0 + D1) / 2, { tint: [0.3, 0.32, 0.32], grime: 0, shadow: false });
+    // Cart tracks sunk flush with the paving.
+    for (const [cx, z0, z1] of [[14, -22.6, 23.8], [-13.7, -21, 23.8]]) {
+      for (const s of [-0.5, 0.5]) {
+        f.box('blackIron', 0.24, 0.03, z1 - z0, cx + s, -0.006, (z0 + z1) / 2, { grime: 0, tint: SOOT, c: 0.006, shadow: false });
+        for (let z = z0; z < z1; z += 5.8) kit.add('blackIron', railBar(Math.min(5.78, z1 - z), 0.6), M(cx + s, -0.066, z + Math.min(5.78, z1 - z) / 2), { grime: 0, tint: IRON });
+      }
+      for (let z = z0 + 0.5; z < z1; z += 1.45) if (rng() < 0.72) {
+        f.box('blackIron', 1.25, 0.018, 0.13, cx, 0.002, z, { grime: 0, tint: RUST, c: 0.004, shadow: false });
+        for (const s of [-0.62, -0.38, 0.38, 0.62]) f.rivets(v3(cx + s, 0.01, z), v3(), 1, UP, 0.026);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- channel
+
+  function channel() {
+    const C = CHANNEL, runs = [[C.z0, BRIDGE.z0], [BRIDGE.z1, C.z1]];
+    for (const [z0, z1] of runs) for (const s of [0, 1]) {
+      const x = s ? C.x1 + 0.3 : C.x0 - 0.3;
+      for (let r = 0; r < 2; r++) for (let z = z0, i = 0; z < z1 - 0.05; i++) {
+        let w = rng.range(1, 1.7) * (i === 0 && r ? 0.6 : 1);
+        if (z1 - z - w < 0.5) w = z1 - z;
+        f.stone(w - 0.014, 0.52, 0.62, x, BED + 0.26 + r * 0.53, z + w / 2, Math.PI / 2, { tint: [0.72, 0.82, 0.76], chip: 0.6, mat: r ? 'rubble' : 'wetConcrete' });
+        z += w;
+      }
+      // Iron nosing along the quay edge.
+      f.box('blackIron', 0.1, 0.05, z1 - z0, s ? C.x1 + 0.05 : C.x0 - 0.05, -0.022, (z0 + z1) / 2, { grime: 0, c: 0.012 });
+      for (let z = z0 + 1.2; z < z1; z += 4.7) {
+        const e = s ? -1 : 1, px = s ? C.x1 : C.x0;
+        kit.add('blackIron', new THREE.TorusGeometry(0.11, 0.02, 8, 18), M(px + e * 0.05, -0.42, z, Math.PI / 2 + 0.2));
+        f.box('blackIron', 0.03, 0.14, 0.14, px + e * 0.012, -0.3, z);
+      }
+    }
+    // Bridge faces: barred culverts, so the water passes but nobody does.
+    for (const s of [-1, 1]) {
+      const z = s < 0 ? BRIDGE.z0 : BRIDGE.z1, w = C.x1 - C.x0;
+      f.box('basaltBlock', w, 1.05, 0.1, (C.x0 + C.x1) / 2, BED + 0.52, z - s * 0.5, { tint: [0.16, 0.18, 0.18] });
+      for (let i = 0; i < 4; i++) f.stone(0.85, 1.05, 0.6, C.x0 + 0.42 + i * ((w - 0.85) / 3), BED + 0.52, z - s * 0.3, 0, { tint: [0.75, 0.84, 0.8] });
+      for (let i = 0; i < 6; i++) f.stone(w / 6 - 0.012, 0.34, 0.62, C.x0 + (i + 0.5) * (w / 6), -0.3, z - s * 0.31, 0, { chip: 0.5 });
+      for (let x = C.x0 + 0.9; x < C.x1 - 0.8; x += 0.17) kit.add('blackIron', tube([v3(x, BED, z - s * 0.2), v3(x, -0.4, z - s * 0.2)], 0.017, 6, false), null, { tint: RUST });
+      f.box('blackIron', w, 0.06, 0.12, (C.x0 + C.x1) / 2, -0.02, z - s * 0.06, { grime: 0 });
+    }
+    for (const r of RAMPS.filter((q) => q.kind === 'stone')) stoneRamp(r);
+  }
+
+  function stoneRamp(r) {
+    const lenX = r.x1 - r.x0, lenZ = r.z1 - r.z0, alongX = r.axis === 'x', L = alongX ? lenX : lenZ, W = alongX ? lenZ : lenX;
+    // Local frame: +X climbs, origin at the foot.
+    const climb = r.h1 > r.h0 ? 1 : -1, cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2, rise = Math.abs(r.h1 - r.h0);
+    const yaw = alongX ? (climb > 0 ? 0 : Math.PI) : climb > 0 ? -Math.PI / 2 : Math.PI / 2, tilt = Math.atan2(rise, L), n = 5;
+    kit.in(M(cx, Math.min(r.h0, r.h1), cz, yaw), () => {
+      kit.add('basaltBlock', extrude([[-L / 2, -0.05], [L / 2, -0.05], [L / 2, rise - 0.14], [-L / 2 + 0.2, -0.04]], W - 0.02), null, { tint: [0.7, 0.78, 0.74] });
+      for (let i = 0; i < n; i++) for (let j = 0; j < 3; j++) {
+        const t = (i + 0.5) / n, k = rng.range(-0.012, 0.004);
+        const b = f.block(L / n / Math.cos(tilt) - 0.015, 0.15, W / 3 - 0.015, { amp: 0.012, round: 0.03, chip: 0.3 });
+        kit.add('basaltFloor', b.g, M((t - 0.5) * L + Math.sin(tilt) * 0.075, rise * t - 0.075 * Math.cos(tilt) + k, (j - 1) * (W / 3), 0, 0, tilt, ...b.s), { tint: [0.86, 0.9, 0.88], grime: 0.3 });
+      }
+      // Grip cleats across the slope.
+      for (let i = 1; i < 9; i++) f.box('blackIron', 0.05, 0.02, W * 0.8, (i / 9 - 0.5) * L, (rise * i) / 9 + 0.006, 0, { rz: tilt, tint: RUST, grime: 0, c: 0.005 });
+    });
+  }
+
+  // ---------------------------------------------------------------- walls
+
+  function profile(key, at) {
+    let h = 6.1 + 6.2 * fbm3(at * 0.13 + key.charCodeAt(0), 3.1, 0.5, 2) + 0.9 * (noise3(at * 0.45, key.charCodeAt(0), 7) - 0.5);
+    if (key === 'N') {
+      // The breach tears down in steps on both sides.
+      const d = at < 0 ? BREACH.x0 - at : at - BREACH.x1;
+      h = d < 0 ? 0.95 + 0.6 * noise3(at * 0.8, 4, 4) : Math.min(h, 2 + d * 1.75 + 1.6 * noise3(at * 1.1, 9, 2));
+    }
+    return h;
+  }
+  const holesOf = (key) => GATES.filter((g) => g.wall === key).map((g) => ({ a: g.at - g.w / 2, b: g.at + g.w / 2, y0: g.y, top: g.y + g.h }));
+
+  function wall(key) {
+    const w = WALL[key], sg = SIGN[key], holes = holesOf(key), course = 0.78, base = key === 'N' ? BED : 0;
+    const [ox, oz] = onWall(w, 0, 0);
+    kit.in(M(ox, 0, oz, w.yaw), () => {
+      const y00 = base ? -1.22 : -0.02;
+      for (let r = 0, y = y00; y < 12; r++, y += course) {
+        for (let u = w.from - 0.9 - rng() * 0.8; u < w.to + 0.9;) {
+          const nearTop = y + course * 2.2 > profile(key, u + 0.6);
+          let a = u, b = a + rng.range(1.15, 2.1) * (nearTop ? 0.5 : 1);
+          u = b;
+          const mid = (a + b) / 2, limit = profile(key, mid);
+          if (y + course * 0.75 > limit) continue;
+          for (const h of holes) if (y < h.top - 0.1 && y + course > h.y0 + 0.1) {
+            if (a < h.b && b > h.a) { if (a < h.a) b = h.a; else if (b > h.b) a = h.b; else { a = b; } }
+          }
+          if (b - a < 0.22) continue;
+          const crown = y + course * 1.75 > limit, band = Math.abs(y - y00 - (base ? 10 : 8) * course) < 0.1, plinth = r === (base ? 2 : 0) || r === (base ? 1 : -1);
+          const depth = crown ? rng.range(0.6, 1) : 0.95, push = (plinth ? 0.1 : 0) + (band && !crown ? 0.14 : 0) + rng.range(-0.045, 0.035) + (rng() < 0.05 ? -0.12 : 0);
+          f.stone(b - a - 0.014, course - 0.014, depth, sg * (a + b) / 2, y + course / 2, -depth / 2 + push, crown ? rng.range(-0.05, 0.05) : 0, {
+            chip: crown ? 1 : 0.42, slant: crown && rng() < 0.85, amp: 0.032, rz: crown ? rng.range(-0.05, 0.05) : 0, streak: 1.1, vary: 0.3, tint: rng() < 0.12 ? [0.82, 0.88, 0.84] : [0.97, 0.98, 1],
+          });
+        }
+      }
+      // Loose stones and torn iron along the broken crown.
+      for (let u = w.from; u < w.to; u += 0.55) {
+        const h = profile(key, u);
+        if (key === 'N' && u > BREACH.x0 && u < BREACH.x1) continue;
+        for (let i = 0; i < 2; i++) kit.add('rubble', f.rock(), M(sg * (u + rng.range(-0.3, 0.3)), h - rng.range(0.55, 1.1), -rng.range(0.1, 0.9), rng() * 6, rng() * 6, 0, rng.range(0.12, 0.4)), { vary: 0.35 });
+        if (rng() < 0.12) kit.add('blackIron', tube(bendPath([v3(sg * u, h - 1.6, -0.4), v3(sg * u + 0.05, h - 0.2, -0.4), v3(sg * u + rng.range(-0.7, 0.7), h + rng.range(0.1, 0.8), rng.range(-0.7, 0.3))], 0.3), 0.018, 6), null, { tint: RUST });
+      }
+      // Dark core keeps daylight out of the joints.
+      for (let u = w.from - 1; u < w.to + 1; u += 1) {
+        const hole = holes.find((h) => u + 1 > h.a && u < h.b), top = Math.min(profile(key, u), profile(key, u + 0.5), profile(key, u + 1)) - 1.7;
+        const y0 = hole ? hole.top + 0.1 : BED;
+        if (top - y0 > 0.3) f.box('basaltBlock', 1.02, top - y0, 0.5, sg * (u + 0.5), (top + y0) / 2, -0.95, { tint: [0.35, 0.36, 0.38] });
+      }
+      for (const [at, hw, proj] of BUTTRESS[key]) {
+        const bh = Math.min(7.4, profile(key, at) - 0.6), n = Math.round(bh / 0.74);
+        for (let i = 0; i < n; i++) {
+          const t = i / n, d = proj * (t < 0.72 ? 1 : 1 - (t - 0.72) * 2.4) + 0.2;
+          f.stone(hw * 2 - (i % 2) * 0.07, bh / n - 0.014, d, sg * at, (bh / n) * (i + 0.5), d / 2 - 0.2, 0, { chip: 0.6, streak: 1.1 });
+        }
+        // Wall anchor plate and tie rod end.
+        f.box('blackIron', 0.62, 0.62, 0.05, sg * at, 3.4, proj + 0.02, { rz: Math.PI / 4, tint: RUST });
+        kit.add('blackIron', drum(0.11, 0.12, 6), M(sg * at, 3.4, proj + 0.08, 0, Math.PI / 2));
+        f.boltRing(v3(sg * at, 3.4, proj + 0.045), v3(0, 0, 1), 0.27, 4, 0.03);
+      }
+    });
+    // Fallen stone along the foot, thin enough to step over.
+    for (let i = 0; i < 26; i++) {
+      const at = rng.range(w.from + 1, w.to - 1);
+      if (holes.some((h) => at > h.a - 0.6 && at < h.b + 0.6) || (key === 'W' && at > TERRACE.z0 - 1 && at < TERRACE.z1 + 1) || (key === 'N' && at > 19 && at < 29)) continue;
+      const [x, z] = onWall(w, at, -0.3);
+      f.rubble(x, z, 0.55, 4, 0, 0.14); f.chips(x, z, 1, 9, 0, 0.032);
+    }
+  }
+
+  function breach() {
+    for (const [x, s] of [[BREACH.x0, -1], [BREACH.x1, 1]]) {
+      f.rubble(x + s * 0.6, -HALF_Z - 1.2, 2.4, 46, -0.2, 0.42, 'rubble', 2.4);
+      for (let i = 0; i < 5; i++) kit.add('blackIron', tube(bendPath([v3(x + s * 1.5, 1.6 + i * 0.75, -HALF_Z - 0.5), v3(x + s * 0.2 - s * i * 0.12, 1.7 + i * 0.72, -HALF_Z - 0.45), v3(x - s * rng.range(0.6, 1.4), 1.2 + i * 0.7 + rng.range(-0.5, 0.4), -HALF_Z - rng.range(0.1, 0.9))], 0.35), 0.02, 6), null, { tint: RUST });
+    }
+    for (let x = BREACH.x0 + 0.5; x < BREACH.x1; x += 1.1) f.rubble(x, -HALF_Z - 1.6, 1.1, 5, -0.3, 0.4, 'rubble', 0.8);
+  }
+
+  // ---------------------------------------------------------------- terrace
+
+  function terrace() {
+    const T = TERRACE, W = T.x1 - T.x0;
+    // Masonry core faces between iron posts, set back under the deck edge.
+    const face = (len, cx, cz, yaw) => kit.in(M(cx, 0, cz, yaw), () => {
+      for (let r = 0; r < 3; r++) for (let x = -len / 2, i = 0; x < len / 2 - 0.05; i++) {
+        let w = rng.range(1, 1.6) * (i === 0 && r % 2 ? 0.55 : 1);
+        if (len / 2 - x - w < 0.4) w = len / 2 - x;
+        f.stone(w - 0.014, 0.71, 0.6, x + w / 2, 0.355 + r * 0.72, -0.58, 0, { chip: 0.5, tint: [0.86, 0.9, 0.92] });
+        x += w;
+      }
+      const n = Math.round(len / 2.9);
+      for (let i = 0; i <= n; i++) {
+        const x = (i / n - 0.5) * (len - 0.24);
+        f.beam(v3(x, 0.02, -0.14), v3(x, DECK - 0.2, -0.14), 0.2, 0.2, { roll: 0 });
+        f.box('blackIron', 0.36, 0.03, 0.3, x, 0.015, -0.15);
+        for (const s of [-1, 1]) if (Math.abs(x + s * 0.5) < len / 2) f.strut(v3(x + s * 0.06, DECK - 0.8, -0.14), v3(x + s * 0.6, DECK - 0.24, -0.14), 0.06);
+      }
+      kit.add('blackIron', cBeam(len, 0.26, 0.1, 0.022), M(0, DECK - 0.15, -0.1, -Math.PI / 2), { grime: 0 });
+      f.rivets(v3(-len / 2 + 0.1, DECK - 0.09, 0.002), v3(len / 2 - 0.1, DECK - 0.09, 0.002), Math.round(len / 0.24), v3(0, 0, 1), 0.02);
+      f.pipe([v3(-len / 2 + 0.2, DECK - 0.42, -0.2), v3(len / 2 - 0.2, DECK - 0.42, -0.2)], 0.06, { joint: 2.4 });
+    });
+    face(T.z1 - T.z0, T.x1, (T.z0 + T.z1) / 2, Math.PI / 2);
+    face(W, (T.x0 + T.x1) / 2, T.z0, Math.PI); face(W, (T.x0 + T.x1) / 2, T.z1, 0);
+    f.box('basaltBlock', W - 0.5, 0.1, T.z1 - T.z0 - 0.5, (T.x0 + T.x1) / 2 - 0.2, DECK - 0.42, (T.z0 + T.z1) / 2, { tint: [0.35, 0.36, 0.38], grime: 0, shadow: false });
+    // Deck plates in frames, a few replaced by solid patches.
+    const nx = 5, nz = 9, pw = (W - 0.2) / nx, pd = (T.z1 - T.z0 - 0.2) / nz;
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+      const x = T.x0 + 0.1 + (i + 0.5) * pw, z = T.z0 + 0.1 + (j + 0.5) * pd, solid = rng() < 0.2;
+      kit.in(M(x, DECK, z, 0, rng.range(-0.004, 0.004), rng.range(-0.004, 0.004)), () => {
+        f.box(solid ? 'rivetPlate' : 'gantryGrate', pw - 0.1, 0.035, pd - 0.1, 0, -0.025, 0, { grime: 0, c: 0.006, tint: solid ? RUST : IRON });
+        for (const s of [-1, 1]) {
+          f.box('blackIron', pw - 0.015, 0.05, 0.05, 0, -0.026, s * (pd / 2 - 0.032), { grime: 0, c: 0.008 });
+          f.box('blackIron', 0.05, 0.05, pd - 0.1, s * (pw / 2 - 0.032), -0.026, 0, { grime: 0, c: 0.008 });
+          for (const t of [-1, 1]) f.rivets(v3(s * (pw / 2 - 0.05), -0.002, t * (pd / 2 - 0.05)), v3(), 1, UP, 0.018);
+        }
+      });
+    }
+    for (const r of RAMPS) if (r.kind !== 'stone') ironRamp(r);
+    // Rails: draw the sloped ones as one run each.
+    const segs = railSegments(1);
+    for (const s of segs) f.handrail(s.a, s.b);
+  }
+
+  function ironRamp(r) {
+    const alongX = r.axis === 'x', L = alongX ? r.x1 - r.x0 : r.z1 - r.z0, W = alongX ? r.z1 - r.z0 : r.x1 - r.x0;
+    const climb = r.h1 > r.h0 ? 1 : -1, yaw = alongX ? (climb > 0 ? 0 : Math.PI) : climb > 0 ? -Math.PI / 2 : Math.PI / 2;
+    kit.in(M((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2, yaw), () => {
+      const tilt = Math.atan2(DECK, L), hyp = Math.hypot(DECK, L);
+      for (const s of [-1, 1]) {
+        kit.add('blackIron', cBeam(hyp - 0.12, 0.28, 0.09, 0.02), M(-0.02, DECK / 2 - 0.17, s * (W / 2 - 0.012), s > 0 ? Math.PI / 2 : -Math.PI / 2, s > 0 ? -tilt : tilt), {});
+        for (const t of [0.34, 0.68]) {
+          const x = (t - 0.5) * L;
+          f.beam(v3(x, 0.02, s * (W / 2 - 0.14)), v3(x, DECK * t - 0.28, s * (W / 2 - 0.14)), 0.14, 0.12);
+        }
+        f.strut(v3(-0.32 * L * 0.5, 0.1, s * (W / 2 - 0.14)), v3(0.18 * L, DECK * 0.68 - 0.35, s * (W / 2 - 0.14)), 0.06);
+      }
+      if (r.kind === 'stair') {
+        const n = 14;
+        for (let i = 0; i < n; i++) {
+          const x = ((i + 0.5) / n - 0.5) * L, y = (DECK * (i + 0.5)) / n;
+          f.box('gantryGrate', L / n + 0.03, 0.035, W - 0.12, x, y - 0.018, 0, { grime: 0, c: 0.006 });
+          f.box('blackIron', 0.03, 0.06, W - 0.12, x - L / n / 2, y - 0.02, 0, { grime: 0, c: 0.008, tint: IRON });
+        }
+      } else {
+        kit.in(M(0, DECK / 2, 0, 0, 0, tilt), () => {
+          for (let i = 0; i < 4; i++) f.box('rivetPlate', hyp / 4 - 0.012, 0.03, W - 0.1, (i - 1.5) * (hyp / 4), -0.016 + rng.range(-0.004, 0), 0, { grime: 0, c: 0.006, tint: IRON });
+          for (let i = 1; i < 18; i++) f.box('blackIron', 0.035, 0.022, W - 0.3, (i / 18 - 0.5) * hyp, 0.008, 0, { grime: 0, c: 0.006, tint: IRON });
+        });
+      }
+    });
+    // Brace frame below, so the wedge reads as solid from the side.
+    f.chips((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, 2.4, 16, 0, 0.03);
+  }
+
+  // ---------------------------------------------------------------- gates
+
+  function kiln(g) {
+    const w = WALL[g.wall], [ox, oz] = onWall(w, g.at, 0), R = g.w / 2, spring = g.h - R;
+    kit.in(M(ox, 0, oz, w.yaw), () => {
+      // Jambs, voussoirs and the masonry between arch and wall.
+      for (const s of [-1, 1]) for (let i = 0; i < 3; i++) f.stone(0.62, spring / 3 - 0.012, 0.5, s * (R + 0.3), (spring / 3) * (i + 0.5), 0.06, 0, { chip: 0.5, tint: PALE });
+      const n = 13;
+      for (let i = 0; i < n; i++) {
+        const a = ((i + 0.5) / n) * Math.PI, key = i === 6;
+        f.stone(((R + 0.3) * Math.PI) / n - 0.014, key ? 0.8 : 0.62, key ? 0.62 : 0.5, Math.cos(a) * (R + 0.31), spring + Math.sin(a) * (R + 0.31), key ? 0.12 : 0.06, 0, { rz: a - Math.PI / 2, chip: 0.4, tint: PALE });
+      }
+      const pts = [[-R - 0.02, g.h + 0.5], [-R - 0.02, spring]];
+      for (let i = 0; i <= 16; i++) { const a = Math.PI - (i / 16) * Math.PI; pts.push([Math.cos(a) * R, spring + Math.sin(a) * R]); }
+      pts.push([R + 0.02, spring], [R + 0.02, g.h + 0.5]);
+      kit.add('basaltBlock', extrude(pts, 0.9), M(0, 0, -0.5), { tint: SOOT });
+      // Barrel-vaulted throat lined with sooted fire brick.
+      const throat = [[-R, 0]];
+      for (let i = 0; i <= 16; i++) { const a = Math.PI - (i / 16) * Math.PI; throat.push([Math.cos(a) * R, spring + Math.sin(a) * R]); }
+      throat.push([R, 0]);
+      const inner = throat.map(([x, y]) => [x * 1.0, y]), outer = throat.map(([x, y]) => [x * 1.25, y + (y > 0.1 ? 0.4 : 0)]).reverse();
+      kit.add('basaltBlock', extrude([...inner, ...outer].reverse(), g.depth), M(0, 0, -g.depth / 2), { tint: [0.8, 0.6, 0.5], shadow: false });
+      paving(-R, R, -g.depth, 0, 0, { max: 1.2, tint: [0.6, 0.55, 0.5] });
+      for (const z of [-0.7, -1.7]) for (const s of [-1, 1]) f.box('blackIron', 0.09, spring + 0.2, 0.14, s * (R - 0.03), (spring + 0.2) / 2, z, { tint: RUST });
+      // Fire grate at the back.
+      for (let x = -R + 0.25; x < R; x += 0.24) kit.add('blackIron', tube([v3(x, 0, -g.depth + 0.42), v3(x, spring + Math.sqrt(Math.max(0, R * R - x * x)) - 0.05, -g.depth + 0.42)], 0.03, 7, false), null, { tint: RUST });
+      f.box('blackIron', g.w, 0.09, 0.09, 0, 1, -g.depth + 0.42); f.box('blackIron', g.w, 0.09, 0.09, 0, 2.2, -g.depth + 0.42);
+      // Lift door parked above the mouth, in guides, on chains.
+      const dy = g.h + 1.75;
+      f.box('rivetPlate', g.w + 0.5, 2.1, 0.1, 0, dy, 0.5, { tint: RUST });
+      for (const y of [-0.9, 0, 0.9]) {
+        f.box('blackIron', g.w + 0.5, 0.16, 0.06, 0, dy + y, 0.57);
+        f.rivets(v3(-R - 0.1, dy + y, 0.6), v3(R + 0.1, dy + y, 0.6), 15, v3(0, 0, 1), 0.026);
+      }
+      for (const s of [-1, 1]) {
+        f.beam(v3(s * (R + 0.42), 0, 0.5), v3(s * (R + 0.42), g.h + 3.6, 0.5), 0.24, 0.2);
+        f.box('blackIron', 0.4, 0.05, 0.42, s * (R + 0.42), 0.025, 0.46);
+        kit.add('blackIron', drum(0.26, 0.12, 20, 0.02), M(s * R * 0.72, g.h + 3.45, 0.5, 0, Math.PI / 2));
+        f.chain(v3(s * R * 0.72 - s * 0.26, dy + 1, 0.5), v3(s * R * 0.72 - s * 0.26, g.h + 3.45, 0.5), 1.1);
+        f.chain(v3(s * R * 0.72 + s * 0.26, g.h + 1.3, 0.72), v3(s * R * 0.72 + s * 0.26, g.h + 3.45, 0.5), 1.1);
+        f.box('blackIron', 0.36, 0.9, 0.24, s * (R * 0.72 + 0.26), g.h + 0.9, 0.74, { c: 0.03 });
+      }
+      f.box('blackIron', g.w + 1.4, 0.2, 0.26, 0, g.h + 3.75, 0.48);
+      f.lamp(v3(R + 1.1, 2.9, 0.12), v3(0, 0, 1));
+    });
+    const [bx, bz] = onWall(w, g.at, g.depth - 0.05), [lx, lz] = onWall(w, g.at, 0.4);
+    out.fires.push({ pos: v3(bx, 0, bz), yaw: w.yaw, w: g.w, h: g.h, light: v3(lx, 1.5, lz), in: v3(-w.out[0], 0, -w.out[1]) });
+  }
+
+  function sluice(g) {
+    const w = WALL[g.wall], [ox, oz] = onWall(w, g.at, 0), R = g.w / 2, sg = SIGN[g.wall];
+    kit.in(M(ox, g.y, oz, w.yaw), () => {
+      for (const s of [-1, 1]) {
+        for (let i = 0; i < 6; i++) f.stone(0.7, g.h / 6 - 0.012, 0.55, s * (R + 0.36), (g.h / 6) * (i + 0.5), 0.05, 0, { chip: 0.5, tint: [0.72, 0.84, 0.78], streak: 1.2 });
+        f.box('wetConcrete', 0.5, g.h, g.depth, s * (R + 0.25), g.h / 2, -g.depth / 2 - 0.2, { tint: [0.6, 0.72, 0.66], shadow: false });
+        f.beam(v3(s * (R + 0.02), 0, 0.42), v3(s * (R + 0.02), g.h + 2.9, 0.42), 0.26, 0.2);
+      }
+      f.box('basaltBlock', g.w + 1.6, 0.6, 0.9, 0, g.h + 0.3, -0.25, { tint: [0.8, 0.9, 0.85], c: 0.05, streak: 1.2 });
+      f.box('wetConcrete', g.w + 1, 0.4, g.depth, 0, g.h + 0.2, -g.depth / 2, { tint: SOOT, shadow: false });
+      f.box('wetConcrete', g.w + 1, g.h, 0.3, 0, g.h / 2, -g.depth - 0.1, { tint: [0.25, 0.32, 0.32], shadow: false });
+      paving(-R, R, -g.depth, 0, 0, { max: 1.6, mat: 'wetConcrete', tint: [0.6, 0.7, 0.66] });
+      // Raised gate leaf with stiffeners, lifting screws and a cross head.
+      const gy = g.h + 0.35, gh = 1.9;
+      f.box('rivetPlate', g.w, gh, 0.1, 0, gy, 0.42, { tint: TEAL, streak: 1.3 });
+      for (const y of [-0.8, -0.28, 0.28, 0.8]) {
+        kit.add('blackIron', cBeam(g.w, 0.16, 0.12, 0.02), M(0, gy + y, 0.47, Math.PI / 2), { tint: RUST });
+        f.rivets(v3(-R + 0.12, gy + y, 0.6), v3(R - 0.12, gy + y, 0.6), 14, v3(0, 0, 1), 0.024);
+      }
+      for (const s of [-0.55, 0.55]) {
+        kit.add('brass', tube([v3(s * R, gy + 0.7, 0.5), v3(s * R, g.h + 3.5, 0.5)], 0.045, 10), null);
+        f.box('blackIron', 0.4, 0.36, 0.36, s * R, g.h + 2.95, 0.5, { c: 0.04 });
+      }
+      f.box('blackIron', g.w + 0.7, 0.26, 0.3, 0, g.h + 2.75, 0.46);
+      kit.add('paintedSteel', new THREE.TorusGeometry(0.42, 0.03, 8, 28), M(0, g.h + 3.05, 0.66), { tint: RED });
+      for (let i = 0; i < 3; i++) f.box('paintedSteel', 0.82, 0.035, 0.03, 0, g.h + 3.05, 0.66, { rz: i * 1.047, tint: RED });
+      kit.add('brass', drum(0.07, 0.2, 10), M(0, g.h + 3.05, 0.6, 0, Math.PI / 2));
+      // Weed and scale ropes hanging from the lip.
+      for (let i = 0; i < 16; i++) { const x = rng.range(-R, R), l = rng.range(0.15, 0.7); kit.add('rope', tube([v3(x, gy - gh / 2, 0.44), v3(x + 0.03, gy - gh / 2 - l * 0.5, 0.46), v3(x, gy - gh / 2 - l, 0.45)], (t) => 0.018 * (1 - t * 0.7), 5, false), null, { tint: [0.4, 0.55, 0.36] }); }
+      f.lamp(v3(sg * (R + 1.2), 2.7 - g.y, 0.1), v3(0, 0, 1));
+    });
+    const [bx, bz] = onWall(w, g.at, g.depth - 0.1), [lx, lz] = onWall(w, g.at + R + 1.2, -0.55), [fx, fz] = onWall(w, g.at, -0.4);
+    out.falls.push({ pos: v3(fx, g.y, fz), back: v3(bx, g.y, bz), yaw: w.yaw, w: g.w, h: g.h, id: g.id, in: v3(-w.out[0], 0, -w.out[1]) });
+    out.lamps.push(v3(lx, 2.7, lz));
+  }
+
+  // ---------------------------------------------------------------- iron roof
+
+  function truss(z, x0, x1, droop = 0) {
+    const Y = 11.05, span = 16, top = (x) => Y + 0.7 + 2.7 * (1 - Math.abs(x) / span), n = Math.round((x1 - x0) / 4);
+    const bend = (x) => (droop && x < x0 + 9 ? -((x0 + 9 - x) ** 1.6) * droop : 0);
+    const lo = (i) => { const x = x0 + ((x1 - x0) * i) / n; return v3(x, Y + bend(x), z); };
+    const hi = (i) => { const x = x0 + ((x1 - x0) * i) / n; return v3(x, top(x) + bend(x), z + (droop ? bend(x) * 0.3 : 0)); };
+    for (let i = 0; i < n; i++) {
+      f.beam(lo(i), lo(i + 1), 0.2, 0.2, { plate: false }); f.beam(hi(i), hi(i + 1), 0.24, 0.2, { plate: false });
+      f.strut(lo(i), hi(i), 0.1);
+      if (i < n / 2) f.strut(hi(i), lo(i + 1), 0.1); else f.strut(lo(i), hi(i + 1), 0.1);
+    }
+    f.strut(lo(n), hi(n), 0.1);
+    for (let i = 0; i <= n; i++) for (const s of [-1, 1]) {
+      f.gusset(lo(i).add(v3(0, 0.12, s * 0.12)), 0.62, s); f.gusset(hi(i).add(v3(0, -0.1, s * 0.12)), 0.55, s);
+    }
+    if (droop) for (let i = 0; i < 4; i++) f.strut(lo(0), lo(0).add(v3(-rng.range(0.3, 1.4), rng.range(-1.2, 0.3), rng.range(-0.4, 0.4))), 0.08, RUST);
+  }
+
+  function roof() {
+    const Y = 11.05, top = (x) => Y + 0.7 + 2.7 * (1 - Math.abs(x) / 16);
+    truss(-17, -16, 16); truss(-6, -16, 16); truss(16, -16, 16); truss(5, -3.5, 16, 0.07);
+    for (const c of COLUMNS) if (c.h > 6) {
+      const s = Math.sign(c.x), end = v3(s * 32.4, 9 + 0.6 * noise3(c.z, 1, 2), c.z);
+      f.beam(v3(c.x + s * 0.3, 10.9, c.z), end, 0.42, 0.22);
+      f.strut(v3(c.x + s * 0.3, 8.6, c.z), v3(c.x + s * 3.4, 10.45, c.z), 0.11);
+      f.box('basaltBlock', 0.9, 0.5, 0.9, s * 32.2, end.y - 0.5, c.z, { c: 0.05 });
+    }
+    const bays = [[-17, -6], [-6, 5], [5, 16]];
+    bays.forEach(([z0, z1], b) => {
+      for (const x of [-14, -10, -6, -2, 2, 6, 10, 14]) {
+        if ((b === 1 && x < -3) || (b === 2 && x < -4 && rng() < 0.6)) continue;
+        const cut = rng() < 0.25 ? rng.range(0.4, 0.7) : 1;
+        kit.add('blackIron', cBeam((z1 - z0) * cut, 0.2, 0.08, 0.014), M(x, top(x) + 0.22, z0 + ((z1 - z0) * cut) / 2, 0, cut < 1 ? 0.05 : 0), { tint: RUST });
+      }
+      for (const s of [-1, 1]) for (const x of [20, 24, 28]) if (!(s < 0 && b === 1 && x === 20)) {
+        const y = 10.9 - ((x - 16) / 16) * 1.7 + 0.3;
+        kit.add('blackIron', cBeam(z1 - z0, 0.2, 0.08, 0.014), M(s * x, y, (z0 + z1) / 2), { tint: RUST });
+      }
+    });
+    // Torn sheeting clings on in clusters.
+    const sheet = (x, y, z, pitch) => {
+      const g = roofSheet(rng.range(4.1, 4.5), rng.range(1.7, 2.1), rng, rng.range(0.5, 1.2));
+      kit.add('roofSheet', g, M(x, y, z, 0, 0, pitch), { tint: rng.pick([RUST, [0.7, 0.82, 0.8], [0.8, 0.84, 0.86]]), grime: 0, vary: 0.3 });
+      out.sheets.push({ x, z, y });
+    };
+    // Each sheet spans two purlins: centres sit halfway between them.
+    for (const s of [-1, 1]) for (const [xs, aisle] of [[[18, 22, 26, 30], true], [[4, 8, 12], false]]) for (const x of xs) for (let z = -16; z < 15.5; z += 1.85) {
+      const keep = noise3(z * 0.2 + (aisle ? 20 : 0), s * 3 + x * 0.13, 6) + rng.range(-0.12, 0.12);
+      if (keep < (aisle ? 0.46 : 0.66) || (s < 0 && z > -6 && z < 5 && (!aisle || x < 21))) continue;
+      const over = rng() * 0.03;
+      if (aisle) sheet(s * x, 11.33 - ((x - 16) / 16) * 1.7 + over, z, s * -0.106); else sheet(s * x, top(x) + 0.36 + over, z, s * -0.169);
+    }
+    crane();
+    catwalk(v3(-15, 7.15, -5.4), v3(-15, 7.15, -0.6), 1, (c) => v3(-15.7, Math.max(4.6, 7 - (c.z + 6) * 0.6), -5.7));
+    catwalk(v3(15.2, 8.25, -7.4), v3(9.6, 8.25, -7.4), -1, (c) => v3(c.x, 11, -6));
+  }
+
+  function crane() {
+    for (const s of [-1, 1]) {
+      const x = s * 15.05, y = 9.25, runs = s < 0 ? [[-19, -5]] : [[-19, -6], [-6, 5], [5, 17]];
+      for (const [a, b] of runs) f.beam(v3(x, y, a), v3(x, y, b), 0.6, 0.3);
+      for (const [a, b] of runs) kit.add('blackIron', railBar(b - a), M(x, y + 0.3, (a + b) / 2), { tint: IRON });
+      for (const c of COLUMNS) if (Math.sign(c.x) === s && c.h > 6) {
+        kit.add('rivetPlate', extrude([[0, 0], [0.9, 0.55], [0.9, 0.7], [0, 0.7]], 0.12), M(c.x - s * 0.3, y - 1, c.z, s > 0 ? Math.PI : 0));
+      }
+    }
+    // Broken west runway hangs from its last bracket.
+    f.beam(v3(-15.05, 9.2, -5), v3(-14.7, 7.9, -1.6), 0.6, 0.3, { tint: RUST });
+    const z = -11.8, y = 10.05;
+    for (const s of [-0.85, 0.85]) {
+      kit.add('paintedSteel', chamferBox(30, 0.78, 0.34, 0.02), M(0, y, z + s), { tint: OCHRE, streak: 1.2 });
+      for (const h of [-0.33, 0.33]) f.rivets(v3(-14.8, y + h, z + s + Math.sign(s) * 0.17), v3(14.8, y + h, z + s + Math.sign(s) * 0.17), 100, v3(0, 0, Math.sign(s)), 0.022);
+      for (let x = -14; x <= 14; x += 2) f.box('paintedSteel', 0.05, 0.7, 0.05, x, y, z + s + Math.sign(s) * 0.18, { tint: OCHRE });
+    }
+    for (const s of [-1, 1]) {
+      f.box('blackIron', 0.5, 0.42, 3.4, s * 15.05, 9.82, z, { c: 0.03 });
+      for (const t of [-1.2, 1.2]) kit.add('blackIron', drum(0.24, 0.14, 20, 0.02), M(s * 15.05, 9.72, z + t, 0, 0, Math.PI / 2), { tint: IRON });
+    }
+    f.box('blackIron', 2, 0.34, 2.4, 6.2, y + 0.5, z, { c: 0.03 }); f.box('paintedSteel', 1.1, 0.62, 1.2, 6, y + 0.95, z, { tint: OCHRE, c: 0.05 });
+    kit.add('blackIron', drum(0.3, 1.5, 22, 0.03), M(6.9, y + 0.9, z, 0, Math.PI / 2));
+    out.hangs.push({ kind: 'ladle', pivot: v3(6.2, y + 0.3, z), len: 4.2, r: 1, h: 1.7, sway: 0.012, hot: true });
+    out.hangs.push({ kind: 'hook', pivot: v3(-7.4, 11, -6), len: 4.4, sway: 0.035 }, { kind: 'ladle', pivot: v3(8.4, 11, 5), len: 4.7, r: 0.62, h: 1.05, sway: 0.022 });
+    out.hangs.push({ kind: 'hook', pivot: v3(2.6, 11, 16), len: 3.6, sway: 0.03 });
+    for (const [x, zz, l] of [[-10.3, -17, 5.6], [-3.1, -17, 3.3], [12.4, 5, 4.6], [-9.5, 16, 4], [10.6, -17, 3.9], [3.7, -6, 2.6]]) out.hangs.push({ kind: 'chain', pivot: v3(x, 11, zz), len: l, sway: 0.05 });
+  }
+
+  /** Service walkway bolted to a column; enemies drop from its open end. */
+  function catwalk(a, b, side, anchor) {
+    const d = v3().subVectors(b, a), L = d.length(), n = Math.round(L / 1.2);
+    d.normalize();
+    const p = v3(-d.z, 0, d.x).multiplyScalar(side * 0.55);
+    for (const s of [-1, 1]) {
+      const o = p.clone().multiplyScalar(s);
+      kit.add('blackIron', cBeam(L, 0.2, 0.07, 0.014), along(a.clone().add(o).add(v3(0, -0.1, 0)), b.clone().add(o).add(v3(0, -0.1, 0))));
+    }
+    for (let i = 0; i < n; i++) {
+      if (i === n - 2) continue;
+      const c = a.clone().addScaledVector(d, ((i + 0.5) * L) / n);
+      kit.add('gantryGrate', chamferBox(1.12, 0.035, L / n - 0.02, 0.006), along(c, c.clone().add(d)).setPosition(c), { grime: 0 });
+    }
+    f.handrail(a.clone().sub(p), a.clone().sub(p).addScaledVector(d, L * 0.72));
+    for (const t of [0.15, 0.8]) {
+      const c = a.clone().addScaledVector(d, L * t);
+      for (const s of [-1, 1]) { const e = c.clone().addScaledVector(p, s); f.strut(e, anchor(e), 0.06); }
+    }
+  }
+
+  // ---------------------------------------------------------------- services
+
+  function services() {
+    const W = v3(-1, 0, 0), E = v3(1, 0, 0), S = v3(0, 0, 1), N = v3(0, 0, -1);
+    // West wall, above the terrace.
+    f.pipe([v3(-31.55, 5.6, -7), v3(-31.55, 5.6, 23.4)], 0.2, { wall: W, gap: 0.45 });
+    f.pipe([v3(-31.6, 6.15, -4), v3(-31.6, 6.15, 7), v3(-31.6, 4.9, 7), v3(-31.6, 4.9, 11), v3(-31.6, 6.15, 11), v3(-31.6, 6.15, 23)], 0.11, { wall: W, gap: 0.4 });
+    f.pipe([v3(-31.6, 5.6, 4.2), v3(-31.1, 5.6, 4.2), v3(-31.1, DECK + 0.05, 4.2)], 0.12, { joint: 1.6 });
+    f.valve(v3(-31.1, 3.75, 4.2), E, 0.9); f.gauge(v3(-31.35, 5.6, 9), E, 0.14);
+    f.ladder(-31.95, DECK, 9.4, 12.2, E, true);
+    // East wall behind the quay.
+    f.pipe([v3(31.5, 4.8, 4), v3(31.5, 4.8, 23.4)], 0.24, { wall: E, gap: 0.5 }); f.pipe([v3(31.6, 5.5, 4), v3(31.6, 5.5, 23.4)], 0.12, { wall: E, gap: 0.4 });
+    f.pipe([v3(31.5, 5.2, -2.4), v3(31.5, 5.2, -23.4)], 0.2, { wall: E, gap: 0.5 }); f.pipe([v3(31.62, 5.75, -3), v3(31.62, 5.75, -10), v3(31.62, 3.2, -10), v3(31.62, 3.2, -18), v3(31.62, 5.75, -18), v3(31.62, 5.75, -23)], 0.1, { wall: E, gap: 0.38 });
+    f.pipe([v3(31.5, 4.8, 14.4), v3(31.0, 4.8, 14.4), v3(31.0, 0.05, 14.4)], 0.13, { joint: 1.7 }); f.valve(v3(31, 1.35, 14.4), W, 0.95);
+    f.ladder(31.95, 0, 9, 16.4, W, true);
+    // South wall main with drops beside the foundry doors.
+    for (const [a, b] of [[-31, -5.6], [5.6, 31]]) f.pipe([v3(a, 6.5, 23.35), v3(b, 6.5, 23.35)], 0.32, { wall: S, gap: 0.65, joint: 4 });
+    for (const x of [-7.4, -17.6, 8.2, 18.6]) {
+      f.pipe([v3(x, 6.5, 23.35), v3(x, 6.5, 22.85), v3(x, 3.2, 22.85), v3(x, 3.2, 23.5), v3(x, 0.05, 23.5)], 0.14, { joint: 1.8 });
+      f.valve(v3(x, 1.5, 23.5), N, 0.9);
+    }
+    f.gauge(v3(-7.4, 4.4, 22.7), N, 0.15); f.gauge(v3(8.2, 4.4, 22.7), N, 0.15);
+    // North wall stubs torn off at the breach.
+    f.pipe([v3(-31, 6.3, -23.5), v3(-19, 6.3 + 1.6, -23.5), v3(-15.4, 7.9, -23.5), v3(-14.6, 7.1, -23.9)], 0.2, { wall: N, gap: 0.45, tint: [0.9, 0.9, 0.85] });
+    // Overhead main crossing the hall on hangers.
+    f.pipe([v3(-31, 8.1, 9.6), v3(-17, 8.1, 9.6), v3(-17, 9.6, 9.6), v3(13, 9.6, 9.6), v3(13, 8.1, 9.6), v3(31.2, 8.1, 9.6)], 0.27, { joint: 4.4 });
+    for (const x of [-12, -4, 4, 11]) f.chain(v3(x, 9.9, 9.6), v3(x, 12.4, 9.6), 1.2);
+    // Slack cables between columns, walls and trusses.
+    for (const [a, b, s] of [[[-31.8, 8, 15], [-16, 9.6, 16], 1.3], [[-16, 9.4, -6], [-31.8, 7.6, -8], 1.6], [[16, 9.6, 5], [31.8, 7.8, 9], 1.5], [[16, 9.4, -17], [31.8, 8, -14], 1.4], [[-16, 8.6, -17], [-7.4, 10.8, -17], 1.1], [[16, 8.2, 16], [16, 8.6, 5], 1.2], [[16, 9, 5], [16, 8.8, -6], 1.5], [[3, 10.9, -6], [9, 10.9, 5], 1.8], [[-31.8, 7, 18], [-31.8, 7.4, 7], 0.9]]) {
+      f.cable(v3(...a), v3(...b), s); f.cable(v3(a[0], a[1] - 0.12, a[2] + 0.1), v3(b[0], b[1] - 0.06, b[2] + 0.08), s * 1.18, 0.015);
+    }
+    for (const [x, y, z, o] of [[-16.36, 2.9, -17, W], [15.6, 2.9, 5, W], [15.6, 2.9, 16, W], [-15.64, 2.9, 16, E]]) out.lamps.push(f.lamp(v3(x + o.x * -0.02, y, z), o));
+    foundryDoors();
+  }
+
+  function foundryDoors() {
+    const w = 8, h = 6.4, z = HALF_Z - 0.02;
+    for (const s of [-1, 1]) {
+      const cx = (s * w) / 4;
+      f.box('rivetPlate', w / 2 - 0.03, h, 0.16, cx, h / 2, z, { streak: 1.3 });
+      for (const y of [0.25, 2.1, 4.2, h - 0.2]) { f.box('blackIron', w / 2 - 0.05, 0.26, 0.08, cx, y, z - 0.11); f.rivets(v3(cx - w / 4 + 0.15, y, z - 0.15), v3(cx + w / 4 - 0.15, y, z - 0.15), 14, v3(0, 0, -1), 0.032); }
+      for (const [y0, y1] of [[0.38, 1.98], [2.24, 4.06]]) kit.add('blackIron', chamferBox(0.16, 0.05, Math.hypot(w / 2 - 0.4, y1 - y0), 0.01), along(v3(cx - s * (w / 4 - 0.15), y0, z - 0.1), v3(cx + s * (w / 4 - 0.15), y1, z - 0.1), Math.PI / 2), { tint: RUST });
+      f.box('blackIron', 0.3, h + 0.3, 0.4, s * (w / 2 + 0.15), h / 2 + 0.1, z - 0.1, { c: 0.03 });
+      kit.add('brass', new THREE.TorusGeometry(0.22, 0.03, 8, 20), M(s * 0.45, 1.35, z - 0.2));
+    }
+    f.box('blackIron', w + 0.9, 0.42, 0.5, 0, h + 0.26, z - 0.12, { c: 0.03 });
+    f.box('rivetPlate', w + 0.2, 0.7, 0.06, 0, h + 0.9, z - 0.1, { tint: OCHRE });
+    for (const s of [-1, 1]) out.lamps.push(f.lamp(v3(s * 5, 3.6, z - 0.02), v3(0, 0, -1)));
+  }
+
+  floor(); channel();
+  for (const k of ['N', 'S', 'W', 'E']) wall(k);
+  breach(); terrace();
+  for (const g of GATES) (g.kind === 'kiln' ? kiln : sluice)(g);
+  for (const c of COLUMNS) kit.in(M(c.x, 0, c.z), () => props.column(c));
+  // The snapped shaft lies where it fell, as part of the wall prop beside it.
+  props.crucible(CRUCIBLE);
+  for (const p of PROPS) props.place(p);
+  roof(); services();
+  // Loose debris field, denser along the walls and around the crucible.
+  for (let i = 0; i < 150; i++) {
+    const x = rng.range(-23, 19), z = rng.range(-22, 22);
+    if (Math.hypot(x, z) > 4.4) f.chips(x, z, rng.range(0.5, 1.5), 7, 0, rng.range(0.014, 0.036), rng() < 0.2 ? 'blackIron' : 'rubble');
+  }
+}

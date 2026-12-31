@@ -1,0 +1,150 @@
+/**
+ * Wave composition. Pure functions of (wave, rng), so a run can be simulated and inspected without a scene.
+ *
+ * A wave has a threat budget. It is spent on groups built from role templates, each group arrives through one spawn
+ * kind, and groups are released on a timer or when the field thins out, whichever comes first.
+ */
+
+export const ACTIVE_CAP = 24;
+export const GOAL_WAVE = 25;
+
+export const FOES = {
+  shard: { cost: 1, from: 1, hp: 60, alloy: 10, label: 'Shard', kinds: ['sluice', 'gantry'] },
+  potter: { cost: 2.2, from: 1, hp: 140, alloy: 20, label: 'Potter', kinds: ['kiln', 'gantry'] },
+  bellows: { cost: 7, from: 4, hp: 700, alloy: 80, label: 'Bellows', kinds: ['kiln', 'sluice'] },
+  lantern: { cost: 4, from: 7, hp: 180, alloy: 35, label: 'Lantern', kinds: ['gantry'] },
+  saint: { cost: 30, from: 5, hp: 6000, alloy: 500, label: 'Crucible Saint', kinds: ['kiln'] },
+};
+
+/** Role templates. `need` is the first wave a template may appear in; weight falls or grows with the wave. */
+const TEMPLATES = [
+  { name: 'rush', need: 1, weight: (w) => 5 - Math.min(3, w * 0.12), units: { shard: [3, 6] } },
+  { name: 'line', need: 1, weight: () => 3, units: { potter: [2, 4] } },
+  { name: 'pincer', need: 3, weight: () => 3, units: { potter: [2, 3], shard: [2, 4] } },
+  { name: 'siege', need: 4, weight: (w) => 0.8 + w * 0.08, units: { bellows: [1, 1], potter: [1, 3] } },
+  { name: 'veil', need: 7, weight: (w) => 0.8 + w * 0.06, units: { lantern: [1, 1], potter: [2, 4] } },
+  { name: 'storm', need: 9, weight: (w) => w * 0.09, units: { lantern: [1, 1], shard: [4, 7] } },
+  { name: 'furnace', need: 13, weight: (w) => w * 0.07, units: { bellows: [2, 2], lantern: [1, 1] } },
+];
+
+/** One rule change per block of five waves. Every entry says what the player will feel, and index.js applies it. */
+export const MODIFIERS = {
+  low: { name: 'Low Tide', text: 'Clear air. Clean Vents pay double Alloy.', cleanPay: 2 },
+  surge: {
+    name: 'Storm Surge', text: 'Sluices run full. Bigger groups by water, and each surge batters your works.',
+    kindBias: { sluice: 3 }, groupScale: 1.3, surgeEvery: 28,
+  },
+  fog: {
+    name: 'Thick Fog', text: 'Short sight. The Kilnborn shoot worse but push closer.',
+    accuracy: 0.65, aggression: 1.3, haze: 3.2,
+  },
+  kilns: {
+    name: 'Hot Kilns', text: 'Kilnborn burst when they break. Keep your distance, or use it.',
+    kindBias: { kiln: 3 }, burst: true,
+  },
+  squall: {
+    name: 'Black Squall', text: 'Lightning hunts the hall. Watch the floor; it strikes them too.',
+    strikeEvery: 9, haze: 1.7,
+  },
+};
+const BLOCKS = ['low', 'surge', 'fog', 'kilns', 'squall'];
+
+export const isBossWave = (wave) => wave % 5 === 0;
+
+/** Campaign blocks run in order; past the goal two different modifiers stack. */
+export function modifiersFor(wave) {
+  const block = Math.floor((wave - 1) / 5);
+  if (block < BLOCKS.length) return [BLOCKS[block]];
+  const a = 1 + (block % 4), b = 1 + ((block + 1 + Math.floor(block / 4) % 3) % 4);
+  return a === b ? [BLOCKS[a]] : [BLOCKS[a], BLOCKS[b]];
+}
+
+/** Merges the active modifiers into one flat rule set. */
+export function rulesFor(wave) {
+  const keys = modifiersFor(wave);
+  const rules = {
+    keys, name: keys.map((k) => MODIFIERS[k].name).join(' + '), text: keys.map((k) => MODIFIERS[k].text).join(' '),
+    cleanPay: 1, kindBias: { sluice: 1, gantry: 1, kiln: 1 }, groupScale: 1, accuracy: 1, aggression: 1, haze: 1,
+    surgeEvery: 0, strikeEvery: 0, burst: false,
+  };
+  for (const k of keys) {
+    const m = MODIFIERS[k];
+    for (const p of ['cleanPay', 'groupScale', 'accuracy', 'aggression', 'haze']) rules[p] *= m[p] || 1;
+    for (const p of ['surgeEvery', 'strikeEvery', 'burst']) rules[p] = rules[p] || m[p] || rules[p];
+    for (const kind in m.kindBias) rules.kindBias[kind] *= m.kindBias[kind];
+  }
+  return rules;
+}
+
+/** Per-enemy scaling. Health grows without limit; accuracy and aggression flatten so late waves stay fair. */
+export function scalingFor(wave, rules = rulesFor(wave)) {
+  const w = wave - 1;
+  return {
+    hp: 1 + 0.055 * w + 0.0012 * w * w,
+    damage: 1 + Math.min(1.1, 0.032 * w),
+    accuracy: Math.min(0.92, (0.42 + 0.5 * (1 - Math.exp(-w / 11))) * rules.accuracy),
+    aggression: Math.min(1, (0.3 + 0.7 * (1 - Math.exp(-w / 9))) * rules.aggression),
+  };
+}
+
+export const budgetFor = (wave) => 9 + wave * 3.4 + 0.075 * wave * wave;
+
+function weighted(rng, items, weightOf) {
+  let total = 0;
+  for (const it of items) total += weightOf(it);
+  let r = rng() * total;
+  for (const it of items) { r -= weightOf(it); if (r <= 0) return it; }
+  return items[items.length - 1];
+}
+
+/**
+ * @returns {{ wave, boss, rules, scaling, budget, total, counts, groups: {template, kind, units: string[], delay}[] }}
+ * `delay` is seconds after the previous release; the director may release earlier when the field is thin.
+ */
+export function composeWave(wave, rng) {
+  const rules = rulesFor(wave), boss = isBossWave(wave);
+  const budget = budgetFor(wave) * (boss ? 0.55 : 1);
+  const groups = [], counts = {};
+  let left = budget, last = '';
+
+  const add = (template, units, kind, delay) => {
+    for (const u of units) counts[u] = (counts[u] || 0) + 1;
+    groups.push({ template, kind, units, delay });
+  };
+
+  if (boss) add('saint', ['saint'], 'kiln', 0);
+  // First sight of each new type: one alone, near the start, so the player can read it.
+  for (const type of ['bellows', 'lantern']) {
+    if (FOES[type].from === wave) { add('debut', [type], FOES[type].kinds[0], 6); left -= FOES[type].cost; }
+  }
+
+  while (left >= 1) {
+    const open = TEMPLATES.filter((t) => t.need <= wave && !(t.name === last && wave > 2));
+    const t = weighted(rng, open, (o) => o.weight(wave));
+    const units = [];
+    for (const type in t.units) {
+      const [lo, hi] = t.units[type];
+      let n = rng.int(lo, hi);
+      if (type === 'shard' || type === 'potter') n = Math.round(n * rules.groupScale + Math.min(2, wave * 0.05));
+      while (n-- > 0 && left >= FOES[type].cost * 0.6) { units.push(type); left -= FOES[type].cost; }
+    }
+    if (!units.length) {
+      // Too little left for this template: spend the change on Shards.
+      const n = Math.max(1, Math.floor(left));
+      for (let i = 0; i < n; i++) units.push('shard');
+      left = 0;
+    }
+    // A group uses a door that suits its slowest member.
+    const lead = units.reduce((a, b) => (FOES[b].cost > FOES[a].cost ? b : a));
+    const kind = weighted(rng, FOES[lead].kinds, (k) => rules.kindBias[k]);
+    add(t.name, units, kind, groups.length === 0 ? 0 : Math.max(5, 13 - wave * 0.25) + rng.range(-1.5, 2.5));
+    last = t.name;
+  }
+
+  let total = 0;
+  for (const type in counts) total += counts[type];
+  return { wave, boss, rules, scaling: scalingFor(wave, rules), budget: Math.round(budget), total, counts, groups };
+}
+
+/** Alloy paid for clearing a wave. */
+export const clearPay = (wave) => 90 + wave * 14 + (isBossWave(wave) ? 200 : 0);

@@ -1,0 +1,125 @@
+/**
+ * Reticles, hit feedback and damage direction, all around the screen centre.
+ *
+ * Each weapon has its own figure built from pieces that move outward with spread:
+ *   tidebreaker  three open brackets at 90, 210 and 330 degrees around a dot
+ *   hullgate     two facing arcs, one per bore, that show the pellet circle at true size
+ *   longshore    a hanging plumb line with range notches; it hardly spreads
+ * Hits crack a ring rather than drawing a cross: three short cuts for a hit, a lozenge for a weak point, and a ring of
+ * splinters for a kill.
+ */
+import { el, setTransform, setOpacity, setClass, play } from './dom.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+const RAD = Math.PI / 180;
+function svg(parent, cls = '') {
+  const s = document.createElementNS(NS, 'svg');
+  s.setAttribute('viewBox', '0 0 1 1');
+  if (cls) s.setAttribute('class', cls);
+  parent.append(s);
+  return s;
+}
+/** Dark underlay plus light stroke, so the figure reads over fire and over shadow. */
+function stroke(parent, d) {
+  const g = document.createElementNS(NS, 'g');
+  for (const c of ['u', 'o']) { const p = document.createElementNS(NS, 'path'); p.setAttribute('class', c); p.setAttribute('d', d); g.append(p); }
+  parent.append(g);
+  return g;
+}
+function dot(parent, r = 1.7) {
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('class', 'd');
+  p.setAttribute('d', `M0 ${-r}L${r} 0L0 ${r}L${-r} 0z`);
+  parent.append(p);
+}
+const pt = (a, r) => `${(Math.sin(a * RAD) * r).toFixed(2)} ${(-Math.cos(a * RAD) * r).toFixed(2)}`;
+const arcPath = (a0, a1, r) => `M${pt(a0, r)}A${r} ${r} 0 0 1 ${pt(a1, r)}`;
+
+const FIGURES = {
+  tidebreaker(s) {
+    dot(s);
+    return [90, 210, 330].map((a) => {
+      const g = stroke(s, 'M-6 5L-6 0L6 0L6 5');
+      return { g, set: (k) => `rotate(${a}deg) translate(0px,${(-7 - k).toFixed(1)}px)` };
+    });
+  },
+  hullgate(s) {
+    dot(s, 1.4);
+    return [-1, 1].map((d) => {
+      const g = stroke(s, `${arcPath(d < 0 ? 215 : 35, d < 0 ? 325 : 145, 20)}M${d * 20} 0L${d * 26} 0`);
+      return { g, set: (k) => `scale(${(Math.max(16, k) / 20).toFixed(3)})` };
+    });
+  },
+  longshore(s) {
+    dot(s, 1.4);
+    const drop = stroke(s, 'M0 7L0 46M-5 16L5 16M-3.500 27L3.500 27M-2.500 37L2.500 37');
+    return [{ g: drop, set: () => 'none' }, ...[-1, 1].map((d) => {
+      const g = stroke(s, `M0 0L${d * 15} 0M${d * 15} -4L${d * 15} 4`);
+      return { g, set: (k) => `translate(${(d * (9 + k)).toFixed(1)}px,0px)` };
+    })];
+  },
+  flask(s) {
+    stroke(s, `${arcPath(300, 420, 15)}M0 15L0 23`);
+    dot(s);
+    return [];
+  },
+};
+
+export function createReticle(centre) {
+  const root = el('div', 'ret', centre), figures = {};
+  for (const id in FIGURES) {
+    const holder = el('div', '', root), s = svg(holder);
+    figures[id] = { holder, parts: FIGURES[id](s) };
+    holder.style.opacity = 0;
+    holder._o = 0;
+  }
+  const marks = el('div', '', root);
+  const mark = (cls, d) => { const h = el('div', cls, marks); stroke(svg(h), d); h.style.opacity = 0; return h; };
+  const hit = mark('hit', [30, 150, 270].map((a) => `M${pt(a, 11)}L${pt(a, 19)}`).join(''));
+  const weak = mark('weak', 'M0 -21L15 0L0 21L-15 0z');
+  const kill = mark('kill', [0, 72, 144, 216, 288].map((a) => `M${pt(a - 15, 22)}L${pt(a + 4, 29)}L${pt(a + 13, 20)}`).join(''));
+
+  const arcs = Array.from({ length: 6 }, () => {
+    const h = el('div', 'dmg', centre);
+    h.innerHTML = '<svg viewBox="-120 -120 240 240"><path d="M-34 -100.500Q0 -113 34 -100.500L26 -95.500Q0 -104.500 -26 -95.500zM-9 -112L0 -120L9 -112L0 -109z"/></svg>';
+    return { h, life: 0, yaw: 0 };
+  });
+  let spread = 0, last = '';
+
+  return {
+    root,
+    mark(kind) {
+      const e = kind === 'kill' ? kill : kind === 'weak' ? weak : hit;
+      play(e, [
+        { opacity: 1, transform: `scale(${kind === 'kill' ? 0.62 : 1.25})` },
+        { opacity: 1, transform: 'scale(1)', offset: 0.35 },
+        { opacity: 0, transform: `scale(${kind === 'kill' ? 1.3 : 1})` },
+      ], { duration: kind === 'kill' ? 460 : 240 });
+    },
+    /** @param yaw world direction toward the attacker, or null for damage with no direction */
+    struck(yaw, amount) {
+      if (yaw === null) return;
+      const a = arcs.reduce((m, x) => (x.life < m.life ? x : m));
+      a.life = 1; a.yaw = yaw; a.size = 0.85 + Math.min(0.4, amount / 90);
+    },
+    /** @param pxPerRad pixels for one radian at the screen centre @param unit pixels per drawing unit */
+    update(st, dt, pxPerRad, unit, camYaw, visible) {
+      const id = figures[st.weapon] ? st.weapon : 'tidebreaker';
+      if (id !== last) { if (last) setOpacity(figures[last].holder, 0); last = id; }
+      const f = figures[id];
+      setOpacity(f.holder, visible ? (st.aiming ? 1 : 0.8) : 0);
+      const want = Math.min(120, (st.spread * pxPerRad) / unit);
+      spread += (want - spread) * (1 - Math.exp(-22 * dt));
+      const k = Math.round(spread * 2) / 2;
+      if (visible) for (const p of f.parts) setTransform(p.g, p.set(k));
+      for (const a of arcs) {
+        if (a.life <= 0) continue;
+        a.life = Math.max(0, a.life - dt / 1.5);
+        // Positive yaw turns left of the camera's forward, screen angles run clockwise.
+        setTransform(a.h, `rotate(${(camYaw - a.yaw).toFixed(3)}rad) scale(${a.size.toFixed(2)})`);
+        setOpacity(a.h, Math.min(1, a.life * 2.2));
+      }
+      setClass(root, 'idle', !st.aiming);
+    },
+  };
+}

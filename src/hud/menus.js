@@ -1,0 +1,337 @@
+/**
+ * Menu screens and the one focus system they share. Mouse, arrow keys or WASD, and stick or d-pad all move the same
+ * `cur` item; Enter, Space or the south button activates it; Escape or the east button goes back.
+ *
+ * While a screen is open, key and mouse presses are stopped at the window, so a click on a button never also fires
+ * the gun. Releases still pass, so nothing stays held.
+ */
+import { el, setText, setClass, escapeHtml, play } from './dom.js';
+import { glyph } from './glyphs.js';
+import { ROWS } from './settings.js';
+import { loadCredits, licenceName } from './credits.js';
+
+const LOGO = `<svg class="logo" viewBox="0 0 736 147" role="img" aria-label="CINDERWAKE">
+<defs><linearGradient id="cwl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2eee0"/><stop offset=".62" stop-color="#cfc9b4"/><stop offset="1" stop-color="#8c8a7c"/></linearGradient>
+<linearGradient id="cwe" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff5a14" stop-opacity="0"/><stop offset=".12" stop-color="#ff8436"/><stop offset=".6" stop-color="#ffc36b"/><stop offset="1" stop-color="#ff5a14" stop-opacity="0"/></linearGradient>
+<mask id="cwm"><rect width="736" height="147" fill="#fff"/><path d="M-10 92L96 84L128 95L248 78L300 90L398 74L452 86L560 70L610 80L750 66" stroke="#000" stroke-width="5.500" fill="none"/></mask></defs>
+<text x="0" y="112" textLength="730" lengthAdjust="spacingAndGlyphs" font-size="126" font-weight="700" fill="url(#cwl)" mask="url(#cwm)" style="font-family:Bahnschrift,'DIN Alternate','Segoe UI',sans-serif">CINDERWAKE</text>
+<path d="M-10 92L96 84L128 95L248 78L300 90L398 74L452 86L560 70L610 80L750 66" stroke="url(#cwe)" stroke-width="2.200" fill="none"/></svg>`;
+
+const CONTROLS = [
+  ['Move', 'W A S D', 'Left stick'], ['Look', 'Mouse', 'Right stick'], ['Aim', 'Right mouse', 'LT'], ['Fire', 'Left mouse', 'RT'],
+  ['Vent heat, then again for a Clean Vent', 'R', 'RB'], ['Cover, roll and vault', 'Space', 'A'], ['Run', 'Left Shift', 'Press left stick'],
+  ['Splitter wedge', 'F or middle mouse', 'B'], ['Use: tap to change, hold to buy', 'E', 'X'], ['Throw ember flask', 'G', 'LB'],
+  ['Swap weapon', 'Q, or 1 2 3', 'Y, or d-pad'], ['Swap shoulder', 'V', 'Press right stick'], ['Crouch', 'C', ''],
+  ['Start the wave early', 'Enter', ''], ['Run record', 'Tab', 'View'], ['Pause', 'Esc', 'Menu'],
+];
+const time = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+export function createMenus(ctx, root, settings, hooks) {
+  const stack = [], screens = {};
+  let cur = null, raf = 0, sound = true;
+  const audio = (n) => sound && ctx.systems.audio?.play?.(n);
+  const horde = () => ctx.systems.horde;
+
+  // ---------------------------------------------------------------- building blocks
+  function screen(name, scrim = true) {
+    const e = el('div', `scr ${name}`, root);
+    if (scrim) el('div', 'scrim', e);
+    screens[name] = { e, name, opened: null, back: () => api.back() };
+    return screens[name];
+  }
+  /** Registers an element as focusable. `act` runs on activation, `turn(dir)` on left and right. */
+  function item(e, act, turn) {
+    e._item = { act, turn };
+    e.addEventListener('mousemove', () => { if (cur !== e) focus(e, false); });
+    e.addEventListener('click', (ev) => { if (e.tagName === 'A') ev.preventDefault(); focus(e, false); activate(e); });
+    e.classList.add('f');
+    return e;
+  }
+  const button = (parent, label, act, cls = 'item') => item(el('button', cls, parent, label), act);
+
+  const itemsOf = (s) => [...s.e.querySelectorAll('.f')].filter((e) => !e.hidden);
+  const top = () => stack[stack.length - 1];
+
+  function focus(e, scroll = true) {
+    if (cur && cur !== e) cur.classList.remove('cur');
+    if (cur !== e && cur && e) audio('ui_hover');
+    cur = e;
+    if (!e) return;
+    e.classList.add('cur');
+    e.focus?.({ preventScroll: true });
+    if (scroll) e.scrollIntoView({ block: 'nearest' });
+  }
+  function activate(e) {
+    if (!e?._item?.act) return;
+    audio('ui_confirm');
+    e._item.act();
+  }
+
+  /** Nearest item in a direction, by geometry, so grids, rows and lists need no wiring. */
+  function step(dx, dy) {
+    const s = top();
+    if (!s) return;
+    if (dx && cur?._item?.turn) { cur._item.turn(dx); audio('ui_hover'); return; }
+    const list = itemsOf(s), box = s.e.querySelector('.scroll');
+    if (!cur || !s.e.contains(cur)) { focus(list[0]); return; }
+    const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+    let best = null, bd = Infinity;
+    for (const e of list) {
+      if (e === cur) continue;
+      const b = e.getBoundingClientRect(), x = b.left + b.width / 2 - ax, y = b.top + b.height / 2 - ay;
+      const along = x * dx + y * dy, across = Math.abs(x * dy) + Math.abs(y * dx);
+      if (along < 4 || (dx && across > a.height)) continue;
+      const d = along + across * 0.4;
+      if (d < bd) { bd = d; best = e; }
+    }
+    if (box && dy && box.contains(cur)) {
+      // Long text between items is read by scrolling before the focus moves on.
+      const v = box.getBoundingClientRect(), b = best?.getBoundingClientRect();
+      const more = dy > 0 ? box.scrollTop + box.clientHeight < box.scrollHeight - 2 : box.scrollTop > 2;
+      const far = !b || !box.contains(best) || (dy > 0 ? b.top > v.bottom + v.height * 0.3 : b.bottom < v.top - v.height * 0.3);
+      if (more && far) { box.scrollTop += dy * v.height * 0.55; return; }
+    }
+    if (best) focus(best);
+    else if (dy) focus(dy > 0 ? list[0] : list[list.length - 1]);
+  }
+
+  // ---------------------------------------------------------------- title
+  const title = screen('title', false);
+  el('div', 'veil', title.e);
+  const cut = el('div', 'cut', title.e), col = el('div', 'col', title.e, LOGO);
+  el('p', 'sub', col, 'The sea took Hesper Deep. The kilns kept burning. Hold the Tidegate Foundry for twenty-five waves.');
+  const nav = el('nav', '', col);
+  button(nav, 'Hold the foundry', () => hooks.start());
+  button(nav, 'Settings', () => api.open('settings'));
+  button(nav, 'Controls', () => api.open('controls'));
+  button(nav, 'Credits', () => api.open('credits'));
+  const bestLine = el('div', 'best', title.e);
+  title.opened = () => {
+    const b = horde()?.best;
+    bestLine.innerHTML = b?.wave ? `<b>Best: ${b.wave} ${b.wave === 1 ? 'wave' : 'waves'} held</b>${b.kills} Kilnborn broken in ${time(b.time)}` : '';
+  };
+  title.back = () => {};
+
+  // ---------------------------------------------------------------- pause
+  const pause = screen('pause'), pp = el('div', 'panel slim', pause.e, '<h1>Paused</h1>');
+  button(pp, 'Resume', () => hooks.resume());
+  button(pp, 'Settings', () => api.open('settings'));
+  button(pp, 'Controls', () => api.open('controls'));
+  const again = button(pp, 'Restart run', () => confirm(again, 'Restart run', () => hooks.start()));
+  const quit = button(pp, 'Leave for the title', () => confirm(quit, 'Leave for the title', () => hooks.title()));
+  /** Two presses for anything that throws a run away. */
+  function confirm(b, label, act) {
+    if (b._sure) { b._sure = false; setText(b, label); act(); return; }
+    b._sure = true;
+    setText(b, 'Lose this run? Press again');
+  }
+  pause.opened = () => { again._sure = quit._sure = false; setText(again, 'Restart run'); setText(quit, 'Leave for the title'); };
+  pause.back = () => hooks.resume();
+
+  // ---------------------------------------------------------------- settings
+  const set = screen('settings'), sp = el('div', 'panel', set.e, '<h1>Settings</h1>'), sbox = el('div', 'scroll', sp), rows = [];
+  for (const r of ROWS) {
+    if (r.group) { el('div', 'group', sbox, r.group); continue; }
+    const b = el('div', 'row2', sbox);
+    b.tabIndex = -1;
+    el('div', '', b, `${r.label}${r.note ? `<small>${r.note}</small>` : ''}`);
+    const mid = el('div', '', b), val = el('div', 'val', b), get = () => settings.values[r.key];
+    let draw, act, turn;
+    if (r.from !== undefined) {
+      const s = el('div', 'sl', mid), i = el('i', '', s);
+      const put = (v) => settings.set(r.key, +Math.min(r.to, Math.max(r.from, Math.round(v / r.step) * r.step)).toFixed(3));
+      draw = () => { i.style.transform = `translateX(${((get() - r.from) / (r.to - r.from)) * 100}%)`; setText(val, r.show(get())); };
+      turn = (d) => { put(get() + d * r.step * (r.to - r.from > 20 * r.step ? 2 : 1)); draw(); };
+      const drag = (e) => { const q = s.getBoundingClientRect(); put(r.from + ((e.clientX - q.left) / q.width) * (r.to - r.from)); draw(); };
+      s.addEventListener('pointerdown', (e) => { s.setPointerCapture(e.pointerId); focus(b, false); drag(e); });
+      s.addEventListener('pointermove', (e) => { if (s.hasPointerCapture(e.pointerId)) drag(e); });
+    } else {
+      const names = r.pick || ['off', 'on'], p = el('div', 'pick', mid), cells = names.map((n) => el('b', '', p, n));
+      const idx = () => (r.pick ? names.indexOf(get()) : +get());
+      draw = () => cells.forEach((c, k) => setClass(c, 'on', k === idx()));
+      turn = (d) => {
+        const k = (idx() + d + names.length) % names.length;
+        settings.set(r.key, r.pick ? names[k] : !!k);
+        draw(); reload.hidden = !settings.needsReload;
+      };
+      act = () => turn(1);
+    }
+    b.style.pointerEvents = 'auto';
+    item(b, act, turn);
+    rows.push(() => draw());
+  }
+  const sf = el('div', 'foot', sp);
+  button(sf, 'Back', () => api.back());
+  button(sf, 'Restore defaults', () => { settings.reset(); rows.forEach((d) => d()); reload.hidden = !settings.needsReload; });
+  const reload = button(sf, 'Reload with new quality', () => {
+    const u = new URL(location.href);
+    u.searchParams.set('q', settings.values.quality);
+    location.href = u.href;
+  });
+  set.opened = () => { rows.forEach((d) => d()); reload.hidden = !settings.needsReload; };
+
+  // ---------------------------------------------------------------- controls
+  const ctl = screen('controls'), cp = el('div', 'panel', ctl.e, '<h1>Controls</h1>'), cbox = el('div', 'scroll', cp);
+  el('div', 'ctl', cbox, `<div class="h">Action</div><div class="h">Keyboard and mouse</div><div class="h">Gamepad</div>${
+    CONTROLS.map((r) => r.map((c) => `<div>${escapeHtml(c) || '&nbsp;'}</div>`).join('')).join('')}`);
+  button(el('div', 'foot', cp), 'Back', () => api.back());
+
+  // ---------------------------------------------------------------- credits
+  const cred = screen('credits'), crp = el('div', 'panel', cred.e, '<h1>Credits</h1>'), crb = el('div', 'scroll', crp);
+  button(el('div', 'foot', crp), 'Back', () => api.back());
+  let credits = null;
+  cred.opened = () => {
+    // A failed load is tried again next time the screen opens.
+    credits = credits || loadCredits().then((data) => {
+      if (data.missing.length) credits = null;
+      crb.replaceChildren();
+      el('p', 'lic', crb, 'CINDERWAKE is an original game. Its models, effects, interface and sound are made in code. These people and projects supplied the rest.');
+      for (const g of data.groups) {
+        el('div', 'group', crb, escapeHtml(g.title));
+        for (const it of g.items) {
+          const a = el('a', 'cred', crb, `<b>${escapeHtml(it.name)}</b><span>${escapeHtml(it.author)}. ${escapeHtml(licenceName(it.license))}.</span>${
+            it.note ? `<span>${escapeHtml(it.note)}</span>` : ''}<span class="ln">${escapeHtml(it.source)}</span>`);
+          if (it.source) { a.href = it.source; a.rel = 'noopener noreferrer'; }
+          item(a, () => it.source && window.open(it.source, '_blank', 'noopener,noreferrer'));
+          if (it.text) el('pre', 'lic', crb, escapeHtml(it.text.trim()));
+        }
+      }
+      if (data.missing.length) el('p', 'lic', crb, `Could not load: ${escapeHtml(data.missing.join(', '))}. The files are in the assets folder.`);
+      crb.scrollTop = 0;
+      if (top() === cred) focus(itemsOf(cred)[0], false);
+      return data;
+    });
+  };
+
+  // ---------------------------------------------------------------- perk choice
+  const perk = screen('perk'), kp = el('div', 'perks', perk.e, '<h1>Choose one</h1>');
+  const lead = el('p', 'lead', kp), cards = el('div', 'cards', kp), kf = el('div', 'foot', kp);
+  const again3 = button(kf, '', () => {
+    if (horde().reroll()) { drawPerks(); focus(cards.firstChild); } else audio('ui_deny');
+  });
+  function drawPerks() {
+    const h = horde();
+    cards.replaceChildren();
+    h.choices.forEach((p, i) => {
+      item(el('button', 'card', cards, `${glyph(p.glyph)}<b>${escapeHtml(p.name)}</b><p>${escapeHtml(p.text)}</p><em>${escapeHtml(p.group)}</em>`), () => hooks.perk(i));
+    });
+    setText(lead, `Wave ${h.wave} is held. What you take lasts for the rest of the run.`);
+    setText(again3, `Show three others for ${h.rerollCost} Alloy`);
+    again3.style.opacity = h.alloy >= h.rerollCost ? 1 : 0.45;
+  }
+  perk.opened = () => {
+    drawPerks();
+    [...cards.children].forEach((c, i) => play(c, [{ opacity: 0, transform: 'translateY(1.6em)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: i * 70 }));
+  };
+  perk.back = () => {};
+
+  // ---------------------------------------------------------------- run summary
+  const over = screen('over'), op = el('div', 'panel sum', over.e, '<h1></h1>'), oh = op.firstChild;
+  const big = el('p', 'big', op), cols = el('div', 'cols scroll', op), of = el('div', 'foot', op);
+  button(of, 'Hold again', () => hooks.start());
+  button(of, 'Leave for the title', () => hooks.title());
+  over.opened = () => {
+    const s = horde().summary;
+    if (!s) return;
+    const t = s.stats, best = s.best;
+    setText(oh, s.goal ? 'The foundry outlasted you' : 'The foundry is lost');
+    setText(big, `${s.record ? 'A new best. ' : ''}You held ${s.cleared} ${s.cleared === 1 ? 'wave' : 'waves'} and went down on wave ${s.wave}.${!s.record && best.wave ? ` Your best is ${best.wave}.` : ''}`);
+    const line = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+    cols.innerHTML = `<dl>${line('Kilnborn broken', t.kills)}${line('Executions', t.executions)}${line('Clean Vents', t.cleanVents)}${
+      s.accuracy === null ? '' : line('Shots on target', `${Math.round(s.accuracy * 100)}%`)}${line('Alloy earned', t.earned)}${line('Works raised', t.built)}${
+      line('Times down', t.downs)}${line('Time held', time(t.time))}</dl><div class="took">${
+      s.perks.length ? s.perks.map((p) => `<div>${glyph(p.glyph)}<span>${escapeHtml(p.name)}</span></div>`).join('') : '<div>No perks taken</div>'}</div>`;
+  };
+  over.back = () => {};
+
+  // ---------------------------------------------------------------- stack
+  function show(s, on) {
+    if (on) {
+      s.e.classList.add('on');
+      play(s.e, [{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
+    } else {
+      play(s.e, [{ opacity: 1 }, { opacity: 0 }], { duration: 140 }).onfinish = () => { if (top() !== s) s.e.classList.remove('on'); };
+    }
+  }
+
+  // ---------------------------------------------------------------- input
+  const KEY = {
+    ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0],
+  };
+  function onKey(e) {
+    const s = top();
+    if (!s) return;
+    e.stopPropagation();
+    if (KEY[e.code]) step(...KEY[e.code]);
+    else if (e.code === 'Tab') step(0, e.shiftKey ? -1 : 1);
+    else if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) activate(cur);
+    else if ((e.code === 'Escape' || e.code === 'Backspace') && !e.repeat) s.back();
+    else if (e.code === 'PageDown' || e.code === 'PageUp') { const b = s.e.querySelector('.scroll'); if (b) b.scrollTop += (e.code === 'PageDown' ? 0.9 : -0.9) * b.clientHeight; }
+    else return;
+    e.preventDefault();
+  }
+  const onMouse = (e) => { if (top()) e.stopPropagation(); };
+  addEventListener('keydown', onKey, true);
+  addEventListener('mousedown', onMouse, true);
+
+  // The game loop may be paused behind a menu, so the pad is read on its own frame callback.
+  const held = {};
+  let next = 0;
+  function pad(now) {
+    raf = top() ? requestAnimationFrame(pad) : 0;
+    const p = [...(navigator.getGamepads?.() || [])].find(Boolean), s = top();
+    if (!p || !s) return;
+    const once = (i) => { const d = !!p.buttons[i]?.pressed, was = held[i]; held[i] = d; return d && was === false; };
+    const south = once(0), east = once(1), menu = once(9);
+    const x = (p.buttons[15]?.pressed ? 1 : 0) - (p.buttons[14]?.pressed ? 1 : 0) || (Math.abs(p.axes[0]) > 0.5 ? Math.sign(p.axes[0]) : 0);
+    const y = (p.buttons[13]?.pressed ? 1 : 0) - (p.buttons[12]?.pressed ? 1 : 0) || (Math.abs(p.axes[1]) > 0.5 ? Math.sign(p.axes[1]) : 0);
+    if (!x && !y) next = 0;
+    else if (now > next) { step(y ? 0 : x, y); next = now + (next ? 110 : 340); }
+    const box = s.e.querySelector('.scroll');
+    if (box && Math.abs(p.axes[3]) > 0.2) box.scrollTop += p.axes[3] * 14;
+    if (south) activate(cur);
+    else if (east || (menu && s === pause)) s.back();
+  }
+
+  const api = {
+    screens, cut,
+    get open_() { return top()?.name || null; },
+    get focused() { return cur; },
+    open(name) {
+      const s = screens[name];
+      if (top() === s) return;
+      if (top()) show(top(), false);
+      s.from = cur;
+      stack.push(s);
+      show(s, true);
+      s.opened?.();
+      sound = false; focus(itemsOf(s)[0], false); sound = true;
+      const b = s.e.querySelector('.scroll');
+      if (b) b.scrollTop = 0;
+      if (!raf) {
+        // Buttons already held when a menu opens must be released before they count.
+        for (const k in held) held[k] = true;
+        raf = requestAnimationFrame(pad);
+      }
+    },
+    back() {
+      if (stack.length < 2) return;
+      const s = stack.pop();
+      show(s, false);
+      show(top(), true);
+      top().opened?.();
+      sound = false; focus(s.from && top().e.contains(s.from) ? s.from : itemsOf(top())[0], false); sound = true;
+      audio('ui_hover');
+    },
+    closeAll() {
+      while (stack.length) show(stack.pop(), false);
+      if (cur) { cur.classList.remove('cur'); cur.blur?.(); cur = null; }
+    },
+    dispose() {
+      cancelAnimationFrame(raf);
+      removeEventListener('keydown', onKey, true);
+      removeEventListener('mousedown', onMouse, true);
+    },
+  };
+  return api;
+}
