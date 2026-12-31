@@ -24,8 +24,8 @@ export const SPECS = {
     recoil: { steps: [[0.03, 0.004], [0.036, -0.005]], loop: 0, noise: 0.003, kick: 1 },
     shake: [0.085, 0.16], heavy: 70, push: 95, eject: 'casing', flash: 1,
   },
-  longshore: {
-    label: 'Longshore', rpm: 46, damage: 340, pellets: 1, bores: ['muzzle'], range: 220, projectile: 'harpoon', speed: 260, pierce: 4,
+  deepline: {
+    label: 'Deepline', rpm: 46, damage: 340, pellets: 1, bores: ['muzzle'], range: 220, projectile: 'harpoon', speed: 260, pierce: 4,
     heat: 0.5, cool: 0.2, coolDelay: 0.9, vent: { time: 1.75, slots: [0.45, 0.6, 0.7], half: 0.062 },
     spread: { hip: 0.03, aim: 0.0008, bloom: 0, max: 0, settle: 1 }, falloff: [80, 200, 0.8],
     recoil: { steps: [[0.05, 0.006]], loop: 0, noise: 0.004, kick: 1.3 },
@@ -33,7 +33,7 @@ export const SPECS = {
   },
 };
 
-export const ORDER = ['tidebreaker', 'hullgate', 'longshore'];
+export const ORDER = ['tidebreaker', 'hullgate', 'deepline'];
 
 export const FLASK = { fuse: 4, speed: 14.5, lift: 0.2, gravity: 13, radius: 0.05, bounce: 0.36, grip: 0.62, blast: 5.6, damage: 280, selfDamage: 55, start: 2, max: 4 };
 

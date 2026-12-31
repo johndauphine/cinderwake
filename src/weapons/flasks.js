@@ -183,6 +183,7 @@ export function createFlasks(ctx, arsenal, ballistics) {
         const age = 1 - Math.max(0, b.fuse) / FLASK.fuse, beat = Math.max(0, Math.sin(b.fuse * (9 + 26 * age * age)));
         const u = b.mesh.userData;
         u.heat.x = 0.55 + 0.35 * age + 0.2 * beat;
+        u.heat.w += dt * (0.02 + 0.1 * age);
         u.parts.lever.rotation.y = Math.PI / 2;
         b.mesh.position.copy(b.pos);
         const w = b.spin.length();

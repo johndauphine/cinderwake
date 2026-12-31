@@ -100,17 +100,17 @@ const TORSO = new Loft([
   { t: 0.15, c: [0, 1.0, -0.005], rx: 0.2016, rf: 0.1391, rb: 0.1605, n: 2.3 },
   { t: 0.3, c: [0, 1.1, -0.004], rx: 0.1859, rf: 0.1338, rb: 0.1412, n: 2.3 },
   { t: 0.45, c: [0, 1.2, -0.004], rx: 0.1904, rf: 0.1434, rb: 0.1434, n: 2.4 },
-  { t: 0.67, c: [0, 1.34, -0.008], rx: 0.2408, rf: 0.1724, rb: 0.1669, n: 2.5 },
-  { t: 0.85, c: [0, 1.46, -0.01], rx: 0.2283, rf: 0.158, rb: 0.1614, n: 2.5 },
+  { t: 0.67, c: [0, 1.34, -0.008], rx: 0.256, rf: 0.1724, rb: 0.1669, n: 2.5 },
+  { t: 0.85, c: [0, 1.46, -0.01], rx: 0.25, rf: 0.158, rb: 0.1614, n: 2.5 },
   { t: 1, c: [0, 1.56, -0.006], rx: 0.1288, rf: 0.1177, rb: 0.1177, n: 2.1 },
 ]);
 const torsoT = (y) => (y - 0.9) / 0.66;
 
 const CUIRASS = new Loft([
   { t: 0, c: [0, 1.17, -0.004], rx: 0.2215, rf: 0.1675, rb: 0.1654, n: 2.7 },
-  { t: 0.35, c: [0, 1.3, -0.006], rx: 0.2709, rf: 0.214, rb: 0.1944, n: 2.7 },
-  { t: 0.68, c: [0, 1.42, -0.008], rx: 0.266, rf: 0.2096, rb: 0.1987, n: 2.6 },
-  { t: 1, c: [0, 1.54, -0.006], rx: 0.1963, rf: 0.155, rb: 0.1594, n: 2.3 },
+  { t: 0.35, c: [0, 1.3, -0.006], rx: 0.284, rf: 0.21, rb: 0.1944, n: 2.8 },
+  { t: 0.68, c: [0, 1.42, -0.008], rx: 0.292, rf: 0.206, rb: 0.1987, n: 2.8 },
+  { t: 1, c: [0, 1.54, -0.006], rx: 0.222, rf: 0.155, rb: 0.1594, n: 2.4 },
 ]);
 const cuT = (y) => (y - 1.17) / 0.37;
 
@@ -121,13 +121,14 @@ function torso(b) {
   // Breastplate: one forged piece with a rolled rim, a recessed field and a blunt keel.
   const front = CUIRASS.map(90, cuT(1.345), { flat: 0.28 });
   const fm = (x, y, h) => front(x, y, h + 0.016 * Math.exp(-((x / 0.05) ** 2)) * smooth(-0.17, -0.02, y));
-  const breast = outline([[-0.165, 0.135], [-0.095, 0.155], [0.095, 0.155], [0.165, 0.135], [0.188, 0.02], [0.165, -0.09], [0.07, -0.158], [-0.07, -0.158], [-0.165, -0.09], [-0.188, 0.02]], 0.022, 0.018);
+  const breast = outline([[-0.182, 0.135], [-0.1, 0.155], [0.1, 0.155], [0.182, 0.135], [0.206, 0.02], [0.172, -0.09], [0.07, -0.158], [-0.07, -0.158], [-0.172, -0.09], [-0.206, 0.02]], 0.022, 0.018);
   b.add(plate(fm, breast, { t: 0.014, b: 0.0028, crown: 0.006, loops: 7, back: true, face: [[0.012, 0.0022], [0.018, 0.0022, 1], [0.021, -0.0015]] }), SURF.plate, 'chest');
   // Bolted upper yoke over the breastplate, and a sternum service cover.
   const ym = (x, y, h) => fm(x, y + 0.118, h + 0.013);
   b.add(plate(ym, outline([[-0.13, -0.022], [-0.06, -0.044], [0.06, -0.044], [0.13, -0.022], [0.145, 0.034], [-0.145, 0.034]], 0.012, 0.018), { t: 0.011, b: 0.0024, loops: 3, face: [[0.012, 0], [0.014, -0.002]] }), SURF.plateDark, 'chest');
   b.add(scatter(ym, [[-0.115, 0.008], [-0.06, -0.016], [0, -0.02], [0.06, -0.016], [0.115, 0.008]], bolt(0.0058, 0.006), 0.001), SURF.steel, 'chest');
-  const cm = (x, y, h) => fm(x, y - 0.025, h + 0.008);
+  const seatAt = front(0, -0.025, 0.03), cm = (x, y, h) => v(-x, seatAt.y + y, seatAt.z + h - 0.9 * x * x);
+  b.add(plate((x, y, h) => cm(x, y, h - 0.01), rect(0.07, 0.07, 0.008, 0.02), { t: 0.022, b: 0.002, loops: 1 }), SURF.iron, 'chest');
   b.add(plate(cm, outline([[-0.04, -0.05], [0.04, -0.05], [0.05, 0], [0.04, 0.05], [-0.04, 0.05], [-0.05, 0]], 0.008, 0.016), { t: 0.012, b: 0.002, loops: 2, face: [[0.008, 0], [0.01, -0.002]] }), SURF.brass, 'chest');
   b.add(scatter(cm, [[-0.033, 0.04], [0.033, 0.04], [-0.033, -0.04], [0.033, -0.04]], bolt(0.0036, 0.004)), SURF.steel, 'chest');
   const rv = [];
@@ -159,7 +160,7 @@ function torso(b) {
   b.add(scatter(back, br, rivet(0.0046), 0.0018), SURF.steel, 'chest');
 
   // Padded flank gussets close the gap between front and back plates.
-  b.both(grid((u, t) => { const p = CUIRASS.at(u, t, -0.004 + 0.0035 * Math.sin(t * 34)); return [p.x, p.y, p.z]; }, range(-62 * DEG, 62 * DEG, 14), range(0.02, 0.86, 16)), SURF.rubber, 'chest', UNDER);
+  b.both(grid((u, t) => { const p = CUIRASS.at(u, t, -0.004 + 0.0035 * Math.sin(t * 34)); return [p.x, p.y, p.z]; }, range(-62 * DEG, 62 * DEG, 14), range(0.02, 0.86, 16)), SURF.quilt, 'chest', UNDER);
   // Flank: two webbing straps with buckles over the open side.
   for (const y of [1.235, 1.315]) {
     const pts = range(-52, 52, 8).map((d) => CUIRASS.at(d * DEG, cuT(y), 0.004));
@@ -168,41 +169,47 @@ function torso(b) {
     b.both(buckle(frameAt(p, v(0, 1, 0), n), 0.036, 0.038), SURF.steel, 'chest');
   }
 
-  // Shoulder harness: over the yoke, down to a buckle on the breastplate.
-  const hp = [v(0.088, 1.5, -0.2), v(0.092, 1.552, -0.144), v(0.098, 1.575, -0.05), v(0.102, 1.568, 0.05), v(0.106, 1.515, 0.152), v(0.108, 1.45, 0.206), v(0.108, 1.4, 0.218)];
-  b.both(sweep(new Path(hp, { up: (p) => v(p.x * 0.2, p.y - 1.36, p.z * 0.95) }), strapProfile(0.042, 0.007), 24), SURF.web, 'chest');
-  b.both(buckle(frameAt(v(0.107, 1.47, 0.2), v(0, 0.93, -0.37), v(0, 0.37, 0.93)), 0.05, 0.036), SURF.brass, 'chest');
+  // Shoulder harness: bolted to the back plate, over the shoulder and down on to the breastplate.
+  const lay = (map, x, y, h) => { const p = map(x, y, h); p.x = Math.abs(p.x); return p; };
+  const hp = [lay(back, 0.118, 0.06, 0.006), lay(back, 0.12, 0.13, 0.007), v(0.124, 1.548, -0.142), v(0.126, 1.574, -0.05), v(0.126, 1.566, 0.05), v(0.124, 1.53, 0.128), lay(front, 0.122, 0.13, 0.022), lay(front, 0.12, 0.07, 0.012), lay(front, 0.118, 0.02, 0.006)];
+  b.both(sweep(new Path(hp, { up: (p) => v(p.x * 0.2, p.y - 1.36, p.z * 0.95) }), strapProfile(0.042, 0.006), 30), SURF.web, 'chest');
+  for (const [map, y] of [[front, 0.02], [back, 0.06]]) {
+    const p = lay(map, 0.118, y, 0.006), n = lay(map, 0.118, y, 0.02).sub(p).normalize(), f = frameAt(p, v(0, 1, 0), n);
+    b.both(block(f.clone().multiply(place([0, 0, 0.007])), 0.056, 0.034, 0.012, { r: 0.006 }), SURF.steel, 'chest');
+    b.both(join([-0.019, 0.019].map((x) => xf(bolt(0.005, 0.005), f.clone().multiply(place([x, 0, 0.007], [90, 0, 0]))))), SURF.iron, 'chest');
+  }
+  const bp0 = lay(front, 0.12, 0.09, 0.02), bn = lay(front, 0.12, 0.09, 0.04).sub(bp0).normalize();
+  b.both(buckle(frameAt(bp0, v(0, 1, 0), bn), 0.05, 0.036), SURF.brass, 'chest');
 }
-
 // ---------------------------------------------------------------- collar and helmet
 
+// A flat-topped wedge: slab sides, a raked crown and a face that comes to a blunt vertical prow under the slot.
 const HELMET = new Loft([
-  { t: 0, c: [0, 1.632, 0.002], rx: 0.106, rf: 0.12, rb: 0.112, n: 2.4 },
-  { t: 0.15, c: [0, 1.682, 0.004], rx: 0.124, rf: 0.147, rb: 0.13, n: 2.5 },
-  { t: 0.36, c: [0, 1.752, 0.006], rx: 0.136, rf: 0.16, rb: 0.148, n: 2.6 },
-  { t: 0.57, c: [0, 1.822, 0.006], rx: 0.138, rf: 0.158, rb: 0.154, n: 2.6 },
-  { t: 0.76, c: [0, 1.89, 0.002], rx: 0.129, rf: 0.141, rb: 0.147, n: 2.45 },
-  { t: 0.89, c: [0, 1.938, -0.003], rx: 0.104, rf: 0.11, rb: 0.121, n: 2.25 },
-  { t: 0.97, c: [0, 1.968, -0.006], rx: 0.06, rf: 0.062, rb: 0.07, n: 2.1 },
-  { t: 1, c: [0, 1.976, -0.007], rx: 0.004, rf: 0.004, rb: 0.004, n: 2 },
+  { t: 0, c: [0, 1.632, 0.002], rx: 0.1, rf: 0.112, rb: 0.108, n: 2.7 },
+  { t: 0.15, c: [0, 1.682, 0.004], rx: 0.119, rf: 0.146, rb: 0.126, n: 2.7 },
+  { t: 0.36, c: [0, 1.752, 0.006], rx: 0.131, rf: 0.168, rb: 0.144, n: 2.9 },
+  { t: 0.55, c: [0, 1.818, 0.006], rx: 0.135, rf: 0.166, rb: 0.152, n: 3.1 },
+  { t: 0.72, c: [0, 1.868, 0.0], rx: 0.121, rf: 0.128, rb: 0.14, n: 3 },
+  { t: 0.83, c: [0, 1.892, -0.012], rx: 0.094, rf: 0.088, rb: 0.112, n: 3 },
+  { t: 0.9, c: [0, 1.901, -0.02], rx: 0.07, rf: 0.06, rb: 0.084, n: 3 },
+  { t: 1, c: [0, 1.904, -0.024], rx: 0.004, rf: 0.004, rb: 0.004, n: 2 },
 ]);
 /** Height on the helmet, on a nominal 1.628 to 1.998 scale that is independent of the final proportions. */
 const helT = (y) => (y - 1.628) / 0.37;
 const SLIT = { y: 1.812, half: 0.0165, span: 61 * DEG, R: 0.148 };
 
 function collarAndHelmet(b) {
-  // Collar ring: cast brass, tilted forward, dogged down with ten swing bolts.
-  const cm = place([0, 1.545, 0], [7, 0, 0], [1.06, 1, 1]);
-  b.add(xf(lathe([[0.15, -0.026, 0], [0.196, -0.022], [0.202, -0.004], [0.19, 0.004], [0.186, 0.022], [0.176, 0.034], [0.152, 0.036], [0.142, 0.022], [0.139, -0.02, 0]], 72, { r: 0.003 }), cm), SURF.brass, 'chest');
-  b.add(xf(lathe([[0.19, -0.04, 0], [0.206, -0.034], [0.206, -0.024], [0.19, -0.02, 0]], 64, { r: 0.003 }), cm), SURF.rubber, 'chest');
-  const dog = join(
-    block(place([0.186, -0.002, 0], [0, 90, 0]), 0.026, 0.036, 0.014, { r: 0.004 }),
-    xf(bolt(0.0085, 0.01), place([0.18, 0.034, 0])),
-    xf(lathe([[0.0045, -0.018, 0], [0.0045, 0.018, 0]], 8, { capStart: true, capEnd: true }), place([0.197, -0.012, 0], [90, 0, 0])),
+  // Gorget: a low forged ring, higher at the nape, closed by three over-centre clamps.
+  const cm = place([0, 1.545, 0], [9, 0, 0], [1.08, 1, 1]);
+  b.add(xf(lathe([[0.15, -0.03, 0], [0.2, -0.026], [0.205, -0.012], [0.182, 0.03], [0.168, 0.034], [0.146, 0.026], [0.139, -0.02, 0]], 72, { r: 0.003 }), cm), SURF.plateDark, 'chest');
+  b.add(xf(lathe([[0.194, -0.04, 0], [0.208, -0.036], [0.208, -0.028], [0.194, -0.024, 0]], 64, { r: 0.002 }), cm), SURF.rubber, 'chest');
+  const clamp3 = join(
+    block(place([0.197, 0.0, 0], [0, 90, 0]), 0.052, 0.04, 0.012, { r: 0.005 }),
+    block(place([0.206, 0.003, 0], [0, 90, 0]), 0.03, 0.052, 0.008, { r: 0.004 }),
+    xf(lathe([[0.0055, -0.03, 0], [0.0055, 0.03, 0]], 10, { capStart: true, capEnd: true }), place([0.203, -0.016, 0], [90, 0, 0])),
   );
-  b.add(xf(ringOf(dog, 10, 0, { from: 18 * DEG, to: 378 * DEG }), cm), SURF.steel, 'chest');
-  b.add(xf(lathe([[0.158, 0.002, 0], [0.146, 0.02], [0.126, 0.018], [0.104, -0.012, 0]], 40, { r: 0.006 }), cm), SURF.rubber, 'chest', UNDER);
-  const neck = new Loft([{ t: 0, c: [0, 1.56, 0], rx: 0.124 }, { t: 0.5, c: [0, 1.605, 0.001], rx: 0.114 }, { t: 1, c: [0, 1.65, 0.003], rx: 0.109 }]);
+  for (const a of [40, 140, 270]) b.add(xf(xf(clamp3, place([0, 0, 0], [0, -a, 0])), cm), SURF.steel, 'chest');
+  b.add(xf(lathe([[0.158, 0.002, 0], [0.146, 0.02], [0.126, 0.018], [0.088, -0.012, 0]], 40, { r: 0.006 }), cm), SURF.rubber, 'chest', UNDER);  const neck = new Loft([{ t: 0, c: [0, 1.56, 0], rx: 0.124 }, { t: 0.5, c: [0, 1.605, 0.001], rx: 0.114 }, { t: 1, c: [0, 1.65, 0.003], rx: 0.109 }]);
   b.add(bellows(neck, 0, 1, 4, 0, 0.012, 30), SURF.rubber, (x, y) => { const h = smooth(1.58, 1.64, y); return [['chest', 1 - h], ['head', h]]; }, UNDER);
 
   // Shell with the visor slot cut in: columns and rows crowd round the slot so its lip has real bevels.
@@ -220,44 +227,54 @@ function collarAndHelmet(b) {
     return [p.x, p.y, p.z, d > -0.002 && d < 0.0095 ? 1 : 0];
   }, us, vs), SURF.plate, 'head');
 
-  // Brow: a thick peaked plate that shades the slot.
-  const bm = HELMET.map(90, helT(1.868), { h: 0.013 });
-  const brow = outline([[-0.165, -0.004], [-0.12, -0.03], [0, -0.034], [0.12, -0.03], [0.165, -0.004], [0.13, 0.026], [0, 0.034], [-0.13, 0.026]], 0.012, 0.014);
-  b.add(plate((x, y, h) => bm(x, y, h + 0.012 * (1 - smooth(-0.034, 0, y))), brow, { t: 0.014, b: 0.0026, loops: 3, face: [[0.008, 0], [0.0095, -0.0016]] }), SURF.plateDark, 'head');
-  b.add(scatter(bm, [[-0.12, 0.004], [-0.06, 0.008], [0.06, 0.008], [0.12, 0.004]], bolt(0.0052, 0.005), 0.001), SURF.steel, 'head');
-
-  // Lower face plate with louvres.
-  const jm = HELMET.map(90, helT(1.722), { h: 0.008, flat: 0.12 });
-  b.add(plate(jm, outline([[-0.13, 0.052], [0.13, 0.052], [0.12, 0], [0.07, -0.052], [-0.07, -0.052], [-0.12, 0]], 0.014, 0.016), { t: 0.01, b: 0.0024, loops: 4, face: [[0.009, 0], [0.011, -0.0022]] }), SURF.plate, 'head');
-  for (let k = 0; k < 4; k++) {
-    const y = 0.026 - k * 0.0165, w = 0.05 - k * 0.005;
-    b.add(plate((x, yy, h) => jm(x, yy + y, h + 0.004 + (0.004 - yy) * 0.55), rect(w * 2, 0.012, 0.0035, 0.016), { t: 0.008, b: 0.0012, loops: 1 }), SURF.iron, 'head');
-  }
-  b.add(scatter(jm, [[-0.108, 0.036], [0.108, 0.036], [-0.094, -0.006], [0.094, -0.006], [-0.066, -0.038], [0.066, -0.038]], rivet(0.0048)), SURF.steel, 'head');
-
-  // Seam band and a riveted crest rib from brow to nape.
-  const y0 = helT(1.655) * HELMET.length, y1 = helT(1.676) * HELMET.length;
-  b.add(cuff(HELMET, [[y0, -0.002], [y0, 0.009], [y1, 0.009], [y1, -0.002]], 72, { r: 0.002 }), SURF.brass, 'head');
-  const crest = [[1.892, 90], [1.925, 90], [1.955, 90], [1.98, 90], null, [1.984, 270], [1.955, 270], [1.915, 270], [1.86, 270], [1.8, 270], [1.74, 270], [1.695, 270]]
-    .map((q) => (q ? HELMET.at(q[1] * DEG, helT(q[0])) : v(0, 1.976, -0.007)));
-  const cp = new Path(crest, { up: (p) => v(0, p.y - 1.8, p.z * 1.1) });
-  b.add(sweep(cp, bevel([[-0.021, -0.004], [-0.018, 0.0085], [-0.006, 0.0125], [0.006, 0.0125], [0.018, 0.0085], [0.021, -0.004]], 0.002, { closed: true, seg: 1 }), 36), SURF.plateDark, 'head');
-  for (const g of cp.frames(13).slice(1, -1)) for (const s of [-1, 1]) b.add(xf(rivet(0.0042), frameAt(g.p.clone().addScaledVector(g.x, s * 0.0125).addScaledVector(g.y, 0.0088), g.y)), SURF.steel, 'head');
-
-  // Side sound ports.
-  const port = join(
-    lathe([[0.05, -0.02, 0], [0.05, 0.006], [0.044, 0.012], [0.031, 0.012], [0.029, 0.007], [0.021, 0.007], [0.019, 0.017], [0.0001, 0.019, 0]], 36, { r: 0.0016 }),
-    ringOf(bolt(0.0044, 0.005), 8, 0.0385, { y: 0.0115 }),
-  );
-  b.both(xf(port, frameAt(HELMET.at(-6 * DEG, helT(1.79), -0.002), v(1, 0.02, -0.1))), SURF.brass, 'head');
-  // Rear pressure plates either side of the crest.
-  const rm = HELMET.map(270, helT(1.772), { h: 0.006 });
+  // Brow: a heavy visor that runs straight across and juts over the slot, with swept-back ends.
+  // Built straight from the slot's own line, so it stays flat and hard: a shallow chevron in plan with a square lip.
+  const browAt = (u, r) => { const p = HELMET.at(u, helT(1.846), r); p.y = 1.846; return p; };
+  const reach = range(90 - 68, 90 + 68, 18).map((d) => { const e = Math.abs(d - 90) / 68, p = browAt(d * DEG, 0.004); p.y += 0.004 + 0.012 * e * e; return p; });
+  b.add(sweep(new Path(reach, { up: (p) => v(p.x, 0, p.z) }), bevel([[-0.031, -0.006], [-0.027, 0.006], [-0.006, 0.019], [0.007, 0.019], [0.007, -0.006]], 0.0025, { closed: true, seg: 1 }), 40, { scale: (t) => 0.62 + 0.38 * Math.sin(Math.PI * t) ** 0.6 }), SURF.plateDark, 'head');
+  // Face: two flat cheek plates that meet at a prow, with a vertical breather slot down the join.
+  const prow = (x) => 0.02 * Math.max(0, 1 - Math.abs(x) / 0.105);
+  const face = HELMET.map(90, helT(1.722), { h: 0.007, flat: 0.45 });
   for (const s of [-1, 1]) {
-    const o = outline([[s * 0.03, 0.05], [s * 0.11, 0.036], [s * 0.118, -0.03], [s * 0.09, -0.06], [s * 0.03, -0.066]], 0.01, 0.016);
-    b.add(plate(rm, o, { t: 0.008, b: 0.002, loops: 3, face: [[0.007, 0], [0.009, -0.0016]] }), SURF.plate, 'head');
-    b.add(scatter(rm, [[s * 0.041, 0.037], [s * 0.1, 0.026], [s * 0.107, -0.024], [s * 0.041, -0.053]], rivet(0.0045)), SURF.steel, 'head');
+    const o = outline([[s * 0.011, 0.054], [s * 0.142, 0.056], [s * 0.15, 0.018], [s * 0.098, -0.05], [s * 0.034, -0.062], [s * 0.022, -0.056]], 0.007, 0.014);
+    b.add(plate((x, y, h) => face(x, y, h + prow(x)), o, { t: 0.016, b: 0.0028, loops: 4, face: [[0.01, 0], [0.012, -0.0024]] }), SURF.plate, 'head');
+    // Three raked breather cuts on each cheek.
+    for (let k = 0; k < 3; k++) {
+      const x0 = s * (0.044 + k * 0.021), y0 = 0.012 - k * 0.007;
+      b.add(plate((x, y, h) => face(x + x0 + s * y * 0.45, y + y0, h + prow(x + x0) - 0.001), rect(0.0085, 0.046 - k * 0.006, 0.003, 0.012), { t: 0.004, b: 0.001, loops: 1 }), SURF.iron, 'head');
+    }
+    b.add(scatter((x, y, h) => face(x, y, h + prow(x)), [[s * 0.128, 0.04]], bolt(0.0062, 0.005), 0.001), SURF.steel, 'head');
   }
-  // Cheek regulator on the left with a short hose down to the chest.
+  // The prow itself: one broad forged rib in the same steel, so the slot stays the only opening in the face.
+  b.add(plate((x, y, h) => face(x, y, h + prow(x) + 0.004), outline([[-0.024, 0.05], [0.024, 0.05], [0.03, 0.01], [0.014, -0.066], [-0.014, -0.066], [-0.03, 0.01]], 0.004, 0.012), { t: 0.02, b: 0.0036, loops: 3 }), SURF.plate, 'head');
+
+  // Crown: five flat plates laid over the shell, so the top is all planes and hard breaks. Forehead, two temples, a cap
+  // and a rear slope, each lapped over the next like hull plating. A low lamp rail sits off centre on the right.
+  const panel = (pos, n, up, pts, o = {}) => {
+    const z = v(...n).normalize(), y = v(...up).addScaledVector(z, -v(...up).dot(z)).normalize();
+    b.add(plate(flatMap(new THREE.Matrix4().makeBasis(v().crossVectors(y, z), y, z).setPosition(...pos)), outline(pts, 0.006, 0.016), { t: 0.034, b: 0.0032, loops: 3, face: [[0.009, 0], [0.0105, -0.002]] }), o.surf || SURF.plate, 'head');
+  };
+  panel([0, 1.9, 0.143], [0, 0.62, 0.78], [0, 1, 0], [[-0.082, -0.036], [0.082, -0.036], [0.062, 0.05], [-0.062, 0.05]]);
+  for (const s of [-1, 1]) panel([s * 0.112, 1.9, 0.064], [s * 0.72, 0.56, 0.42], [0, 1, 0], [[-0.062, -0.04], [0.062, -0.04], [0.048, 0.048], [-0.048, 0.048]], { surf: SURF.plateDark });
+  for (const s of [-1, 1]) panel([s * 0.114, 1.898, -0.066], [s * 0.8, 0.58, -0.16], [0, 1, 0], [[-0.07, -0.044], [0.07, -0.044], [0.058, 0.044], [-0.058, 0.044]]);
+  panel([0, 1.94, -0.012], [0, 1, 0.04], [0, 0, 1], [[-0.074, -0.082], [0.074, -0.082], [0.088, 0.0], [0.062, 0.088], [-0.062, 0.088], [-0.088, 0.0]]);
+  panel([0, 1.894, -0.14], [0, 0.6, -0.8], [0, 1, 0], [[-0.086, -0.04], [0.086, -0.04], [0.068, 0.044], [-0.068, 0.044]], { surf: SURF.plateDark });  const rail = place([-0.118, 1.908, -0.062], [0, 0, 54]);
+  b.add(xf(join(block(place([0, 0.012, 0], [-90, 0, 0]), 0.022, 0.13, 0.016, { r: 0.004 }), block(place([0, 0.024, 0.044], [-90, 0, 0]), 0.03, 0.05, 0.026, { r: 0.005 })), rail), SURF.iron, 'head');
+
+  // Seam where the helm drops into the gorget.
+  const y0 = helT(1.655) * HELMET.length, y1 = helT(1.676) * HELMET.length;
+  b.add(cuff(HELMET, [[y0, -0.002], [y0, 0.009], [y1, 0.009], [y1, -0.002]], 72, { r: 0.002 }), SURF.plateDark, 'head');
+
+  // Ear plates: long hexagons raked back, each with a pressure latch.
+  const em = HELMET.map(-8, helT(1.775), { h: 0.006, flat: 0.55 });
+  const ear = outline([[-0.062, 0.012], [-0.034, 0.05], [0.05, 0.036], [0.066, -0.006], [0.034, -0.05], [-0.044, -0.034]], 0.007, 0.014);
+  b.both(plate(em, ear, { t: 0.012, b: 0.0026, loops: 3, face: [[0.008, 0], [0.0098, -0.002]] }), SURF.plateDark, 'head');
+  b.both(latch(em, 0.004, 0, 0.003, 0.04), SURF.steel, 'head');
+  // Nape: overlapping guard plates in place of a crest.
+  for (let k = 0; k < 3; k++) {
+    const nm = HELMET.map(270, helT(1.836 - k * 0.054), { h: 0.005 + k * 0.0045, flat: 0.3 }), w = 0.112 - k * 0.006;
+    b.add(plate(nm, outline([[-w, 0.026], [w, 0.026], [w + 0.01, -0.016], [w * 0.4, -0.034], [-w * 0.4, -0.034], [-w - 0.01, -0.016]], 0.008, 0.016), { t: 0.009, b: 0.0022, loops: 3, face: [[0.008, 0], [0.0098, -0.0016]] }), k % 2 ? SURF.plateDark : SURF.plate, 'head');
+  }  // Cheek regulator on the left with a short hose down to the chest.
   const cheek = frameAt(HELMET.at(38 * DEG, helT(1.7), 0.004), HELMET.normal(38 * DEG, helT(1.7)).add(v(0, -0.35, 0)));
   b.add(xf(lathe([[0.033, -0.012, 0], [0.033, 0.01], [0.028, 0.014], [0.028, 0.024], [0.022, 0.03], [0.012, 0.03], [0.01, 0.026], [0.0001, 0.026, 0]], 28), cheek), SURF.brass, 'head');
   b.add(xf(ringOf(block(place([0.028, 0.019, 0], [0, 90, 0]), 0.004, 0.009, 0.003, { r: 0.001 }), 14, 0), cheek), SURF.steel, 'head');
@@ -350,12 +367,13 @@ function exchanger(b) {
     b.add(xf(fitting(r + rib, 0.022), frameAt(a.p, a.w)), SURF.brass, ends[0]);
     b.add(xf(fitting(r + rib, 0.022), frameAt(z.p, z.w.clone().negate())), SURF.brass, ends[1]);
   };
+  const chestAt = CUIRASS.map(90, cuT(1.345), { flat: 0.28 }), port = chestAt(0.15, -0.05, 0.004), portN = chestAt(0.15, -0.05, 0.02).sub(port).normalize();
   run([v(-0.13, 1.545, -0.284), v(-0.142, 1.61, -0.289), v(-0.152, 1.68, -0.254), v(-0.125, 1.725, -0.199), v(-0.085, 1.738, -0.154)], 0.0125, 0.0036, ['chest', 'head'], 'hoseA');
   run([v(0.13, 1.545, -0.284), v(0.15, 1.605, -0.286), v(0.158, 1.66, -0.246), v(0.13, 1.7, -0.194), v(0.085, 1.712, -0.152)], 0.0125, 0.0036, ['chest', 'head'], 'hoseB');
-  run([v(-0.165, 1.205, -0.276), v(-0.215, 1.185, -0.249), v(-0.276, 1.19, -0.15), v(-0.276, 1.22, -0.03), v(-0.25, 1.27, 0.08), v(-0.165, 1.315, 0.172)], 0.0145, 0.0042, ['chest', 'chest'], 'hoseC');
+  run([v(-0.165, 1.205, -0.276), v(-0.215, 1.185, -0.249), v(-0.292, 1.19, -0.15), v(-0.302, 1.22, -0.03), v(-0.275, 1.262, 0.09), port.clone().addScaledVector(portN, 0.045), port.clone().addScaledVector(portN, 0.016)], 0.0145, 0.0042, ['chest', 'chest'], 'hoseC');
   run([v(0.108, 1.676, 0.158), v(0.14, 1.63, 0.202), v(0.135, 1.575, 0.23), v(0.095, 1.52, 0.234), v(0.055, 1.462, 0.227)], 0.009, 0.0026, ['head', 'chest'], 'hoseD');
   b.add(xf(lathe([[0.024, -0.014, 0], [0.024, 0.01], [0.017, 0.014], [0.017, 0.024, 0]], 18), frameAt(v(-0.15, 1.203, -0.278), v(-1, -0.15, 0.1))), SURF.brass, 'chest');
-  b.add(xf(lathe([[0.03, -0.012, 0], [0.03, 0.006], [0.022, 0.012], [0.02, 0.026, 0]], 18), frameAt(v(-0.152, 1.322, 0.177), v(-0.35, 0, 0.94))), SURF.brass, 'chest');
+  b.add(xf(lathe([[0.03, -0.012, 0], [0.03, 0.006], [0.022, 0.012], [0.02, 0.026, 0]], 18), frameAt(port, portN)), SURF.brass, 'chest');
 }
 
 // ---------------------------------------------------------------- shoulders
@@ -373,7 +391,7 @@ const SHOULDER_CAGE = new Loft([
 function pauldrons(b) {
   // Left: a cut-down hatch cover. One side is flame-cut flat to clear the helmet.
   // Plane axes: x runs back to front, y points up toward the neck, z faces out of the cover.
-  const n = v(0.8, 0.6, 0), up = v(-0.6, 0.8, 0), m = new THREE.Matrix4().makeBasis(v(0, 0, -1), up, n).setPosition(0.392, 1.545, -0.012);
+  const n = v(0.8, 0.6, 0), up = v(-0.6, 0.8, 0), m = new THREE.Matrix4().makeBasis(v(0, 0, -1), up, n).setPosition(0.424, 1.547, -0.012);
   const dome = flatMap(m, (x, y) => -(x * x + y * y) / 0.52), rim = [], flat = 0.112, side = Math.sqrt(0.162 ** 2 - flat ** 2);
   const a0 = Math.atan2(flat, side), a1 = Math.PI - a0 - Math.PI * 2;
   for (let k = 0; k <= 60; k++) { const a = lerp(a0, a1, k / 60); rim.push([Math.cos(a) * 0.162, Math.sin(a) * 0.162]); }
@@ -571,18 +589,20 @@ function legs(b) {
   const gb = SHIN.map(270, shT(0.33), { h: 0.012 });
   b.both(plate(gb, outline([[-0.102, 0.06], [-0.04, 0.105], [0.04, 0.105], [0.102, 0.06], [0.09, -0.09], [0.035, -0.125], [-0.035, -0.125], [-0.09, -0.09]], 0.018, 0.016), { t: 0.01, b: 0.0026, crown: 0.003, loops: 5, back: true, face: [[0.01, 0], [0.012, -0.0022], [0.022, -0.0022], [0.024, 0]] }), SURF.plateDark, 'lowerLegL');
   b.both(scatter(gb, [[0, 0.085], [-0.045, -0.076], [0.045, -0.076]], bolt(0.0055, 0.005)), SURF.steel, 'lowerLegL');
-  for (const y of [0.37, 0.24]) for (const d of [-2, 182]) b.both(latch(SHIN.map(d, shT(y), { h: 0.0165 }), 0, 0, 0, 0.05), SURF.steel, 'lowerLegL');
+  for (const d of [-2, 182]) b.both(plate(SHIN.map(d, shT(0.305), { h: 0.012 }), rect(0.05, 0.2, 0.008, 0.016), { t: 0.01, b: 0.002, loops: 2 }), SURF.iron, 'lowerLegL');
+  for (const y of [0.37, 0.24]) for (const d of [-2, 182]) b.both(latch(SHIN.map(d, shT(y), { h: 0.013 }), 0, 0, 0, 0.05), SURF.steel, 'lowerLegL');
 }
 
 const BOOT = new Loft([
-  { t: 0, c: [0.17, 0.05, 0.2268], rx: 0.0278, rf: 0.0139, rb: 0.0139, n: 2.2 },
-  { t: 0.06, c: [0.17, 0.052, 0.2119], rx: 0.0626, rf: 0.0347, rb: 0.0231, n: 2.3 },
-  { t: 0.2, c: [0.169, 0.052, 0.1658], rx: 0.0808, rf: 0.0532, rb: 0.0255, n: 2.4 },
-  { t: 0.42, c: [0.168, 0.054, 0.091], rx: 0.0808, ri: 0.0751, rf: 0.0763, rb: 0.0277, n: 2.4 },
-  { t: 0.64, c: [0.166, 0.06, 0.0214], rx: 0.0751, rf: 0.1179, rb: 0.0347, n: 2.4 },
-  { t: 0.84, c: [0.166, 0.064, -0.0535], rx: 0.0766, rf: 0.1202, rb: 0.0393, n: 2.4 },
-  { t: 0.97, c: [0.166, 0.064, -0.0984], rx: 0.0584, rf: 0.0924, rb: 0.037, n: 2.3 },
-  { t: 1, c: [0.166, 0.064, -0.107], rx: 0.0223, rf: 0.0347, rb: 0.0162, n: 2 },
+  { t: 0, c: [0.17, 0.048, 0.226], rx: 0.024, rf: 0.012, rb: 0.012, n: 2.2 },
+  { t: 0.06, c: [0.17, 0.05, 0.212], rx: 0.05, rf: 0.0285, rb: 0.022, n: 2.4 },
+  { t: 0.2, c: [0.1695, 0.05, 0.166], rx: 0.066, rf: 0.0425, rb: 0.025, n: 2.6 },
+  { t: 0.36, c: [0.168, 0.052, 0.112], rx: 0.068, ri: 0.063, rf: 0.052, rb: 0.0265, n: 2.5 },
+  { t: 0.5, c: [0.1665, 0.056, 0.064], rx: 0.0615, ri: 0.0575, rf: 0.082, rb: 0.03, n: 2.4 },
+  { t: 0.64, c: [0.166, 0.06, 0.018], rx: 0.0605, rf: 0.122, rb: 0.034, n: 2.4 },
+  { t: 0.84, c: [0.166, 0.064, -0.052], rx: 0.0665, rf: 0.128, rb: 0.039, n: 2.5 },
+  { t: 0.97, c: [0.166, 0.064, -0.095], rx: 0.052, rf: 0.1, rb: 0.037, n: 2.4 },
+  { t: 1, c: [0.166, 0.064, -0.103], rx: 0.02, rf: 0.036, rb: 0.016, n: 2 },
 ], { forward: v(0, 1, 0) });
 
 function boots(b) {
@@ -592,11 +612,11 @@ function boots(b) {
   b.both(cuff(BOOT, [[L * 0.8, 0.0005], [L * 0.8, 0.006], [L * 0.94, 0.006, 0], [L * 0.995, 0.005, 0]], 30), SURF.plateDark, 'footL');
   // Sole: welt, midsole and iron cleats.
   const foot = outline([[-0.034, 0.222], [0.036, 0.22], [0.066, 0.17], [0.066, 0.09], [0.054, 0], [0.056, -0.07], [0.034, -0.112], [-0.034, -0.112], [-0.054, -0.07], [-0.05, 0], [-0.06, 0.09], [-0.06, 0.17]], 0.024, 0.014);
-  const sole = (y) => (x, z, h) => v(0.168 + x * 1.36, y + h, z * 1.055);
+  const sole = (y) => (x, z, h) => v(0.168 + x * 1.13, y + h, z * 1.055);
   b.both(plate(sole(0.041), foot, { t: 0.019, b: 0.0028, loops: 2, back: true }), SURF.rubber, footSkin);
   b.both(plate(sole(0.047), foot.map(([x, y]) => [x * 0.96, y * 0.985]), { t: 0.007, b: 0.0016, loops: 1 }), SURF.hide, footSkin);
   const cl = [];
-  for (const [z, w] of [[0.19, 0.03], [0.15, 0.034], [0.11, 0.035], [0.07, 0.033], [-0.04, 0.03], [-0.085, 0.028]]) for (const s of [-1, 1]) cl.push(block(place([0.168 + s * w * 1.36, 0, z * 1.07], [90, 0, s * 8]), 0.038, 0.026, 0.026, { r: 0.005 }));
+  for (const [z, w] of [[0.19, 0.03], [0.15, 0.034], [0.11, 0.035], [0.07, 0.033], [-0.04, 0.03], [-0.085, 0.028]]) for (const s of [-1, 1]) cl.push(block(place([0.168 + s * w * 1.13, 0, z * 1.07], [90, 0, s * 8]), 0.038, 0.026, 0.026, { r: 0.005 }));
   b.both(join(cl), SURF.iron, footSkin);
   const ank = new Loft([{ t: 0, c: [0.166, 0.115, -0.015], rx: 0.075, rf: 0.0792, rb: 0.077 }, { t: 1, c: [0.166, 0.185, -0.015], rx: 0.0784, rf: 0.0803, rb: 0.0858 }]);
   b.both(bellows(ank, 0, 1, 4, 0.001, 0.01, 22), SURF.rubber, legSkin, UNDER);
@@ -634,15 +654,13 @@ function belt(b) {
   pouch(296, 0.094, 0.112, 0.048, 'pouchL');
   pouch(42, 0.066, 0.086, 0.034, 'hips');
 
-  // Ember flasks: fired clay in an iron cradle, clipped on the right hip.
-  for (const deg of [150, 172]) {
-    const f = face(deg, -0.035, ride + 0.034), up = (x, y, z, r) => f.clone().multiply(place([x, y, z], r));
-    b.add(xf(lathe([[0.0001, -0.05, 0], [0.018, -0.047], [0.027, -0.034, 0.008], [0.029, -0.004, 0.01], [0.024, 0.022, 0.01], [0.012, 0.034], [0.012, 0.044, 0]], 24), f), { ...SURF.hide, color: 0x8e8468, rough: 0.5, wear: 0.7 }, 'flask');
-    b.add(xf(lathe([[0.016, 0.034, 0], [0.016, 0.05], [0.01, 0.054], [0.01, 0.062], [0.0001, 0.063, 0]], 8), f), SURF.brass, 'flask');
-    b.add(xf(join(ring(0.0295, [[-0.001, -0.0045], [0.003, -0.0045], [0.003, 0.0045], [-0.001, 0.0045]], 24), xf(ring(0.026, [[-0.001, -0.004], [0.003, -0.004], [0.003, 0.004], [-0.001, 0.004]], 24), place([0, -0.036, 0]))), f), SURF.iron, 'flask');
-    b.add(block(up(0, 0.012, -0.036), 0.018, 0.07, 0.01, { r: 0.004 }), SURF.iron, 'flask');
-  }
-
+  // Cradles for the ember flasks on the right hip. The flasks themselves are the weapon's own model, hung here in play.
+  b.mounts = [150, 173].map((deg) => {
+    const f = face(deg, -0.04, ride + 0.05), up = (x, y, z, r) => f.clone().multiply(place([x, y, z], r));
+    b.add(block(up(0, 0.012, -0.044), 0.026, 0.11, 0.008, { r: 0.004 }), SURF.iron, 'flask');
+    b.add(xf(ring(0.0465, [[-0.001, -0.007], [0.0025, -0.007], [0.0025, 0.007], [-0.001, 0.007]], 26), up(0, -0.03, 0)), SURF.web, 'flask');
+    return f;
+  });
   // Faulds: hinged side plates below the belt.
   const hip = new Loft([{ t: 0, c: [0.02, 0.8, -0.004], rx: 0.262, rf: 0.18, rb: 0.18, n: 2.4 }, { t: 1, c: [0.01, 1.0, -0.004], rx: 0.226, rf: 0.165, rb: 0.182, n: 2.4 }]);
   const fm = hip.map(4, 0.5, { h: 0.006, flat: 0.25 });
@@ -715,7 +733,7 @@ export function buildWarden(ctx, { variant = 'voss' } = {}) {
     // Geometry never differs between variants, so it is built once.
     const b = new MeshBuilder(index);
     for (const make of [torso, collarAndHelmet, exchanger, pauldrons, arms, hands, belt, legs, boots]) make(b);
-    cached = { ...b.build(), visor: visorGeometry(index), decals: decalGeometry(index) };
+    cached = { ...b.build(), visor: visorGeometry(index), decals: decalGeometry(index), mounts: b.mounts };
   }
   const root = new THREE.Group(), tilt = new THREE.Group(), socket = new THREE.Group();
   root.name = `warden-${variant}`;
@@ -741,11 +759,11 @@ export function buildWarden(ctx, { variant = 'voss' } = {}) {
   for (const m of [under, mesh, visor, decals]) m.bind(skeleton, m.matrixWorld);
   // The helmet is modelled clear of the collar and then seated into it, which folds the neck bellows.
   bones.head.position.y -= 0.036;
-  bones.head.scale.setScalar(0.93);
+  bones.head.scale.setScalar(0.88);
 
   const us = suit.userData.uniforms, uv = glass.userData.uniforms;
   return {
-    root, tilt, socket, mesh, under, visor, decals, skeleton, bones, rest, variant,
+    root, tilt, socket, mounts: cached.mounts, mesh, under, visor, decals, skeleton, bones, rest, variant,
     triangles: [cached.under, cached.armour, cached.visor, cached.decals].reduce((n, g) => n + g.index.count / 3, 0),
     /** 1 is solid; lower values dissolve the character when the camera is pushed into it. */
     setFade(f) { us.uFade.value = uv.uFade.value = f; decal.opacity = f; },

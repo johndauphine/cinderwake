@@ -61,8 +61,8 @@ export const ngon = (cx, cy, r, n, phase = 0, round) => {
 };
 
 /** Rounded slot between two points. */
-export function slot(x0, y0, x1, y1, r) {
-  const a = Math.atan2(y1 - y0, x1 - x0), pts = [], n = 4;
+export function slot(x0, y0, x1, y1, r, n = 4) {
+  const a = Math.atan2(y1 - y0, x1 - x0), pts = [];
   for (let i = 0; i <= n; i++) { const t = a + Math.PI / 2 + (i / n) * Math.PI; pts.push([x0 + Math.cos(t) * r, y0 + Math.sin(t) * r]); }
   for (let i = 0; i <= n; i++) { const t = a - Math.PI / 2 + (i / n) * Math.PI; pts.push([x1 + Math.cos(t) * r, y1 + Math.sin(t) * r]); }
   pts.smooth = true;
@@ -155,7 +155,7 @@ function measure(out, closed) {
 export function plate(profile, depth, o = {}) {
   const { plane = 'side', holes = [], mark, seat = false } = o;
   const xs = profile.map((p) => p[0]), ys = profile.map((p) => p[1]);
-  const lo = o.lo ?? Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 0.045;
+  const lo = o.lo ?? Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 0.052;
   const bevelSegs = lo ? 1 : o.bevelSegs ?? 1, segs = lo ? 1 : o.segs ?? 2, fade = lo ? 0 : FADE;
   let b = Math.min(o.bevel ?? 0.0014, depth * 0.45);
   const round = o.round ?? Math.max(b, 0.0012);
@@ -266,9 +266,9 @@ function safeInset(loops, from, want) {
  */
 export function turn(profile, o = {}) {
   const { round = 0.0012, arc = TAU } = o, rMax = Math.max(...profile.map((p) => p[1]));
-  // Facets are judged by their size on screen, so thin parts need fewer.
-  const segs = Math.min(o.segs ?? 28, Math.round(8 + rMax * 480));
-  const c = contour(profile, { round, segs: 2, closed: false, fade: segs > 16 ? FADE : 0 });
+  // Facets are judged by their size on screen, so thin parts need fewer. `fine` is for parts held up to the lens.
+  const segs = o.fine ? o.segs : Math.min(o.segs ?? 28, Math.round(8 + rMax * 480));
+  const c = contour(profile, { round, segs: o.fine ? 5 : 2, closed: false, fade: segs > 16 ? FADE : 0 });
   const buf = new Buf();
   // contour() normals are right-handed to travel; outside faces of a back-to-front walk need the left-hand one.
   c.forEach((p) => { p.nx = -p.nx; p.ny = -p.ny; const w = p.wear; p.wear = p.cav; p.cav = w; });
@@ -383,15 +383,15 @@ function finish(g, m) {
 const cache = new Map();
 const once = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
 
-export const rivet = (r) => once(`rv${r}`, () => turn([[0, r * 1.02], [r * 0.12, r], [r * 0.42, r * 0.8, r * 0.5], [r * 0.6, r * 0.42, r * 0.4], [r * 0.64, 0]], { segs: 8, round: 0 }));
-export const washer = (r) => turn([[0, r], [r * 0.16, r], [r * 0.16, 0]], { segs: 16, round: r * 0.06 });
+export const rivet = (r) => once(`rv${r}`, () => turn([[0, r], [r * 0.34, r * 0.86, r * 0.5], [r * 0.6, r * 0.44, r * 0.5], [r * 0.64, 0]], { segs: 8, round: 0 }));
+export const washer = (r) => turn([[0, r], [r * 0.16, r], [r * 0.16, 0]], { segs: 12, round: 0 });
 export const hexBolt = (r) => once(`hx${r}`, () => join([
   washer(r * 1.42),
   plate(ngon(0, 0, r * 1.08, 6, 0.3), r * 0.8, { plane: 'front', bevel: r * 0.13, seat: true }).translate(0, 0, r * 0.56),
-  turn([[r * 0.9, r * 0.62], [r * 1.04, r * 0.56], [r * 1.04, 0]], { segs: 8, round: r * 0.05 }),
+  turn([[r * 0.9, r * 0.62], [r * 1.04, r * 0.56], [r * 1.04, 0]], { segs: 7, round: 0 }),
 ]));
 export const socketBolt = (r) => once(`sk${r}`, () => join([
-  plate(circle(0, 0, r, 11), r * 0.8, { plane: 'front', holes: [ngon(0, 0, r * 0.52, 6)], bevel: r * 0.14, seat: true }).translate(0, 0, r * 0.4),
+  plate(circle(0, 0, r, 10), r * 0.8, { plane: 'front', holes: [ngon(0, 0, r * 0.52, 6)], bevel: r * 0.14, seat: true }).translate(0, 0, r * 0.4),
   turn([[r * 0.15, r * 0.56], [r * 0.16, 0]], { segs: 6, round: 0 }),
 ]));
 export const slotScrew = (r) => once(`sl${r}`, () => join([
@@ -437,6 +437,16 @@ export class Kit {
     this.bones = [{ name: 'body', pos: [0, 0, 0], parent: -1 }];
     this.nodes = {};
     this.seed = 1;
+    this.contacts = [];
+  }
+
+  /** Marks a place that hands, holsters or cover keep rubbing. Call before adding parts: edges chip there and nowhere else. */
+  contact(pos, radius, amount = 1) { this.contacts.push([...pos, radius, amount]); }
+
+  rub(x, y, z) {
+    let w = 0.2;
+    for (const [cx, cy, cz, r, k] of this.contacts) w += k * Math.exp(-((x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2) / (r * r));
+    return Math.min(1.1, w);
   }
 
   bone(name, pos, parent = 'body') {
@@ -447,8 +457,9 @@ export class Kit {
   node(name, pos) { this.nodes[name] = pos; }
 
   /**
-   * o: at, rot (XYZ radians), dir (points +Z that way), scale, mirror (x), bone, glow, pulse, tone, wear, micro.
+   * o: at, rot (XYZ radians), dir (points +Z that way), scale, mirror (x), bone, glow, pulse, tone, wear, micro, look.
    * glow and pulse are 0..1 or a function of the final position; pulse above 1 is a lamp that is always lit.
+   * wear overrides the contact map. look picks a special surface from LOOK in finish.js.
    */
   add(geo, mat, o = {}) {
     if (o.micro && this.lod) return this;
@@ -471,9 +482,10 @@ export class Kit {
     const tone = o.tone ?? this.seed / 2147483647, P = g.attributes.position, F = g.attributes.aFx, M = g.attributes.aMark;
     const val = (f, i) => (typeof f === 'function' ? f(P.getX(i), P.getY(i), P.getZ(i)) : f);
     for (let i = 0; i < P.count; i++) {
-      if (o.wear !== undefined) F.setX(i, F.getX(i) * o.wear);
+      F.setX(i, F.getX(i) * (o.wear ?? this.rub(P.getX(i), P.getY(i), P.getZ(i))));
       if (o.glow) F.setZ(i, val(o.glow, i));
       if (o.pulse) F.setW(i, val(o.pulse, i));
+      if (o.look && !M.getZ(i)) M.setZ(i, o.look);
       M.setW(i, tone);
     }
     // Offsetting the texture per part stops neighbouring pieces from sharing one continuous pattern.
@@ -580,13 +592,14 @@ function cullHidden(g) {
 
 /**
  * Blurred surface density of the whole weapon as a small 3D texture. The finish shader reads it just above each
- * surface to get per-pixel contact shadow and grime where parts meet, however coarse the mesh is there.
+ * surface to get per-pixel contact shadow and grime where parts meet, however coarse the mesh is there. The second
+ * channel is the heat glow of nearby parts spread a few centimetres, so hot metal lights whatever sits beside it.
  */
 function voxelDensity(g) {
   const cell = 0.004, box = g.boundingBox.clone().expandByScalar(0.02), size = box.getSize(new THREE.Vector3());
   const nx = Math.ceil(size.x / cell), ny = Math.ceil(size.y / cell), nz = Math.ceil(size.z / cell);
-  let a = new Float32Array(nx * ny * nz), b = new Float32Array(a.length);
-  const P = g.attributes.position.array, I = g.index.array;
+  let a = new Float32Array(nx * ny * nz), b = new Float32Array(a.length), hot = new Float32Array(a.length);
+  const P = g.attributes.position.array, I = g.index.array, F = g.attributes.aFx.array;
   for (let t = 0; t < I.length; t += 3) {
     const i = I[t] * 3, j = I[t + 1] * 3, k = I[t + 2] * 3;
     const l1 = Math.hypot(P[j] - P[i], P[j + 1] - P[i + 1], P[j + 2] - P[i + 2]), l2 = Math.hypot(P[k] - P[i], P[k + 1] - P[i + 1], P[k + 2] - P[i + 2]);
@@ -596,7 +609,9 @@ function voxelDensity(g) {
       const x = Math.floor((P[i] * r + P[j] * p + P[k] * q - box.min.x) / cell);
       const y = Math.floor((P[i + 1] * r + P[j + 1] * p + P[k + 1] * q - box.min.y) / cell);
       const z = Math.floor((P[i + 2] * r + P[j + 2] * p + P[k + 2] * q - box.min.z) / cell);
-      a[x + nx * (y + ny * z)] = 1;
+      const c = x + nx * (y + ny * z);
+      a[c] = 1;
+      hot[c] = Math.max(hot[c], F[I[t] * 4 + 2] * r + F[I[t + 1] * 4 + 2] * p + F[I[t + 2] * 4 + 2] * q);
     }
   }
   const strides = [[1, nx], [nx, ny], [nx * ny, nz]];
@@ -607,10 +622,25 @@ function voxelDensity(g) {
     }
     [a, b] = [b, a];
   }
-  const data = new Uint8Array(a.length);
-  for (let i = 0; i < a.length; i++) data[i] = Math.min(255, a[i] * 255);
+  // Running box sums keep the wide spread cheap.
+  const R = 5;
+  for (let pass = 0; pass < 2; pass++) for (const [st, n] of strides) {
+    for (let i = 0; i < hot.length; i++) {
+      if (Math.floor(i / st) % n) continue;
+      let sum = 0;
+      for (let c = 0; c < Math.min(R, n); c++) sum += hot[i + c * st];
+      for (let c = 0; c < n; c++) {
+        if (c + R < n) sum += hot[i + (c + R) * st];
+        if (c > R) sum -= hot[i + (c - R - 1) * st];
+        b[i + c * st] = sum / (2 * R + 1);
+      }
+    }
+    [hot, b] = [b, hot];
+  }
+  const data = new Uint8Array(a.length * 2);
+  for (let i = 0; i < a.length; i++) { data[i * 2] = Math.min(255, a[i] * 255); data[i * 2 + 1] = Math.min(255, hot[i] * 900); }
   const tex = new THREE.Data3DTexture(data, nx, ny, nz);
-  tex.format = THREE.RedFormat;
+  tex.format = THREE.RGFormat;
   tex.minFilter = tex.magFilter = THREE.LinearFilter;
   tex.unpackAlignment = 1;
   tex.needsUpdate = true;

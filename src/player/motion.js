@@ -1,7 +1,7 @@
 /**
  * Motion library. Everything becomes one clip format on the Warden skeleton, whatever it came from:
  *   captured  assets/motion/captured.bin   looped locomotion (motion capture)
- *   shots     assets/motion/ual1.glb       roll and kneel
+ *   shots     assets/motion/ual1, ual2     roll, kneel, throw, hit reactions and stagger
  *   keyed     poses.js                     cover, vault, melee, and a complete fallback for all of the above
  *
  * A frame is N floats: pelvis xyz, left ankle xyz, right ankle xyz, then one model-space quaternion per bone in BONES,
@@ -87,6 +87,16 @@ export class Clip {
   }
 }
 
+/** The same clip seen in a mirror: left and right trade places. */
+export function mirrorClip(clip) {
+  const s = clip.data, d = new Float32Array(s.length), other = BONES.map((n) => B[n.replace(/[LR]$/, (c) => (c === 'L' ? 'R' : 'L'))] ?? B[n]);
+  for (let o = 0; o < s.length; o += N) {
+    for (const [a, b] of [[HIPS, HIPS], [ANKLE_L, ANKLE_R], [ANKLE_R, ANKLE_L]]) { d[o + a] = -s[o + b]; d[o + a + 1] = s[o + b + 1]; d[o + a + 2] = s[o + b + 2]; }
+    BONES.forEach((_, i) => { const a = o + quatAt(i), b = o + quatAt(other[i]); d[a] = s[b]; d[a + 1] = -s[b + 1]; d[a + 2] = -s[b + 2]; d[a + 3] = s[b + 3]; });
+  }
+  return new Clip(clip.name, d, clip.frames, clip.fps, { loop: clip.loop, speed: clip.speed });
+}
+
 /** Forward kinematics of the legs, to store where the ankles are. */
 const p0 = new V(), p1 = new V(), q0 = new Q();
 export function storeAnkles(data, o, rest) {
@@ -168,7 +178,17 @@ const RIG = {
 };
 for (const k of Object.keys(RIG)) if (/L$/.test(k)) RIG[k.replace(/L$/, 'R')] = RIG[k].replace(/L$/, 'R');
 
-const WANT = { 'ual1.glb': [RIG, { roll: 'Roll', kneel: 'Fixing_Kneeling' }] };
+const RIG2 = {
+  hips: 'pelvis', spine: 'spine_02', chest: 'spine_03', head: 'Head',
+  clavicleL: 'clavicle_l', upperArmL: 'upperarm_l', lowerArmL: 'lowerarm_l', handL: 'hand_l',
+  upperLegL: 'thigh_l', lowerLegL: 'calf_l', footL: 'foot_l', toeL: 'ball_l',
+};
+for (const k of Object.keys(RIG2)) if (/L$/.test(k)) RIG2[k.replace(/L$/, 'R')] = RIG2[k].replace(/_l$/, '_r');
+
+const WANT = {
+  'ual1.glb': [RIG, { roll: 'Roll', kneel: 'Fixing_Kneeling', hitChest: 'Hit_Chest', hitHead: 'Hit_Head' }],
+  'ual2.glb': [RIG2, { lob: 'OverhandThrow', stagger: 'Hit_Knockback' }],
+};
 
 function readActions(gltf, [map, want], rest) {
   const scene = gltf.scene, clips = {};
@@ -209,6 +229,38 @@ function readActions(gltf, [map, want], rest) {
   return clips;
 }
 
+/**
+ * The captured roll is an acrobat's dive. In this suit it has to be a tumble: knees in, spine and neck rounded, and some
+ * part of her on the floor throughout. Heights come from the joints, padded by the armour over each.
+ */
+const PAD = { head: 0.2, chest: 0.3, spine: 0.24, hips: 0.2, lowerArmL: 0.08, lowerArmR: 0.08, lowerLegL: 0.1, lowerLegR: 0.1, footL: 0.1, footR: 0.1 };
+function tumble(clip, rest) {
+  const d = clip.data, q = new Q(), h = new Q(), bend = (deg) => new Q().setFromAxisAngle(new V(1, 0, 0), (deg * Math.PI) / 180), P = {}, R = {};
+  const put = (o, b, to, k) => { const i = o + quatAt(B[b]); q.set(d[i], d[i + 1], d[i + 2], d[i + 3]).slerp(to, k).toArray(d, i); };
+  for (let f = 0; f < clip.frames; f++) {
+    const o = f * N, t = f / (clip.frames - 1), s = (a, b) => { const x = Math.min(1, Math.max(0, (t - a) / (b - a))); return x * x * (3 - 2 * x); };
+    const k = s(0.02, 0.2) * (1 - s(0.62, 0.86));
+    const i = o + quatAt(B.hips);
+    h.set(d[i], d[i + 1], d[i + 2], d[i + 3]);
+    const spine = h.clone().multiply(bend(24)), chest = spine.clone().multiply(bend(30));
+    put(o, 'spine', spine, k * 0.85); put(o, 'chest', chest, k * 0.85); put(o, 'head', chest.clone().multiply(bend(42)), k * 0.9);
+    for (const [side, thigh, shin] of [['L', -98, 24], ['R', -112, 6]]) {
+      put(o, `upperLeg${side}`, h.clone().multiply(bend(thigh)), k * 0.88); put(o, `lowerLeg${side}`, h.clone().multiply(bend(shin)), k * 0.88);
+      put(o, `foot${side}`, h.clone().multiply(bend(shin + 12)), k * 0.88); put(o, `toe${side}`, h.clone().multiply(bend(shin + 12)), k * 0.88);
+    }
+    BONES.forEach((b, n) => {
+      R[b] = new Q().fromArray(d, o + quatAt(n));
+      const up = BONES[PARENT[n]];
+      P[b] = up ? rest[b].clone().sub(rest[up]).applyQuaternion(R[up]).add(P[up]) : new V(d[o], d[o + 1], d[o + 2]);
+    });
+    let low = Infinity;
+    for (const b in PAD) low = Math.min(low, P[b].y - PAD[b]);
+    d[o + 1] -= low * Math.max(k, s(0, 0.1) * (low > 0 ? 1 : 0));
+    storeAnkles(d, o, rest);
+  }
+  return clip;
+}
+
 /** Loads whatever is available. `keyed` supplies the complete fallback set; files replace entries in it. */
 export async function loadMotion(rest, keyed, base = new URL('../../assets/motion/', import.meta.url)) {
   const lib = { clips: { ...keyed }, sources: [] };
@@ -223,7 +275,9 @@ export async function loadMotion(rest, keyed, base = new URL('../../assets/motio
   await attempt('captured', async () => readCaptured(await get('captured.bin', 'arrayBuffer'), await get('captured_rest.json', 'json'), rest));
   await Promise.all(Object.entries(WANT).map(([file, spec]) => attempt(file, async () => {
     const gltf = await new GLTFLoader().parseAsync(await get(file, 'arrayBuffer'), '');
-    return readActions(gltf, spec, rest);
+    const got = readActions(gltf, spec, rest);
+    if (got.roll) tumble(got.roll, rest);
+    return got;
   })));
   return lib;
 }

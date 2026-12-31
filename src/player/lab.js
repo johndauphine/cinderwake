@@ -1,8 +1,8 @@
 /**
- * Warden bench: lab.html?sys=player&with=physics,vfx,weapons&view=<name>[&phase=0..1][&bind=1][&from=<camera>]
+ * Warden bench: lab.html?sys=player[&gun=tidebreaker|hullgate|deepline]&view=<name>[&phase=0..1][&bind=1][&from=<camera>]
  *
  * Still views (idle, or the bind pose with bind=1): front, back, left, right, threequarter, rear34, closeup, helmet,
- *   hands, boots, top.
+ *   hands, grip, fore, boots, top.
  * Cycles: walk, run, strafe, backward, crouch, idle, aim, aimup, aimdown, cover, coverhigh, blindfire, vault, roll, melee,
  *   vent, throw, down, hit. With phase they freeze there: a fraction of the gait, or of the action's length. Without it
  *   they play, repeating. `from` picks another camera (any still view, or side).
@@ -13,7 +13,7 @@ import * as THREE from 'three';
 const CAMS = {
   front: [[0, 1.2, 4.3], [0, 1.0, 0], 32], back: [[0, 1.4, -4.3], [0, 1.0, 0], 32], right: [[-4.3, 1.2, 0], [0, 1.0, 0], 32], left: [[4.3, 1.2, 0], [0, 1.0, 0], 32],
   threequarter: [[-2.3, 1.55, 3.5], [0, 1.0, 0], 32], rear34: [[-1.9, 1.75, -3.1], [0, 1.08, 0], 34], closeup: [[-0.85, 1.75, -1.35], [-0.05, 1.45, -0.1], 34], helmet: [[-0.42, 1.8, 0.95], [0, 1.69, 0], 32],
-  hands: [[-0.95, 1.5, 0.95], [-0.05, 1.33, 0.32], 26], boots: [[-0.9, 0.5, 1.2], [0, 0.25, 0], 34], top: [[-0.6, 3.6, -1.9], [0, 1.2, 0], 32], side: [[-4.6, 1.2, 0.6], [0, 0.95, 0], 34],
+  hands: [[-1.0, 1.62, 1.1], [-0.02, 1.36, 0.36], 28], grip: [[-1.25, 1.5, 0.35], [-0.12, 1.42, 0.3], 26], fore: [[1.2, 1.55, 0.9], [0, 1.4, 0.42], 28], boots: [[-0.9, 0.5, 1.2], [0, 0.25, 0], 34], top: [[-0.6, 3.6, -1.9], [0, 1.2, 0], 32], side: [[-4.6, 1.2, 0.6], [0, 0.95, 0], 34],
 };
 
 // Movement state for each cycle; `act` starts a clip.
@@ -24,16 +24,27 @@ const CYCLES = {
   vault: { act: ['vault', { dur: 0.84, blend: 0.1, gun: 'tuck', left: false }] }, roll: { act: ['roll', { dur: 0.8, blend: 0.1, gun: 'tuck' }] }, melee: { act: ['melee', { dur: 0.92, blend: 0.08 }] },
   vent: { venting: 1.9 }, throw: { throwing: 1.1 }, down: { act: ['kneel', { blend: 0.45, hold: true, gun: 'low', left: false }] }, hit: { hit: 0.6 },
 };
-const STEP = 1 / 60;
+const STEP = 1 / 60, PLANT = new THREE.Vector3(0.22, 1.05, -0.09);
 
 export async function lab(ctx, api) {
   const { anim, rig, pose } = api, params = ctx.params, lens = new THREE.Vector3();
   api.control = false; api.cam.enabled = false;
-  if (ctx.systems.weapons) ctx.systems.weapons.manual = true;
+  // She is always judged armed. Opened without the weapons system, the bench brings it in itself.
+  if (!ctx.systems.weapons) {
+    const { loadSystem } = await import('../core/loop.js');
+    for (const n of ['physics', 'vfx', 'weapons']) if (!ctx.systems[n]) await loadSystem(ctx, n, `../${n}/index.js`);
+  }
+  ctx.systems.weapons.manual = true;
+  if (params.get('gun')) ctx.systems.weapons.equip?.(params.get('gun'));
 
   // Fair light: the sky's sun is low and behind her in half the views, so a soft key and fill ride with the camera.
   const key = new THREE.DirectionalLight(0xfff1e0, 1.5), fill = new THREE.HemisphereLight(0xb9cad2, 0x4a4038, 0.8);
   ctx.scene.add(key, key.target, fill);
+
+  // A slab for the cover and vault views, standing where the mover would find it.
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.05, 0.5), new THREE.MeshStandardMaterial({ color: 0x55524c, roughness: 0.9 }));
+  slab.castShadow = slab.receiveShadow = true; slab.visible = false;
+  ctx.scene.add(slab);
 
   let cyc = CYCLES.idle, frozen = false, t = 0, clock = 0, slipSum = 0, slipN = 0;
   const prev = { L: new THREE.Vector3(), R: new THREE.Vector3() }, now = new THREE.Vector3();
@@ -44,12 +55,19 @@ export async function lab(ctx, api) {
     pose.vel.set(c.vx || 0, 0, c.vz || 0);
     // A treadmill: the floor is even, so she can wrap round to the middle without anyone noticing.
     pose.pos.addScaledVector(pose.vel, dt);
+    const vaulting = anim.action === 'vault', wall = !!c.cover;
+    slab.visible = vaulting || wall; slab.scale.y = c.cover?.high ? 2.3 : 1;
+    if (vaulting) {
+      const k = anim.actionTime;
+      pose.pos.z = -0.71 + 1.9 * (0.5 * k + 0.5 * k * k * (3 - 2 * k));
+      slab.position.set(0, 0.525, 0); slab.rotation.y = 0; pose.plant = PLANT;
+    } else if (wall) { slab.position.set(pose.pos.x - 0.71, 0.525 * slab.scale.y, pose.pos.z); slab.rotation.y = Math.PI / 2; }
     pose.facing = 0; pose.grounded = true; pose.aim = !!c.aim; pose.firing = !!c.firing; pose.run = !!c.run; pose.low = c.low || 0; pose.cover = c.cover || null; pose.coverSide = 1; pose.blind = !!c.blind;
     pose.aimPitch = c.pitch || 0; pose.aimYaw = c.aimTurn || 0; pose.weapon = ctx.systems.weapons?.current?.object || null;
     pose.vent = c.venting ? (t % c.venting) / c.venting : 0;
     if (c.act && !anim.action && !frozen) { t = 0; anim.play(...c.act); }
     if (c.throwing) { const k = t % c.throwing; if (k <= dt * 1.01) anim.throwHold(); if (k >= 0.45 && k - dt < 0.45) anim.throwRelease(); }
-    if (c.hit) { const k = t % c.hit; if (k <= dt * 1.01) anim.hit(0.7, -0.7, 1); }
+    if (c.hit) { const k = t % c.hit; if (k <= dt * 1.01) anim.hit(0.4, -0.9, 1.1); }
     anim.update(dt, pose);
     for (const s of ['L', 'R']) {
       now.setFromMatrixPosition(rig.bones[`toe${s}`].matrixWorld);

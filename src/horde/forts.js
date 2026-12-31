@@ -33,7 +33,10 @@ const BUILD_TIME = 1.3, WRECK_TIME = 1.1;
 export const foePos = (e) => e.pos || e.position || e.root?.position || e.group?.position || e.body?.pos || null;
 export const foeDead = (e) => !!(e.dead || e.dying || e.alive === false || (e.hp !== undefined && e.hp <= 0));
 
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3();
+/** Where steam, fire and sparks come out of a damaged work. */
+const VENT = { barricade: [0.35, 0.28, 0.1], turret: [0.05, 0.8, 0], snare: [0, 0.32, 0], bell: [0.62, 0.95, 0], mender: [0, 0.95, 0.05] };
+
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _e = new THREE.Euler();
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -100,7 +103,36 @@ export function createForts(ctx, host) {
   const S = systemsOf(ctx);
   const stat = (f, k) => FORTS[f.type][k]?.[f.level - 1];
 
-  const ghostMat = new THREE.MeshBasicMaterial({ color: 0xffb35a, transparent: true, opacity: 0.13, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  // The preview of a work before it is bought: its edges only, so the floor and whatever stands there stay visible.
+  const ghostMat = new THREE.LineBasicMaterial({ color: 0xffc36b, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  const outlines = new Map();
+  function outline(parts, key) {
+    if (outlines.has(key)) return outlines.get(key);
+    const kept = [], bounds = new THREE.Box3(), size = new THREE.Vector3(), mid = new THREE.Vector3();
+    for (const { geo, ranges } of parts) {
+      const P = geo.attributes.position.array;
+      for (const R of ranges) {
+        // Fasteners and litter would only be noise.
+        if (R.shows || R.size.length() <= 0.22) continue;
+        const part = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(P.slice(R.start * 3, (R.start + R.count) * 3), 3));
+        let edges = new THREE.EdgesGeometry(part, 40).attributes.position.array;
+        // Boards are bevelled too softly to have hard edges, so their box stands in for them.
+        if (!edges.length) {
+          bounds.setFromBufferAttribute(part.attributes.position).getSize(size);
+          bounds.getCenter(mid);
+          edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(size.x, size.y, size.z).translate(mid.x, mid.y, mid.z)).attributes.position.array;
+        }
+        for (let i = 0; i < edges.length; i++) kept.push(edges[i]);
+      }
+    }
+    const lines = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(kept, 3));
+    outlines.set(key, lines);
+    return lines;
+  }
+  // Keeps the line program compiled before the first preview.
+  const warm = palette.warm();
+  warm.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3)), ghostMat));
+  host.group.add(warm);
 
   function addSpot(spot) {
     const y = spot.pos.y ?? 0;
@@ -108,6 +140,7 @@ export function createForts(ctx, host) {
       spot, pos: new THREE.Vector3(spot.pos.x, y, spot.pos.z), yaw: spot.yaw || 0, type: null, level: 0, hp: 0, maxHp: 0,
       state: 'empty', t: 0, flash: 0, root: new THREE.Group(), base: null, head: null, collider: null, cover: null, open: null, radius: 1.1,
       aim: 0, tilt: 0, kick: 0, cool: 0, look: 0, target: null, swing: 0, swingV: 0, shown: -1, barrel: 0, ghost: null, job: null,
+      neck: null, lean: new THREE.Quaternion(), tip: new THREE.Vector2(), fume: null, spark: 0,
       get alive() { return f.state === 'up' || f.state === 'building'; },
       damage: (n, from) => damage(f, n, from),
       repair: (frac) => repair(f, frac),
@@ -128,23 +161,58 @@ export function createForts(ctx, host) {
     f.base = new Assembly(m.base, palette);
     f.root.add(f.base);
     if (m.head) {
+      // The neck tips with the damaged base; the head turns on it.
+      f.neck = new THREE.Group();
       f.head = new THREE.Group();
-      f.head.position.set(...m.headPivot);
-      f.headAsm = new Assembly(m.head, palette);
+      f.headAsm = new Assembly(m.head, palette, { floor: -m.headPivot[1] });
+      f.neck.add(f.head);
       f.head.add(f.headAsm);
-      f.root.add(f.head);
+      f.root.add(f.neck);
     }
+    // A barricade is pushed over backwards; anything else goes whichever way it was hit from.
+    const way = f.pos.x * 1.7 + f.pos.z * 2.3;
+    f.tip.set(f.type === 'barricade' ? -0.2 : Math.cos(way) * 0.15, f.type === 'barricade' ? 0.02 : Math.sin(way) * 0.15);
     f.aim = f.tilt = f.swing = f.swingV = 0;
   }
   function unmount(f) {
-    f.base?.release(); f.headAsm?.release(); f.head?.removeFromParent();
-    f.base = f.head = f.headAsm = null;
+    f.base?.release(); f.headAsm?.release(); f.neck?.removeFromParent();
+    f.base = f.neck = f.head = f.headAsm = null;
+    quiet(f);
   }
 
   function pose(f, build, dmg, wreck = 0) {
-    f.base?.pose(build, dmg, wreck);
+    // It stands true down to three quarters, then sags further with every blow. A snare lies flat and cannot.
+    const k = f.type === 'snare' ? 0 : Math.min(1, Math.max(0, dmg - 0.2) / 0.7) * (1 - wreck);
+    f.lean.setFromEuler(_e.set(f.tip.x * k, 0, f.tip.y * k));
+    f.base?.pose(build, dmg, wreck, k > 0 ? f.lean : null);
+    if (!f.head) return;
+    f.neck.position.set(...f.m.headPivot).applyQuaternion(f.lean);
+    f.neck.quaternion.copy(f.lean);
     // The head starts once the base stands, so the build reads from the ground up.
-    f.headAsm?.pose(Math.max(0, build * 1.5 - 0.5), dmg, wreck);
+    f.headAsm.pose(Math.max(0, build * 1.5 - 0.5), dmg, wreck);
+  }
+
+  /** Steam leaks from a work below 60 percent; below a third it burns. Both spit sparks. */
+  function fumes(f, dt) {
+    const d = f.hp > 0 ? dmgOf(f) : 1, want = d > 0.68 ? 'fire' : d > 0.4 ? 'steam' : '';
+    _a.set(...VENT[f.type]).applyQuaternion(f.lean);
+    if (d >= 1) _a.set(0, 0.16, 0);
+    f.root.localToWorld(_a);
+    // The effects system empties its pool between waves, so a handle may have passed to someone else.
+    if (f.fume && (!f.fume.used || f.fume.owner !== f || f.fume.kind !== want)) quiet(f);
+    if (want && !f.fume) {
+      const fire = want === 'fire', e = S.vfx.emitter?.(want, { pos: _a, level: fire ? 0.3 : 0.17, radius: fire ? 0.13 : 0.05, rate: fire ? 0.8 : 0.45 });
+      if (e) { e.owner = f; f.fume = e; }
+    }
+    if (!want || (f.spark -= dt) > 0) return;
+    f.spark = (want === 'fire' ? 0.25 : 0.8) + Math.random() * 0.9;
+    S.vfx.ember?.({ pos: _a, count: 5, speed: 2.4 });
+    _b.copy(_a); _b.x += Math.random() * 0.4 - 0.2; _b.y += Math.random() * 0.3 - 0.1; _b.z += Math.random() * 0.4 - 0.2;
+    if (f.type !== 'barricade') arcs.add(_a, _b, 0.006, 0.09);
+  }
+  function quiet(f) {
+    if (f.fume?.owner === f) { f.fume.owner = null; f.fume.release(); }
+    f.fume = null;
   }
 
   function setSolid(f, on) {
@@ -238,20 +306,16 @@ export function createForts(ctx, host) {
   }
 
   function showGhost(f, type) {
-    if (f.ghost?.kind === type) { f.ghost.visible = true; return; }
-    hideGhost(f, true);
+    if (f.ghost?.kind === type) return;
+    hideGhost(f);
     const m = model(type, 1), g = new THREE.Group();
-    const flat = () => ghostMat;
-    g.add(new Assembly(m.base, flat, { live: false, shadow: false }));
-    if (m.head) { const h = new Assembly(m.head, flat, { live: false, shadow: false }); h.position.set(...m.headPivot); g.add(h); }
+    g.add(new THREE.LineSegments(outline(m.base, type), ghostMat));
+    if (m.head) { const h = new THREE.LineSegments(outline(m.head, `${type}Head`), ghostMat); h.position.set(...m.headPivot); g.add(h); }
     g.kind = type;
     f.ghost = g;
     f.root.add(g);
   }
-  function hideGhost(f, drop = true) {
-    if (!f.ghost) return;
-    if (drop) { f.ghost.children.forEach((c) => c.layers_.forEach((L) => L.g.dispose())); f.ghost.removeFromParent(); f.ghost = null; } else f.ghost.visible = false;
-  }
+  function hideGhost(f) { f.ghost?.removeFromParent(); f.ghost = null; }
 
   /** Point on the enemy to shoot at. */
   const chest = (e, out) => out.copy(foePos(e)).setY(foePos(e).y + (e.height ? e.height * 0.6 : { shard: 0.5, bellows: 1.4, lantern: 0, saint: 2.6 }[e.type] ?? 1.1));
@@ -291,8 +355,10 @@ export function createForts(ctx, host) {
       ready = Math.abs(err) < 0.09;
     } else {
       // Idle sweep.
-      f.aim = damp(f.aim, Math.sin(ctx.time.t * 0.5 + f.pos.x) * 0.7, 1.2, dt);
-      f.tilt = damp(f.tilt, 0, 2, dt);
+      const hurt = dmgOf(f) > 0.68;
+      f.aim = damp(f.aim, Math.sin(ctx.time.t * 0.5 + f.pos.x) * (hurt ? 0.25 : 0.7), 1.2, dt);
+      // A failing turret cannot hold its barrels up between shots.
+      f.tilt = damp(f.tilt, hurt ? -0.34 : 0, 2, dt);
     }
     f.kick = damp(f.kick, 0, 16, dt);
     f.head.rotation.set(-f.tilt, f.aim, 0, 'YXZ');
@@ -419,7 +485,8 @@ export function createForts(ctx, host) {
   }
 
   return {
-    slots, solid, addSpot, build, upgrade, damage, repair, showGhost, hideGhost, pose, stat,
+    slots, solid, addSpot, build, upgrade, damage, repair, showGhost, hideGhost, pose, fumes, stat,
+    arcsTick: (dt) => arcs.update(dt),
     /** Sky-to-ground lightning for the squall. */
     bolt(from, to) { for (let k = 0; k < 4; k++) arcs.add(from, to, 0.12, 0.3); },
     get standing() { return slots.filter((f) => f.alive); },
@@ -464,13 +531,15 @@ export function createForts(ctx, host) {
         } else if (f.state === 'wreck') {
           f.t += dt;
           pose(f, 1, 1, Math.min(1, f.t / WRECK_TIME));
+          if (f.head) { f.head.rotation.x = damp(f.head.rotation.x, 0, 9, dt); f.headAsm.position.z = 0; }
+          if (f.t < 3.5) fumes(f, dt); else quiet(f);
           // Wreckage sinks out of sight, then the plate is free again.
-          if (f.t > 5) f.base.position.y = -(f.t - 5) * 0.35;
-          if (f.head && f.t > 0.2) f.head.position.y = damp(f.head.position.y, f.t > 5 ? -0.6 : 0.12, 7, dt);
+          if (f.t > 5) { f.base.position.y = -(f.t - 5) * 0.35; if (f.neck) f.neck.position.y = f.m.headPivot[1] + f.base.position.y; }
           if (f.t > 6.5) { unmount(f); f.state = 'empty'; f.type = null; f.level = 0; }
         } else if (f.state === 'up') {
-          const d = Math.round(dmgOf(f) * 50) / 50;
+          const d = Math.round(dmgOf(f) * 20) / 20;
           if (d !== f.shown) { f.shown = d; pose(f, 1, d); }
+          fumes(f, dt);
           TICK[f.type]?.(f, dt, foes);
         }
         if (f.flash > 0) {
@@ -486,7 +555,7 @@ export function createForts(ctx, host) {
       this.reset();
       slots.forEach((f) => { f.pad.release(); f.root.removeFromParent(); });
       slots.length = 0;
-      arcs.dispose(); ghostMat.dispose();
+      arcs.dispose(); ghostMat.dispose(); outlines.forEach((g) => g.dispose()); warm.removeFromParent();
     },
   };
 }

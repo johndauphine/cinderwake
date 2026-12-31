@@ -24,7 +24,7 @@ export function createMover(ctx, anim) {
   const body = { pos: new V(), radius: 0.38, height: 1.9, stepHeight: 0.35, mass: 140, solid: true, grounded: true, stepOffset: 0 };
   const vel = new V(), wish = new V(), fwd = new V(), right = new V(), v = new V(), v2 = new V(), dir = new V(), start = new V(), goal = new V();
   const m = {
-    body, vel, state: 'free', t: 0, facing: 0, running: false, cover: null, aiming: false, blind: false, turning: false, low: 0, lean: 0, coverSide: 1, fall: 0, slow: 1,
+    body, vel, state: 'free', t: 0, facing: 0, running: false, cover: null, aiming: false, blind: false, turning: false, low: 0, lean: 0, coverSide: 1, fall: 0, slow: 1, plant: null,
   };
   let leave = 0, struck = false, out = 0, runT = 0, buffered = 0;
   const live = () => S.physics && !S.physics.stub && S.physics.moveCapsule;
@@ -133,7 +133,7 @@ export function createMover(ctx, anim) {
     m.lean = end * out * (c.along.x * Math.cos(m.facing) - c.along.z * Math.sin(m.facing));
     m.low = c.high || aim ? 0 : 1;
     const wall = Math.atan2(c.along.x * m.coverSide, c.along.z * m.coverSide), inward = Math.atan2(-c.normal.x, -c.normal.z);
-    if (aim || m.blind) turn(i.yaw, 15, dt); else turn(wall + wrap(inward - wall) * 0.3, 11, dt);
+    if (aim || m.blind) turn(i.yaw, 15, dt); else turn(wall + wrap(inward - wall) * (c.high ? -0.35 : 0.3), 11, dt);
   }
 
   // ---------------------------------------------------------------- vault and roll
@@ -160,6 +160,11 @@ export function createMover(ctx, anim) {
     if (!to) return false;
     dir.copy(m.cover.normal).negate();
     start.copy(body.pos); goal.copy(to);
+    // The left hand goes on the coping, a little ahead of the wall face.
+    m.plant = null;
+    v.copy(body.pos).addScaledVector(dir, TUNE.stand + 0.16); v.x += dir.z * 0.22; v.z -= dir.x * 0.22; v.y += 1.7;
+    const top = live() ? S.physics.raycast(v, DOWN, 1.5, 1, null, hit) : null;
+    if (top) m.plant = top.point.clone();
     exit(true);
     m.state = 'vault'; m.t = 0;
     anim.play('vault', { dur: TUNE.vault.time, blend: 0.1, gun: 'tuck', left: false });

@@ -4,7 +4,7 @@
  * Each weapon has its own figure built from pieces that move outward with spread:
  *   tidebreaker  three open brackets at 90, 210 and 330 degrees around a dot
  *   hullgate     two facing arcs, one per bore, that show the pellet circle at true size
- *   longshore    a hanging plumb line with range notches; it hardly spreads
+ *   deepline     a hanging plumb line with range notches; it hardly spreads
  * Hits crack a ring rather than drawing a cross: three short cuts for a hit, a lozenge for a weak point, and a ring of
  * splinters for a kill.
  */
@@ -50,7 +50,7 @@ const FIGURES = {
       return { g, set: (k) => `scale(${(Math.max(16, k) / 20).toFixed(3)})` };
     });
   },
-  longshore(s) {
+  deepline(s) {
     dot(s, 1.4);
     const drop = stroke(s, 'M0 7L0 46M-5 16L5 16M-3.500 27L3.500 27M-2.500 37L2.500 37');
     return [{ g: drop, set: () => 'none' }, ...[-1, 1].map((d) => {
@@ -81,7 +81,9 @@ export function createReticle(centre) {
 
   const arcs = Array.from({ length: 6 }, () => {
     const h = el('div', 'dmg', centre);
-    h.innerHTML = '<svg viewBox="-120 -120 240 240"><path d="M-34 -100.500Q0 -113 34 -100.500L26 -95.500Q0 -104.500 -26 -95.500zM-9 -112L0 -120L9 -112L0 -109z"/></svg>';
+    // Ember on a dark backing with a pale line along its spine, so it reads over fire, fog and shadow.
+    const d = 'M-34 -100.500Q0 -113 34 -100.500L26 -93.500Q0 -102.500 -26 -93.500zM-11 -111L0 -125L11 -111L0 -108z';
+    h.innerHTML = `<svg viewBox="-120 -120 240 240"><path class="u" d="${d}"/><path d="${d}"/><path class="c" d="M-26 -98.500Q0 -107.500 26 -98.500"/></svg>`;
     return { h, life: 0, yaw: 0 };
   });
   let spread = 0, last = '';

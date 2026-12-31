@@ -4,7 +4,8 @@
  *   overview                      every type at every level
  *   barricade turret snare bell mender
  *                                 levels 1 to 3 side by side; add &back=1 to see them from behind
- *   <type>-damage                 level 3 at 100, 55, 20 percent and wrecked; &level=1..3 to change
+ *   <type>-damage                 level 3 at 100, 55, 20 percent and wrecked; &level=1..3 to change, &with=vfx for smoke
+ *   <type>-ghost                  the preview shown before a work is bought
  *   <type>-build                  level 3 caught at 25, 50, 75 and 100 percent of the build
  *   press, press-back             the Press; __TEST.stamp() plays a stroke
  *   sim                           table of a simulated 25-wave run, also in __TEST.sim (needs no scene)
@@ -46,14 +47,19 @@ export async function lab(ctx, horde) {
   } else if (FORT_TYPES.includes(type)) {
     const wide = type === 'barricade' ? 3.1 : 2.3;
     if (mode === 'damage') {
-      [1, 0.45, 0.2, 0].forEach((hp, i) => {
+      const set = [1, 0.55, 0.2, 0].map((hp, i) => {
         const f = spot((i - 1.5) * wide, 0, 0);
         forts.force(f, type, level, Math.max(hp, 0.001));
-        if (!hp) forts.pose(f, 1, 1, 1);
-        if (!hp && f.head) f.head.position.y = 0.12;
+        if (!hp) { forts.pose(f, 1, 1, 1); f.hp = 0; }
         f.state = 'bench';
+        return f;
       });
       look([1.6, 2.5, wide * 3.4], [0, 0.65, 0]);
+      tick = (dt) => { set.forEach((f) => forts.fumes(f, dt)); forts.arcsTick(dt); };
+    } else if (mode === 'ghost') {
+      const f = spot(0, 0, 0.35);
+      forts.showGhost(f, type);
+      look([1.2, 1.9, wide * 2], [0, 0.72, 0], 34);
     } else if (mode === 'build') {
       [0.25, 0.5, 0.75, 1].forEach((k, i) => {
         const f = spot((i - 1.5) * wide, 0, 0);

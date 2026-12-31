@@ -2,9 +2,9 @@
  * Weapons bench: lab.html?sys=weapons   (add &with=physics,vfx for the range)
  *
  * ?view=   right | left | shoulder | macro | rear | front | top | under | lineup | range
- * ?gun=    tidebreaker (default) | hullgate | longshore | flask | harpoon
+ * ?gun=    tidebreaker (default) | hullgate | deepline | flask | harpoon
  * ?heat=   0..1 holds the heat glow at a level (1 is glowing hot)
- * ?phase=  0..1 holds the vent animation at a point (louvres, flare; 0.6 is the bright pulse)
+ * ?phase=  0..1 holds the vent animation at a point (0.55 is the bright pulse). Add &with=physics,vfx for its steam.
  * ?wedge=  0..1 extends the splitter wedge
  * ?spin=1  slow turntable
  *
@@ -48,11 +48,11 @@ export async function lab(ctx, api) {
       let v = VIEWS[view] || VIEWS.right;
       const small = name === 'flask' ? 0.34 : 1;
       if (view === 'lineup') {
-        add('longshore', 0, 0.42, 0); add('tidebreaker', 0, 0.09, 0); add('hullgate', 0, -0.24, 0); add('flask', 0, -0.2, 0.75);
+        add('deepline', 0, 0.42, 0); add('tidebreaker', 0, 0.09, 0); add('hullgate', 0, -0.24, 0); add('flask', 0, -0.2, 0.75);
         v = { from: [-1.9, 0.12, 0.3], to: [0, 0.1, 0.25], fov: 42 };
       } else add(name, 0, 0, 0);
-      // The Longshore is half as long again, so its profile views step back and centre further forward.
-      const side = (view === 'left' || view === 'right') && name === 'longshore';
+      // The Deepline is half as long again, so its profile views step back and centre further forward.
+      const side = (view === 'left' || view === 'right') && name === 'deepline';
       cam.position.set(...v.from.map((x) => x * (side ? 1.28 : small))).add(stand.position);
       ctx.controls.target.set(...(name === 'flask' ? [0, 0.005, 0] : side ? [0, 0.07, 0.26] : v.to)).add(stand.position);
       cam.fov = v.fov;
@@ -65,8 +65,9 @@ export async function lab(ctx, api) {
       if (bench.trigger) api.fire();
       for (const g of bench.guns) {
         if (bench.phase !== null) api.poseVent(g, bench.phase);
-        if (bench.heat !== null) g.userData.heat.x = bench.heat;
+        if (bench.heat !== null) api.poseHeat(g, bench.heat);
         if (bench.wedge !== null) api.poseWedge(g, bench.wedge);
+        if (g.name === 'flask') g.userData.heat.w += dt * 0.03;
         if (bench.spin) g.rotation.y += dt * 0.5;
       }
     },

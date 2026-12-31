@@ -25,8 +25,10 @@ const A0 = -2.36, A1 = 2.36, angle = (v) => A0 + (A1 - A0) * v;
  * into the scale that the needle passes through, so the timing is read off the same instrument.
  */
 export function createDial(parent) {
-  const root = el('div', 'dial', parent), c = canvas(root, '', 5.6);
-  const needle = el('div', 'needle', root, '<i></i>'), flash = el('div', 'flash', root), key = el('div', 'cue', root);
+  const root = el('div', 'dial', parent);
+  el('div', 'back', root);
+  const face = el('div', 'faces', root), c = canvas(face, '', 5.8);
+  const needle = el('div', 'needle', face, '<i></i>'), flash = el('div', 'flash', root), cue = el('div', 'cue', root), key = el('b', '', cue);
   let px = 0, shown = '';
   return {
     root,
@@ -35,20 +37,22 @@ export function createDial(parent) {
       flash.style.borderColor = kind === 'clean' ? HOT : EMBER;
       play(flash, [{ opacity: calm ? 0.5 : 1, transform: 'scale(1)' }, { opacity: 0, transform: `scale(${kind === 'clean' ? 1.45 : 0.85})` }], { duration: 420 });
     },
-    update(st, usingPad) {
+    /** @param hidden true while something else needs the space */
+    update(st, usingPad, hidden = false) {
+      setOpacity(root, hidden ? 0 : 1);
       const v = st.vent, pos = v ? v.from * (1 - v.t) : st.heat;
       const inside = v && !v.missed && v.t >= v.a && v.t <= v.b;
       setTransform(needle, `rotate(${angle(pos).toFixed(3)}rad)`);
-      setOpacity(root, v || st.heat > 0.02 || st.boost > 0 ? 1 : 0.42);
+      // At rest the linework dims, but the dark backing stays, so the dial can always be found.
+      setOpacity(face, v || st.heat > 0.02 || st.boost > 0 ? 1 : 0.72);
       setText(key, usingPad ? 'RB' : 'R');
       // Prompt to vent when hot, and again inside the window.
-      setOpacity(key, inside ? 1 : !v && st.heat > 0.72 ? 0.9 : 0);
+      setOpacity(cue, inside ? 1 : !v && st.heat > 0.72 ? 0.9 : 0);
       const sig = `${Math.round(st.heat * 120)}|${v ? `${v.a}${v.b}${v.from.toFixed(2)}${v.missed}${inside}` : ''}|${Math.round(st.boost * 40)}|${px}`;
       if (sig === shown) return;
       shown = sig;
       const g = c.g;
       c.fit(px); c.clear();
-      disc(g, 2.55);
       ticks(g, 2.4, 30, A0, A1, 0.2, 0.36, 5);
       // Red-line sector: the last fifth of the scale.
       arc(g, 2.4, angle(0.8), A1, 0.1, EMBER);
@@ -78,10 +82,12 @@ export function createDial(parent) {
 }
 
 const H0 = -1.95, H1 = 1.95;
-/** Suit pressure. Nearly transparent at full, solid when hurt. */
+/** Suit pressure. Its linework is quiet at full and bright when hurt; the backing never fades. */
 export function createPressure(parent) {
-  const root = el('div', 'hp', parent), c = canvas(root, '', 8);
-  const needle = el('div', 'needle', root, '<i></i>'), n = el('div', 'num', root);
+  const root = el('div', 'hp', parent);
+  el('div', 'back', root);
+  const face = el('div', 'faces', root), c = canvas(face, '', 9);
+  const needle = el('div', 'needle', face, '<i></i>'), n = el('b', '', el('div', 'num', root));
   let px = 0, sig = '', shown = 1, last = 1, awake = 0;
   return {
     root,
@@ -92,18 +98,17 @@ export function createPressure(parent) {
       shown += (st.hp - shown) * (1 - Math.exp(-9 * dt));
       if (Math.abs(st.hp - shown) < 0.002) shown = st.hp;
       setTransform(needle, `rotate(${(H0 + (H1 - H0) * shown).toFixed(3)}rad)`);
-      setOpacity(root, st.hp > 0.98 && awake <= 0 ? 0.4 : 1);
+      setOpacity(face, st.hp > 0.98 && awake <= 0 ? 0.72 : 1);
       setText(n, `${Math.round(st.hp * 100)}`);
       const s = `${st.hp < 0.3}|${Math.round(shown * 60)}|${px}`;
       if (s === sig) return;
       sig = s;
       const g = c.g;
       c.fit(px); c.clear();
-      disc(g, 3.7);
-      ticks(g, 3.5, 40, H0, H1, 0.24, 0.48, 5);
+      ticks(g, 3.95, 40, H0, H1, 0.28, 0.54, 5);
       const low = H0 + (H1 - H0) * 0.3;
-      arc(g, 3.5, H0, low, 0.12, EMBER);
-      if (shown > 0) arc(g, 2.72, H0, H0 + (H1 - H0) * shown, 0.24, st.hp < 0.3 ? EMBER : '#a9c9b4');
+      arc(g, 3.95, H0, low, 0.14, EMBER);
+      if (shown > 0) arc(g, 3.05, H0, H0 + (H1 - H0) * shown, 0.32, st.hp < 0.3 ? EMBER : '#b6d8c2');
       g.fillStyle = INK; g.beginPath(); g.arc(0, 0, 0.2, 0, TAU); g.fill();
     },
   };
@@ -111,7 +116,7 @@ export function createPressure(parent) {
 
 /** Wave plate: a ring with one notch per enemy still to come, up to sixty. */
 export function createWavePlate(parent) {
-  const root = el('div', 'wave', parent), face = el('div', 'face', root), c = canvas(face, '', 5.4), n = el('div', 'n', face);
+  const root = el('div', 'wave', parent), face = el('div', 'face', root), c = canvas(face, '', 6), n = el('div', 'n', face);
   const t = el('div', 't', root), a = el('b', '', t), b = el('span', '', t);
   let px = 0, sig = '';
   return {
@@ -127,6 +132,7 @@ export function createWavePlate(parent) {
       sig = s;
       const g = c.g, total = Math.min(60, Math.max(1, st.total)), k = fight ? st.remaining / Math.max(1, st.total) : st.phase === 'clear' ? 0 : 1;
       c.fit(px); c.clear();
+      g.scale(1.1, 1.1);
       disc(g, 2.62);
       for (let i = 0; i < total; i++) {
         const q = (i / total) * TAU, x = Math.sin(q), y = -Math.cos(q), on = i < Math.ceil(k * total);
@@ -146,12 +152,12 @@ export function createWavePlate(parent) {
   };
 }
 
-/** Build-phase clock at the top centre. */
+/** Build-phase clock at the top centre, with what to do next written under it. */
 export function createClock(parent, span = 30) {
   const root = el('div', 'clock', parent), face = el('div', 'face', root), c = canvas(face, '', 5.6), n = el('div', 'n', face), t = el('div', 't', root);
   let px = 0, sig = '';
   return {
-    root, label: t,
+    root, task: el('b', '', t), how: el('span', '', t), go: el('span', 'go', t),
     scale(p) { px = p; sig = ''; },
     update(st) {
       const on = st.phase === 'build';

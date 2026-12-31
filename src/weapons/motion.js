@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { openAt } from './heat.js';
 
-const SWING = { tidebreaker: 1.15, hullgate: 1.25, longshore: 0.95 };
+const SWING = { tidebreaker: 1.15, hullgate: 1.25, deepline: 0.95 };
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
@@ -19,6 +19,13 @@ export function poseVent(gun, t, open = null) {
     l.rotation.z = sign * swing * o;
     r.rotation.z = -sign * swing * o;
   }
+}
+
+/** Shows a heat level on the gun itself: the glow and, on the Tidebreaker, the quadrant pointer. */
+export function poseHeat(gun, heat, jitter = 0) {
+  const { parts, heat: u } = gun.userData;
+  u.x = heat;
+  if (parts.needle) parts.needle.rotation.z = THREE.MathUtils.lerp(-1.02, 1.02, clamp01(heat)) + jitter;
 }
 
 /** Slides the splitter wedge out on its ram, 0..1. */
@@ -52,7 +59,7 @@ export function createMotion() {
         parts.drum.rotation.x = st.drum;
         const jitter = heat > 0.75 ? Math.sin(st.shot * 90 + heat * 40) * 0.03 * (heat - 0.75) * 4 : 0;
         st.needle += (heat - st.needle) * Math.min(1, dt * 14);
-        parts.needle.rotation.z = THREE.MathUtils.lerp(-2.36, 2.36, clamp01(st.needle)) + jitter;
+        parts.needle.rotation.z = THREE.MathUtils.lerp(-1.02, 1.02, clamp01(st.needle)) + jitter;
         const s = st.strike;
         poseWedge(gun, s < 0.07 ? (s / 0.07) ** 2 : 1 - smooth(0.2, 0.62, s));
       } else if (weapon === 'hullgate') {
@@ -62,7 +69,7 @@ export function createMotion() {
         });
         const turn = smooth(0.18, 0.6, st.shot) * (Math.PI * 2) / 5;
         parts.wheel.rotation.x = -turn - st.open * 1.8;
-      } else if (weapon === 'longshore') {
+      } else if (weapon === 'deepline') {
         const u = clamp01(st.shot / interval), b = parts.bolt, hp = parts.harpoon;
         b.position.z = b.userData.rest.z - 0.055 * (smooth(0.12, 0.28, u) - smooth(0.72, 0.86, u));
         b.rotation.z = -0.9 * (smooth(0.05, 0.12, u) - smooth(0.88, 0.96, u));

@@ -28,7 +28,8 @@ export async function create(ctx) {
   const anim = createAnimator(ctx, rig, clips), mover = createMover(ctx, anim), cam = createCamera(ctx);
 
   const draw = new V(), throwPoint = new V(), v = new V(), v2 = new V();
-  let yaw = 0, pitch = 0, hp = HEALTH.max, calm = 99, fireT = 0, heat = 0, armed = null, wet = 0;
+  const spare = [];
+  let flask = null, yaw = 0, pitch = 0, hp = HEALTH.max, calm = 99, fireT = 0, heat = 0, armed = null, wet = 0;
   const idle = { x: 0, y: 0 }, held = { down: () => false, pressed: () => false, move: idle, look: idle };
 
   const pose = {
@@ -62,6 +63,22 @@ export async function create(ctx) {
     if (!armed) { w.attach?.(rig.socket); if (!w.attach) rig.socket.add(w.current.object); }
     armed = w.current.object;
     armed.position.set(0, 0, 0); armed.quaternion.identity(); armed.scale.setScalar(1);
+    // The flask she is about to throw, stood in her left palm.
+    if (!flask && w.build) {
+      flask = w.build('flask');
+      const f = rig.rest.handL.clone().sub(rig.rest.lowerArmL).normalize();
+      flask.position.copy(f).multiplyScalar(0.085).add(v.set(-0.045, -0.01, 0.01));
+      rig.bones.handL.add(flask);
+    }
+    if (flask) flask.visible = anim.holding;
+    // The ones still on her belt.
+    if (!spare.length && w.build) for (const at of rig.mounts) {
+      const o = w.build('flask', { lod: 1, own: false });
+      at.decompose(o.position, o.quaternion, o.scale);
+      o.position.sub(rig.rest.flask);
+      rig.bones.flask.add(o); spare.push(o);
+    }
+    spare.forEach((o, i) => { o.visible = (w.flasks ?? 2) - (anim.holding ? 1 : 0) > i; });
   }
 
   events.on('weapon:swap', (p) => {
@@ -180,13 +197,15 @@ export async function create(ctx) {
         draw.copy(b.pos); draw.y += b.stepOffset || 0;
         pose.facing = mover.facing; pose.grounded = b.grounded || mover.state === 'vault'; pose.fall = mover.fall;
         pose.aimYaw = yaw; pose.aimPitch = pitch; pose.aim = mover.aiming; pose.firing = fireT > 0 && !mover.blind; pose.run = mover.running;
-        pose.low = mover.low; pose.cover = mover.cover; pose.coverSide = mover.coverSide; pose.blind = mover.blind; pose.lean = mover.lean;
+        pose.low = mover.low; pose.cover = mover.cover; pose.coverSide = mover.coverSide; pose.plant = mover.plant; pose.blind = mover.blind; pose.lean = mover.lean;
         pose.vent = S.weapons?.ventPhase || 0; pose.trigger = S.input?.down?.('fire') && api.canFire ? 1 : 0;
         pose.weapon = armed;
         anim.update(dt, pose);
         const c = mover.cover;
-        const frame = hp <= 0 ? 'down' : mover.running ? 'run' : c ? (mover.aiming ? (c.high ? 'aim' : 'lowAim') : c.high ? 'high' : 'low') : mover.aiming ? 'aim' : 'walk';
-        cam.update(dt, { pos: draw, yaw, pitch, frame, phase: anim.phase, fovScale: api.fov / 62 });
+        const frame = hp <= 0 ? 'down' : mover.running ? 'run' : c ? (mover.aiming ? (c.high ? 'aim' : 'lowAim') : c.high ? 'high' : Math.sin(yaw) * c.normal.x + Math.cos(yaw) * c.normal.z > 0.3 ? 'over' : 'low') : mover.aiming ? 'aim' : 'walk';
+        const engaged = mover.aiming || pose.firing || mover.blind;
+        if (engaged && cam.turn) yaw = wrap(yaw + cam.claim());
+        cam.update(dt, { pos: draw, yaw, pitch, frame, engaged, phase: anim.phase, fovScale: api.fov / 62 });
         if (cam.enabled) rig.setFade(cam.fade);
       }
       throwPoint.setFromMatrixPosition(rig.bones.handL.matrixWorld);

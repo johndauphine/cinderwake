@@ -191,20 +191,28 @@ const at = (geo, pos, rot, scale) => {
  *   step             0 to 1, when it lands during the build animation
  *   from             offset it flies in from (default: drops from above)
  *   breaks           damage fraction (0 to 1) at which it comes loose; omit for parts that hold until the end
+ *   shows            damage fraction at which a piece of litter or a crack appears; it is hidden before that
+ *   grain            true for timber: the texture's grain follows the part's length along x
  *   wear             0 to 1 edge wear, tint multiplier `tint` [r, g, b]
+ *
+ * `turns` marks a model whose group rotates in play. Its broken parts vanish, because debris must not turn with it.
  */
 export class Blueprint {
-  constructor(name) { this.name = name; this.parts = []; }
+  constructor(name, { turns = false } = {}) { this.name = name; this.turns = turns; this.parts = []; }
 
   add(mat, geo, o = {}) {
     const g = at(Array.isArray(geo) ? mergeGeometries(geo) : geo, o.at, o.rot, o.scale);
-    this.parts.push({ mat, geo: g, step: o.step ?? 0.3, from: o.from || [0, 0.7, 0], breaks: o.breaks ?? 2, wear: o.wear ?? 0.7, tint: o.tint || [1, 1, 1] });
+    this.parts.push({
+      mat, geo: g, step: o.step ?? 0.3, from: o.from || [0, 0.7, 0], breaks: o.breaks ?? 2, shows: o.shows || 0, turns: this.turns,
+      wear: o.wear ?? 0.7, tint: o.tint || [1, 1, 1], grain: !!o.grain,
+    });
     return this;
   }
 
-  /** A row of fasteners merged into one part. `list` holds [x, y, z] and all share `rot`. */
+  /** A row of fasteners at the points in `list`, all turned by `rot`. Each is a part of its own, so each falls alone. */
   bolts(mat, list, rot, o = {}, make = rivet, r = 0.018) {
-    return this.add(mat, list.map((p) => at(make(r), p, rot)), { step: 0.75, from: [0, 0.12, 0.25], ...o });
+    for (const p of list) this.add(mat, make(r), { step: 0.75, from: [0, 0.12, 0.25], ...o, at: p, rot });
+    return this;
   }
 
   compile() {
@@ -218,7 +226,8 @@ export class Blueprint {
         finish(p);
         const count = p.geo.attributes.position.count;
         p.geo.computeBoundingBox();
-        ranges.push({ start, count, i, pivot: p.geo.boundingBox.getCenter(new THREE.Vector3()), low: p.geo.boundingBox.min.y, ...p, geo: undefined });
+        const bb = p.geo.boundingBox, size = bb.getSize(new THREE.Vector3());
+        ranges.push({ start, count, i, pivot: bb.getCenter(new THREE.Vector3()), size, foot: bb.max.y < 0.09, small: size.length() < 0.16, rest: null, ...p, geo: undefined });
         start += count;
       }
       out.push({ mat, geo: mergeGeometries(list.map(([p]) => p.geo)), ranges });
@@ -236,7 +245,9 @@ function finish(p) {
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
     const ax = Math.abs(nor.getX(i)), ay = Math.abs(nor.getY(i)), az = Math.abs(nor.getZ(i));
-    if (ay >= ax && ay >= az) uv.setXY(i, x, z); else if (ax >= az) uv.setXY(i, z, y); else uv.setXY(i, x, y);
+    // Timber is drawn out along the board, so its char checks read as long splits in the grain.
+    if (p.grain) uv.setXY(i, ay >= ax && ay >= az ? z : y, (ax > ay && ax > az ? z : x) * 0.3 + p.tint[0] * 3);
+    else if (ay >= ax && ay >= az) uv.setXY(i, x, z); else if (ax >= az) uv.setXY(i, z, y); else uv.setXY(i, x, y);
     const macro = 0.78 + 0.34 * vnoise(x * 2.3 + 9, y * 2.3, z * 2.3);
     const damp = 0.62 + 0.38 * Math.min(1, Math.max(0, y) / 0.35);
     const under = nor.getY(i) < -0.4 ? 0.7 : 1;
@@ -251,63 +262,112 @@ function finish(p) {
 }
 
 const ease = (t) => { const u = 1 - t; return 1 - u * u * u; };
+const sat = (v) => Math.min(1, Math.max(0, v));
+const UP = new THREE.Vector3(0, 1, 0);
+const _r = new THREE.Quaternion(), _hinge = new THREE.Vector3();
 
-/** A posed copy of a compiled blueprint. */
+/** How a dropped part lies: the turn that makes it flattest, and the height of its centre above the floor then. */
+function restOf(P, R) {
+  if (R.rest) return R.rest;
+  const step = Math.max(1, Math.floor(R.count / 48));
+  const span = (q, stride) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = R.start; i < R.start + R.count; i += stride) {
+      const y = _v.set(P[i * 3] - R.pivot.x, P[i * 3 + 1] - R.pivot.y, P[i * 3 + 2] - R.pivot.z).applyQuaternion(q).y;
+      if (y < lo) lo = y; if (y > hi) hi = y;
+    }
+    return [lo, hi];
+  };
+  const best = new THREE.Quaternion(), q = new THREE.Quaternion();
+  let flat = Infinity;
+  for (let a = 0; a < 12; a++) for (let c = 0; c < 12; c++) {
+    q.setFromEuler(_e.set((a * Math.PI) / 12, 0, (c * Math.PI) / 12));
+    const [lo, hi] = span(q, step);
+    if (hi - lo < flat - 1e-4) { flat = hi - lo; best.copy(q); }
+  }
+  // A few long pieces end up propped on the heap, with one end on the floor.
+  if (R.size.length() > 0.45 && hash(R.i, 3, 4) > 0.6) best.premultiply(q.setFromEuler(_e.set(0.16, 0, 0.2)));
+  return (R.rest = { q: best, y: -span(best, 1)[0] });
+}
+
+/** A posed copy of a compiled blueprint. `floor` is the height of the ground in this group's own space. */
 export class Assembly extends THREE.Group {
-  constructor(compiled, materials, { live = true, shadow = true } = {}) {
+  constructor(compiled, materials, { live = true, shadow = true, floor = 0 } = {}) {
     super();
+    this.floor = floor;
+    this.scar = 0;
     this.layers_ = compiled.map(({ mat, geo, ranges }) => {
       const g = new THREE.BufferGeometry();
       for (const k of ['uv', 'color']) g.setAttribute(k, geo.attributes[k]);
       // Only position and normal change per instance; the rest is shared with the template.
       for (const k of ['position', 'normal']) g.setAttribute(k, live ? geo.attributes[k].clone() : geo.attributes[k]);
+      // How burnt and battered it is, read by the material patch in createPalette.
+      if (live) g.setAttribute('scar', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count), 1));
       g.boundingSphere = (geo.boundingSphere || (geo.computeBoundingSphere(), geo.boundingSphere)).clone();
       g.boundingSphere.radius += live ? 1.2 : 0;
       const mesh = new THREE.Mesh(g, materials(mat));
       mesh.castShadow = shadow && mat !== 'hot' && mat !== 'glass';
       mesh.receiveShadow = true;
       this.add(mesh);
-      return { mesh, g, base: geo, ranges, pose: ranges.map(() => -1) };
+      return { mesh, g, base: geo, ranges, lit: mat === 'hot' || mat === 'glass', pose: ranges.map(() => -1) };
     });
   }
 
   /**
    * @param build  0 to 1 assembly progress
-   * @param damage 0 to 1; parts whose `breaks` is passed buckle outward and hang
+   * @param damage 0 to 1; a part swings from one corner once its `breaks` is passed, and drops off a quarter later
    * @param wreck  0 to 1 collapse to the floor
+   * @param lean   quaternion that tips the whole work about its foot, or null
    */
-  pose(build, damage = 0, wreck = 0) {
+  pose(build, damage = 0, wreck = 0, lean = null) {
+    const scar = wreck > 0 ? 1 : Math.round(damage * 20) / 20;
+    if (scar !== this.scar) {
+      this.scar = scar;
+      for (const L of this.layers_) if (L.g.attributes.scar) { L.g.attributes.scar.array.fill(scar); L.g.attributes.scar.needsUpdate = true; }
+    }
     for (const L of this.layers_) {
+      // Lamps and hot tips go out with the wreck.
+      if (L.lit) L.mesh.visible = wreck <= 0;
       let dirty = false;
       for (let r = 0; r < L.ranges.length; r++) {
         const R = L.ranges[r];
-        const t = Math.min(1, Math.max(0, (build * 1.35 - R.step) / 0.35));
-        const loose = Math.min(1, Math.max(0, (damage - R.breaks) / 0.08));
-        const key = t + loose * 10 + wreck * 100;
+        const t = R.shows ? (damage >= R.shows && !(R.turns && wreck > 0) ? 1 : 0) : sat((build * 1.35 - R.step) / 0.35);
+        const loose = sat((damage - R.breaks) / 0.08), drop = R.small ? loose : sat((damage - R.breaks - 0.25) / 0.08);
+        const key = t + loose * 7 + drop * 50 + wreck * 400 + (lean ? scar * 60000 : 0);
         if (L.pose[r] === key) continue;
         L.pose[r] = key;
         dirty = true;
-        this.#write(L, R, t, loose, wreck);
+        this.#write(L, R, t, loose, drop, R.shows ? 0 : wreck, lean);
       }
       if (dirty) { L.g.attributes.position.needsUpdate = true; L.g.attributes.normal.needsUpdate = true; }
     }
   }
 
-  #write(L, R, t, loose, wreck) {
+  #write(L, R, t, loose, drop, wreck, lean) {
     const src = L.base.attributes, dst = L.g.attributes, k = 1 - ease(t);
-    const a = hash(R.i, 1, 2) - 0.5, b = hash(R.i, 5, 3) - 0.5, c = hash(R.i, 7, 9) - 0.5;
-    const out = Math.atan2(R.pivot.z, R.pivot.x) || a * 6;
-    // Buckled parts lean out and sag; wrecked ones fall to the floor and spread.
-    const fall = ease(wreck);
-    _pivot.set(
-      R.pivot.x + R.from[0] * k + Math.cos(out) * (0.05 * loose + 0.5 * fall * (0.5 + a)),
-      R.pivot.y + R.from[1] * k - loose * Math.min(0.09, R.low * 0.4) - fall * Math.max(0, R.pivot.y - 0.07 - 0.12 * (b + 0.5)),
-      R.pivot.z + R.from[2] * k + Math.sin(out) * (0.05 * loose + 0.5 * fall * (0.5 + a)));
-    _e.set(a * (0.5 * k + 0.55 * loose + 2.6 * fall), b * (0.6 * k + 0.35 * loose + 2 * fall), c * (0.5 * k + 0.6 * loose + 2.6 * fall));
-    _q.setFromEuler(_e);
-    // Zero scale hides parts that have not arrived yet.
-    const s = t <= 0 ? 0 : Math.min(1, 0.6 + t * 0.8);
     const P = src.position.array, N = src.normal.array, p = dst.position.array, n = dst.normal.array;
+    const a = hash(R.i, 1, 2) - 0.5, b = hash(R.i, 5, 3) - 0.5, c = hash(R.i, 7, 9) - 0.5;
+    _pivot.set(R.pivot.x + R.from[0] * k, R.pivot.y + R.from[1] * k, R.pivot.z + R.from[2] * k);
+    _q.setFromEuler(_e.set(a * 0.5 * k, b * 0.6 * k, c * 0.5 * k));
+    if (loose > 0 && !R.small) {
+      // Swings from one top corner.
+      const side = c < 0 ? -1 : 1;
+      _hinge.set(_pivot.x + side * R.size.x * 0.45, _pivot.y + R.size.y * 0.45, _pivot.z);
+      _r.setFromEuler(_e.set(a * 0.5 * loose, b * 0.3 * loose, side * (0.16 + 0.5 * Math.abs(c)) * loose));
+      _pivot.sub(_hinge).applyQuaternion(_r).add(_hinge);
+      _q.premultiply(_r);
+    }
+    if (lean && !R.foot && !R.shows) { _pivot.applyQuaternion(lean); _q.premultiply(lean); }
+    // Falling: parts let go one after another and speed up on the way down.
+    const w = sat(wreck * 1.4 - 0.4 * (a + 0.5)), down = Math.max(R.turns ? 0 : drop * drop, w * w);
+    if (down > 0) {
+      const rest = restOf(P, R), dir = Math.atan2(R.pivot.z, R.pivot.x) + b * 1.4, far = (R.small ? 0.12 + 0.5 * (a + 0.5) : 0.08 + 0.34 * (a + 0.5)) * Math.sqrt(down);
+      _pivot.x += Math.cos(dir) * far; _pivot.z += Math.sin(dir) * far;
+      _pivot.y += (this.floor + rest.y - _pivot.y) * down;
+      _q.slerp(_r.setFromAxisAngle(UP, b * 5).multiply(rest.q), Math.min(1, down * 1.3));
+    }
+    // Zero scale hides parts that have not arrived yet, and those that broke off a turning head.
+    const s = t <= 0 || (R.turns && drop > 0) ? 0 : Math.min(1, 0.6 + t * 0.8);
     for (let i = R.start, e = R.start + R.count; i < e; i++) {
       const j = i * 3;
       _v.set(P[j] - R.pivot.x, P[j + 1] - R.pivot.y, P[j + 2] - R.pivot.z).multiplyScalar(s).applyQuaternion(_q).add(_pivot);
@@ -323,6 +383,46 @@ export class Assembly extends THREE.Group {
     for (const L of this.layers_) L.g.dispose();
     this.removeFromParent();
   }
+}
+
+/** Fire and claw damage, drawn per pixel over any palette material from the `scar` attribute (0 sound, 1 wrecked). */
+const SCAR_HEAD = /* glsl */`
+varying float vScar; varying vec3 vScarP;
+float scarH(vec3 p) { p = fract(p * 0.3183099 + 0.1) * 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float scarN(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(scarH(i), scarH(i + vec3(1, 0, 0)), f.x), mix(scarH(i + vec3(0, 1, 0)), scarH(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(scarH(i + vec3(0, 0, 1)), scarH(i + vec3(1, 0, 1)), f.x), mix(scarH(i + vec3(0, 1, 1)), scarH(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}`;
+const SCAR_BODY = /* glsl */`
+if (vScar > 0.01) {
+  float fine = scarN(vScarP * 61.0), sn = scarN(vScarP * 3.4) * 0.5 + scarN(vScarP * 11.0) * 0.26 + scarN(vScarP * 31.0) * 0.14 + fine * 0.1;
+  float sx = vScar * 0.66 + 0.1 - sn, soot = smoothstep(0.0, 0.1, sx), rim = smoothstep(-0.028, 0.0, sx) * (1.0 - soot);
+  // Dents: broad hammered hollows, bumped from screen-space slopes.
+  float dent = smoothstep(0.42, 0.75, scarN(vScarP * 8.0 + 5.0)) * smoothstep(0.1, 0.6, vScar) * 0.016;
+  vec3 pX = dFdx(-vViewPosition), pY = dFdy(-vViewPosition), rX = cross(pY, normal), rY = cross(normal, pX);
+  float det = dot(pX, rX) * faceDirection;
+  normal = normalize(abs(det) * normal + sign(det) * (dFdx(dent) * rX + dFdy(dent) * rY));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.07, 0.032, 0.016), rim * 0.65);
+  // Soot darkens what is under it instead of hiding it, and is scratched through here and there.
+  soot *= 1.0 - 0.55 * smoothstep(0.62, 0.8, scarN(vScarP * vec3(9.0, 70.0, 9.0)));
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.07 + vec3(0.0035) * (0.4 + fine), soot);
+  roughnessFactor = mix(roughnessFactor, 0.78 + 0.2 * fine, max(soot, rim * 0.7));
+  metalnessFactor *= 1.0 - 0.45 * soot;
+  // The worst burns still glow along their edge.
+  totalEmissiveRadiance += vec3(1.0, 0.2, 0.03) * rim * smoothstep(0.68, 0.9, vScar) * smoothstep(0.5, 0.7, scarN(vScarP * 5.0 + 9.0)) * 1.6;
+}`;
+function scarred(m) {
+  const prev = m.onBeforeCompile, key = m.customProgramCacheKey();
+  m.onBeforeCompile = function hook(shader, r) {
+    prev?.call(this, shader, r);
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float scar; varying float vScar; varying vec3 vScarP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvScar = scar; vScarP = position;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${SCAR_HEAD}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${SCAR_BODY}`);
+  };
+  m.customProgramCacheKey = () => `horde:${key}`;
+  return m;
 }
 
 /**
@@ -361,9 +461,18 @@ export function createPalette(ctx) {
     }
     m.vertexColors = true;
     m.name = `horde:${key}`;
-    return m;
+    return scarred(m);
   }
   const get = (key) => cache.get(key) || cache.set(key, make(key)).get(key);
+  /** Every palette material on an empty hidden mesh, so all programs compile while the game loads. */
+  get.warm = () => {
+    const g = new THREE.BufferGeometry(), v = new THREE.BufferAttribute(new Float32Array(9), 3), warm = new THREE.Group();
+    for (const k of ['position', 'normal', 'color']) g.setAttribute(k, v);
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
+    for (const k in NAMES) { const m = new THREE.Mesh(g, get(k)); m.receiveShadow = true; warm.add(m); }
+    warm.visible = false;
+    return warm;
+  };
   get.dispose = () => { cache.forEach((m) => m.dispose()); cache.clear(); };
   return get;
 }

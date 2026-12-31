@@ -2,16 +2,16 @@
  * Bench for the interface: lab.html?sys=hud&view=<name>, or __TEST.view(name) to switch without a reload.
  * The backdrop is a busy mid-grey plate, with a bright band and a dark band to test legibility at both ends.
  *
- * Play: idle, aim, hit, weak, kill, hullgate, longshore, flask, hot, vent, window, missed, clean, hurt, critical,
- *       combat, boss, build, spot, fort, press, poor, pad, down, toasts, banner, markers, safe, scores
+ * Play: idle, aim, hit, weak, kill, hullgate, deepline, flask, hot, vent, window, missed, clean, hurt, critical,
+ *       combat, boss, core, build, spot, fort, press, brief, poor, pad, down, toasts, banner, markers, safe, scores
  * Menus: title, pause, settings, controls, credits, perk, over
  */
 import * as THREE from 'three';
 import { PERKS } from '../horde/perks.js';
 import { rulesFor } from '../horde/composer.js';
 
-export const VIEWS = ['idle', 'aim', 'hit', 'weak', 'kill', 'hullgate', 'longshore', 'flask', 'hot', 'vent', 'window', 'missed', 'clean', 'hurt', 'critical',
-  'combat', 'boss', 'build', 'spot', 'fort', 'press', 'poor', 'pad', 'down', 'toasts', 'banner', 'markers', 'safe', 'scores',
+export const VIEWS = ['idle', 'aim', 'hit', 'weak', 'kill', 'hullgate', 'deepline', 'flask', 'hot', 'vent', 'window', 'missed', 'clean', 'hurt', 'critical',
+  'combat', 'boss', 'core', 'build', 'spot', 'fort', 'press', 'brief', 'poor', 'pad', 'down', 'toasts', 'banner', 'markers', 'safe', 'scores',
   'title', 'pause', 'settings', 'controls', 'credits', 'perk', 'over'];
 
 function backdrop() {
@@ -43,7 +43,7 @@ export async function lab(ctx, hud) {
   const perks = PERKS.slice(0, 5);
   const best = { wave: 14, kills: 302, earned: 8410, time: 1922 };
   const base = () => ({
-    phase: 'combat', wave: 7, alloy: 1240, timer: 21.4, remaining: 14, total: 23, rules: rulesFor(7), boss: null, bleed: 0.6,
+    phase: 'combat', wave: 7, alloy: 1240, timer: 21.4, remaining: 14, total: 23, rules: rulesFor(7), boss: null, bleed: 0.6, bleedLeft: 6.4, canBuild: true,
     canSelfRevive: true, forts: [], prompt: { options: [], sel: 0, hold: 0, rev: 0 }, choices: [PERKS[0], PERKS[9], PERKS[13]], rerollCost: 100, best,
     stats: { kills: 118, executions: 9, cleanVents: 23, earned: 3920, downs: 2, built: 7, time: 742 }, perks: { list: perks.map((def) => ({ def })) },
     summary: {
@@ -76,7 +76,7 @@ export async function lab(ctx, hud) {
     weak() { repeat(() => hud.reticle.mark('weak'), 0.2); },
     kill() { repeat(() => hud.reticle.mark('kill'), 0.4); },
     hullgate() { weapons.hud.id = 'hullgate'; weapons.hud.spread = 0.06; },
-    longshore() { weapons.hud.id = 'longshore'; weapons.hud.spread = 0.006; },
+    deepline() { weapons.hud.id = 'deepline'; weapons.hud.spread = 0.006; },
     flask() { weapons.hud.id = 'flask'; },
     hot() { weapons.hud.heat = 0.88; weapons.hud.spread = 0.045; },
     vent() { weapons.hud.vent = { t: 0.2, a: 0.45, b: 0.62 }; weapons.hud.heat = 0.9; },
@@ -87,11 +87,19 @@ export async function lab(ctx, hud) {
     critical() { player.hp = 14; },
     combat() { player.hp = 71; weapons.hud.heat = 0.55; ctx.events.emit('alloy', { amount: 20, why: 'Potter' }); },
     boss() { horde.wave = 10; horde.rules = rulesFor(10); horde.boss = { type: 'saint', hp: 3300, maxHp: 6000, plates: [0, 0.45, 1] }; },
+    core() { SET.boss(); ctx.events.emit('horde:note', { title: 'Break the core plates', text: 'It cannot fall while one is sealed', tone: 'warn' }); },
     build() { horde.phase = 'build'; horde.next = { boss: false }; },
-    spot() { horde.phase = 'build'; horde.prompt = prompt('spot', 'Mounting plate', spots, 1, 0.55); },
+    spot() { horde.phase = 'build'; horde.prompt = prompt('spot', 'Build a defence here', spots, 1, 0.55); },
     fort() { horde.prompt = prompt('fort', 'Rivet Turret, level 2', [{ id: 'repair', label: 'Repair', text: '46% standing', glyph: 'wrench', cost: 140 }, { id: 'upgrade', label: 'Upgrade to level 3', text: 'Fires on the nearest target it can see.', glyph: 'turret', cost: 480 }, { id: 'scrap', label: 'Salvage', text: 'Take it down for half its worth', glyph: 'ingot', cost: -145 }], 0); },
-    press() { horde.phase = 'build'; horde.prompt = prompt('press', 'The Press', [{ id: 'patch', label: 'Re-pressurise suit', text: 'Full pressure', cost: 90 }, { id: 'hone', label: 'Hone rounds II', text: 'All your weapons hit 10% harder', cost: 380 }], 1); },
-    poor() { horde.alloy = 95; SET.spot(); horde.prompt.options[1].afford = false; horde.prompt.hold = 0; },
+    press() {
+      horde.phase = 'build';
+      horde.prompt = prompt('press', 'The Press', [
+        { id: 'patch', label: 'Re-pressurise suit', text: 'Your suit is at full pressure', glyph: 'heart', cost: 90, ok: false }, { id: 'hone', label: 'Hone rounds II', text: 'All your weapons hit 10% harder', glyph: 'rivet', cost: 380 },
+        { id: 'flask', label: 'Ember flasks', text: 'Two flasks', glyph: 'flask', cost: 70 }, { id: 'weld', label: 'Master weld', text: 'All your works back to full', glyph: 'wrench', cost: 1310, afford: false },
+      ], 0);
+    },
+    brief() { player.hp = 40; horde.prompt = { ...prompt('fort', '', [{ id: 'repair', label: 'Repair', text: '46% standing', glyph: 'wrench', cost: 140 }], 0, 0.4), brief: true }; },
+    poor() { horde.alloy = 95; horde.canBuild = false; SET.spot(); horde.prompt.options[1].afford = false; horde.prompt.hold = 0; },
     pad() { input.usingPad = true; weapons.hud.heat = 0.85; SET.spot(); },
     down() { horde.phase = 'down'; player.hp = 0; },
     toasts() { hud.toast({ title: 'Sluice Barricade lost', tone: 'bad' }); hud.toast({ title: 'Surge', text: 'The sea hits the works', tone: 'warn' }); hud.toast({ title: 'Backdraft', text: PERKS[0].text }); },
@@ -121,6 +129,18 @@ export async function lab(ctx, hud) {
     key: (code) => dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true })),
     focused: () => hud.menus.focused?.textContent.slice(0, 60) || null,
     cost: () => hud.cost,
+    /** Every visible text smaller than 22 px at 1080p, or its share of a smaller window. */
+    small() {
+      const least = 22 * Math.min(innerHeight / 1080, 1) - 0.3, out = new Set();
+      const walk = document.createTreeWalker(hud.root, NodeFilter.SHOW_TEXT);
+      for (let t; (t = walk.nextNode());) {
+        const e = t.parentElement;
+        if (!t.data.trim() || e.closest('style,.key,svg') || !e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true })) continue;
+        const px = parseFloat(getComputedStyle(e).fontSize);
+        if (px < least) out.add(`${px.toFixed(1)} ${e.className || e.parentElement.className || e.tagName}: ${t.data.trim().slice(0, 24)}`);
+      }
+      return [...out];
+    },
     /** Every text element that is cut off or leaves the window. */
     clipped() {
       const out = [];

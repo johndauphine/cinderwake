@@ -25,7 +25,7 @@ import { createArsenal } from './arsenal.js';
 import { createBallistics } from './ballistics.js';
 import { createFlasks } from './flasks.js';
 import { createHeat, pulseAt } from './heat.js';
-import { createMotion, poseVent, poseWedge } from './motion.js';
+import { createMotion, poseHeat, poseVent, poseWedge } from './motion.js';
 import { SPECS, ORDER, FLASK, CLEAN, MISS } from './specs.js';
 
 const SWAP_TIME = 0.42;
@@ -82,14 +82,24 @@ export async function create(ctx) {
   flare.frustumCulled = false;
   ctx.scene.add(flare);
 
+  /** A gun held mid-vent by poseVent gets the same steam and flare as a live one, until it is no longer posed. */
+  let posed = null;
+  function pose(object, t, pulse) {
+    if (posed?.object !== object) { if (posed) steam(posed, false); posed = { object, ventNode: object.getObjectByName('vent'), steam: [] }; }
+    posed.pulse = pulse; posed.frame = ctx.time.frame;
+    steam(posed, t > 0.04 && t < 0.9);
+    aimSteam(posed);
+  }
+
   function showFlare() {
-    const p = cur.object.visible ? cur.state.pulse() : 0;
+    if (posed && ctx.time.frame - posed.frame > 2) { steam(posed, false); posed = null; }
+    const p = posed ? posed.pulse : cur.object.visible ? cur.state.pulse() : 0;
     flare.visible = p > 0.02;
     if (!flare.visible) return;
-    worldPos(cur.ventNode, flare.position);
+    worldPos((posed || cur).ventNode, flare.position);
     flare.quaternion.setFromRotationMatrix(ctx.camera.matrixWorld);
-    flare.scale.setScalar(0.2 + 0.3 * p);
-    flare.material.uniforms.uLevel.value = 1.3 * p * p;
+    flare.scale.setScalar(0.16 + 0.2 * p);
+    flare.material.uniforms.uLevel.value = 0.55 * p * p;
   }
 
   /* ---------------------------------------------------------------- spent collars and casings */
@@ -171,6 +181,18 @@ export async function create(ctx) {
     for (let i = 0; i < 2; i++) { const s = S.vfx.emitter('steam', { level: 0.28 }); if (s?.release) gun.steam.push(s); }
   }
 
+  /** One jet out of each side, canted up so it clears the reticle. */
+  function aimSteam(gun) {
+    if (!gun.steam.length) return;
+    worldPos(gun.ventNode, v);
+    worldDir(gun.ventNode, 1, e);
+    gun.steam.forEach((s, i) => {
+      worldDir(gun.ventNode, 0, d).multiplyScalar(i ? -1 : 1);
+      s.pos.copy(v).addScaledVector(d, 0.05);
+      s.dir.copy(d).addScaledVector(e, 1.2).normalize();
+    });
+  }
+
   function vent() {
     if (ctx.time.frame === ventFrame || !api.enabled || swapT > 0) return false;
     ventFrame = ctx.time.frame;
@@ -211,7 +233,8 @@ export async function create(ctx) {
     queue.length = 0;
     flasks.cancel();
     const from = cur;
-    from.object.visible = false;
+    // All of them: a swap cut short by another would leave its first gun showing in the hand.
+    guns.forEach((g) => { g.object.visible = false; });
     last = from.id;
     cur = guns.get(id);
     cur.motion.reset();
@@ -250,15 +273,8 @@ export async function create(ctx) {
     u.x += (h.heat - u.x) * Math.min(1, dt * (h.heat > u.x ? 9 : 5));
     u.y = h.pulse() * 3.6;
     g.motion.update(g.object, dt, h.heat, h.venting ? h.t : 0, trigger, g.interval);
-    if (g.steam.length) {
-      worldPos(g.ventNode, v);
-      g.steam.forEach((s_, i) => {
-        worldDir(g.ventNode, 0, d).multiplyScalar(i ? -1 : 1);
-        s_.pos.copy(v).addScaledVector(d, 0.05);
-        s_.dir.copy(d).addScaledVector(worldDir(g.ventNode, 1, e), 0.8).normalize();
-        s_.on = h.t < 0.9;
-      });
-    }
+    aimSteam(g);
+    for (const s of g.steam) s.on = h.t < 0.9;
   }
 
   const api = {
@@ -279,14 +295,16 @@ export async function create(ctx) {
     get aimTarget() { return ballistics.aim.target; },
     get flasks() { return flasks.count; },
     get cooking() { return flasks.held; },
-    guns, build: arsenal.build, stats: arsenal.stats, poseWedge,
+    guns, build: arsenal.build, stats: arsenal.stats, poseHeat, poseWedge,
     /** Bench and photo use: holds a gun at a point of its vent, with the bright pulse in the middle slot. */
     poseVent(gun, t) {
       const spec = SPECS[gun.userData.weapon];
       if (!spec) return;
       poseVent(gun, t);
-      gun.userData.heat.x = Math.max(0, 1 - t) ** 1.3;
-      gun.userData.heat.y = pulseAt(t, spec.vent.slots[1], 2, spec.vent.half) * 3.6;
+      poseHeat(gun, Math.max(0, 1 - t) ** 1.3);
+      const pulse = pulseAt(t, spec.vent.slots[1], 2, spec.vent.half);
+      gun.userData.heat.y = pulse * 3.6;
+      pose(gun, t, pulse);
     },
     fire, vent, equip,
     swap: () => equip(last),
@@ -304,8 +322,10 @@ export async function create(ctx) {
       queue.length = 0; buffT = 0; swapT = 0;
       flasks.reset();
       ballistics.clear();
+      // A reset is not a swap: it must work in the same frame as one, and leave the next swap free.
+      swapFrame = -9;
       equip(ORDER[0]);
-      swapT = 0;
+      swapT = 0; swapFrame = -9;
     },
 
     update(dt) {

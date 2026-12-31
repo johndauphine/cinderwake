@@ -9,7 +9,7 @@ const num = (...v) => { for (const x of v) if (typeof x === 'number' && Number.i
 
 export function createReader(ctx) {
   const st = {
-    phase: 'menu', wave: 0, remaining: 0, total: 0, alloy: 0, timer: 0, hp: 1, down: 0, revive: true,
+    phase: 'menu', wave: 0, remaining: 0, total: 0, alloy: 0, timer: 0, hp: 1, down: 0, downLeft: 0, revive: true,
     weapon: 'tidebreaker', heat: 0, spread: 0.02, flasks: null, aiming: false, boost: 0,
     vent: null, boss: null, bossHp: 0, cores: [1, 1, 1],
   };
@@ -31,7 +31,7 @@ export function createReader(ctx) {
     const { horde: h, player: p, weapons: w, input } = ctx.systems;
     if (h && !h.stub) {
       st.phase = h.phase; st.wave = h.wave; st.remaining = h.remaining ?? 0; st.total = h.total ?? 0; st.alloy = h.alloy;
-      st.timer = h.timer ?? 0; st.down = h.phase === 'down' ? h.bleed : 0; st.revive = h.canSelfRevive !== false;
+      st.timer = h.timer ?? 0; st.down = h.phase === 'down' ? h.bleed : 0; st.downLeft = st.down ? h.bleedLeft : 0; st.revive = h.canSelfRevive !== false;
       st.boss = h.boss || null;
       if (st.boss) {
         const b = st.boss;

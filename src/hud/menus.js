@@ -1,12 +1,13 @@
 /**
  * Menu screens and the one focus system they share. Mouse, arrow keys or WASD, and stick or d-pad all move the same
- * `cur` item; Enter, Space or the south button activates it; Escape or the east button goes back.
+ * `cur` item; Enter, Space or the south button activates it; Escape or the east button goes back. The strip along the
+ * bottom names those buttons for whichever device was used last.
  *
  * While a screen is open, key and mouse presses are stopped at the window, so a click on a button never also fires
  * the gun. Releases still pass, so nothing stays held.
  */
 import { el, setText, setClass, escapeHtml, play } from './dom.js';
-import { glyph } from './glyphs.js';
+import { stamp } from './glyphs.js';
 import { ROWS } from './settings.js';
 import { loadCredits, licenceName } from './credits.js';
 
@@ -20,10 +21,13 @@ const LOGO = `<svg class="logo" viewBox="0 0 736 147" role="img" aria-label="CIN
 const CONTROLS = [
   ['Move', 'W A S D', 'Left stick'], ['Look', 'Mouse', 'Right stick'], ['Aim', 'Right mouse', 'LT'], ['Fire', 'Left mouse', 'RT'],
   ['Vent heat, then again for a Clean Vent', 'R', 'RB'], ['Cover, roll and vault', 'Space', 'A'], ['Run', 'Left Shift', 'Press left stick'],
-  ['Splitter wedge', 'F or middle mouse', 'B'], ['Use: tap to change, hold to buy', 'E', 'X'], ['Throw ember flask', 'G', 'LB'],
-  ['Swap weapon', 'Q, or 1 2 3', 'Y, or d-pad'], ['Swap shoulder', 'V', 'Press right stick'], ['Crouch', 'C', ''],
-  ['Start the wave early', 'Enter', ''], ['Run record', 'Tab', 'View'], ['Pause', 'Esc', 'Menu'],
+  ['Splitter wedge', 'F|middle mouse', 'B'], ['Build, buy or repair (hold)', 'E', 'X'], ['Previous and next in a list', 'Z X|mouse wheel', 'D-pad left, right'],
+  ['Throw ember flask', 'G', 'LB'], ['Swap weapon', 'Q|1 2 3', 'Y|D-pad'], ['Swap shoulder', 'V', 'Press right stick'],
+  ['Crouch', 'C', '-'], ['Start the wave early', 'Enter', 'D-pad down'], ['Run record', 'Tab', 'View'], ['Pause', 'Esc', 'Menu'],
 ];
+/** Single keys and buttons get a key cap; `|` separates alternatives and `-` means there is none. */
+const caps = (s, pad) => (s === '-' ? 'Keyboard only' : s.split('|').map((part) => part.split(' ').every((k) => k.length < 3) || /^(Space|Enter|Tab|Esc|View|Menu)$/.test(part)
+  ? part.split(' ').map((k) => `<i class="key ${pad ? 'pad' : ''}">${k}</i>`).join('') : part).join('<span> or </span>'));
 const time = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 export function createMenus(ctx, root, settings, hooks) {
@@ -36,7 +40,7 @@ export function createMenus(ctx, root, settings, hooks) {
   function screen(name, scrim = true) {
     const e = el('div', `scr ${name}`, root);
     if (scrim) el('div', 'scrim', e);
-    screens[name] = { e, name, opened: null, back: () => api.back() };
+    screens[name] = { e, name, opened: null, back: () => api.back(), leave: 'Back' };
     return screens[name];
   }
   /** Registers an element as focusable. `act` runs on activation, `turn(dir)` on left and right. */
@@ -58,9 +62,29 @@ export function createMenus(ctx, root, settings, hooks) {
     cur = e;
     if (!e) return;
     e.classList.add('cur');
+    drawLegend();
     e.focus?.({ preventScroll: true });
     if (scroll) e.scrollIntoView({ block: 'nearest' });
   }
+
+  // ---------------------------------------------------------------- button prompts
+  const legend = el('div', 'legend', root);
+  let onPad = false;
+  function drawLegend() {
+    const s = top();
+    if (!s) return;
+    const cap = (...ks) => ks.map((k) => `<i class="key ${onPad ? 'pad' : ''}">${k}</i>`).join(''), can = cur?._item, parts = [];
+    parts.push(`${onPad ? cap('D-pad') : s.side ? cap('\u25c4', '\u25ba') : cap('\u25b2', '\u25bc')}Move`);
+    if (can?.turn) parts.push(`${cap('\u25c4', '\u25ba')}Change`);
+    if (can?.act) parts.push(`${cap(onPad ? 'A' : 'Enter')}${can.turn ? 'Switch' : cur.tagName === 'A' ? 'Open link' : 'Select'}`);
+    if (s.leave) parts.push(`${cap(onPad ? 'B' : 'Esc')}${s.leave}`);
+    const box = s.e.querySelector('.scroll');
+    if (box && (s.long || box.scrollHeight > box.clientHeight + 4)) parts.push(`${onPad ? cap('Right stick') : cap('Page down')}Scroll`);
+    const html = parts.map((p) => `<span>${p}</span>`).join('');
+    if (legend._h !== html) legend.innerHTML = legend._h = html;
+  }
+  function device(pad) { if (onPad !== pad) { onPad = pad; drawLegend(); } }
+
   function activate(e) {
     if (!e?._item?.act) return;
     audio('ui_confirm');
@@ -84,7 +108,7 @@ export function createMenus(ctx, root, settings, hooks) {
       const d = along + across * 0.4;
       if (d < bd) { bd = d; best = e; }
     }
-    if (box && dy && box.contains(cur)) {
+    if (box && dy && (box.contains(cur) || !best)) {
       // Long text between items is read by scrolling before the focus moves on.
       const v = box.getBoundingClientRect(), b = best?.getBoundingClientRect();
       const more = dy > 0 ? box.scrollTop + box.clientHeight < box.scrollHeight - 2 : box.scrollTop > 2;
@@ -100,7 +124,7 @@ export function createMenus(ctx, root, settings, hooks) {
   el('div', 'veil', title.e);
   const cut = el('div', 'cut', title.e), col = el('div', 'col', title.e, LOGO);
   el('p', 'sub', col, 'The sea took Hesper Deep. The kilns kept burning. Hold the Tidegate Foundry for twenty-five waves.');
-  const nav = el('nav', '', col);
+  const nav = el('nav', 'plate', col);
   button(nav, 'Hold the foundry', () => hooks.start());
   button(nav, 'Settings', () => api.open('settings'));
   button(nav, 'Controls', () => api.open('controls'));
@@ -108,12 +132,12 @@ export function createMenus(ctx, root, settings, hooks) {
   const bestLine = el('div', 'best', title.e);
   title.opened = () => {
     const b = horde()?.best;
-    bestLine.innerHTML = b?.wave ? `<b>Best: ${b.wave} ${b.wave === 1 ? 'wave' : 'waves'} held</b>${b.kills} Kilnborn broken in ${time(b.time)}` : '';
+    bestLine.innerHTML = b?.wave ? `<b>Best: ${b.wave} ${b.wave === 1 ? 'wave' : 'waves'} held</b><span>${b.kills} Kilnborn broken in ${time(b.time)}</span>` : '';
   };
-  title.back = () => {};
+  title.back = () => {}; title.leave = '';
 
   // ---------------------------------------------------------------- pause
-  const pause = screen('pause'), pp = el('div', 'panel slim', pause.e, '<h1>Paused</h1>');
+  const pause = screen('pause'), pp = el('div', 'panel plate slim', pause.e, '<h1>Paused</h1>');
   button(pp, 'Resume', () => hooks.resume());
   button(pp, 'Settings', () => api.open('settings'));
   button(pp, 'Controls', () => api.open('controls'));
@@ -126,10 +150,10 @@ export function createMenus(ctx, root, settings, hooks) {
     setText(b, 'Lose this run? Press again');
   }
   pause.opened = () => { again._sure = quit._sure = false; setText(again, 'Restart run'); setText(quit, 'Leave for the title'); };
-  pause.back = () => hooks.resume();
+  pause.back = () => hooks.resume(); pause.leave = 'Resume';
 
   // ---------------------------------------------------------------- settings
-  const set = screen('settings'), sp = el('div', 'panel', set.e, '<h1>Settings</h1>'), sbox = el('div', 'scroll', sp), rows = [];
+  const set = screen('settings'), sp = el('div', 'panel plate', set.e, '<h1>Settings</h1>'), sbox = el('div', 'scroll', sp), rows = [];
   for (const r of ROWS) {
     if (r.group) { el('div', 'group', sbox, r.group); continue; }
     const b = el('div', 'row2', sbox);
@@ -171,15 +195,16 @@ export function createMenus(ctx, root, settings, hooks) {
   set.opened = () => { rows.forEach((d) => d()); reload.hidden = !settings.needsReload; };
 
   // ---------------------------------------------------------------- controls
-  const ctl = screen('controls'), cp = el('div', 'panel', ctl.e, '<h1>Controls</h1>'), cbox = el('div', 'scroll', cp);
+  const ctl = screen('controls'), cp = el('div', 'panel plate', ctl.e, '<h1>Controls</h1>'), cbox = el('div', 'scroll', cp);
   el('div', 'ctl', cbox, `<div class="h">Action</div><div class="h">Keyboard and mouse</div><div class="h">Gamepad</div>${
-    CONTROLS.map((r) => r.map((c) => `<div>${escapeHtml(c) || '&nbsp;'}</div>`).join('')).join('')}`);
+    CONTROLS.map(([what, keys, pad]) => `<div>${what}</div><div>${caps(keys)}</div><div>${caps(pad, true)}</div>`).join('')}`);
   button(el('div', 'foot', cp), 'Back', () => api.back());
 
   // ---------------------------------------------------------------- credits
-  const cred = screen('credits'), crp = el('div', 'panel', cred.e, '<h1>Credits</h1>'), crb = el('div', 'scroll', crp);
+  const cred = screen('credits'), crp = el('div', 'panel plate', cred.e, '<h1>Credits</h1>'), crb = el('div', 'scroll', crp);
   button(el('div', 'foot', crp), 'Back', () => api.back());
   let credits = null;
+  cred.long = true;
   function link(parent, label, url) {
     const a = el('a', 'ln', parent, `${label ? `${escapeHtml(label)}: ` : ''}${escapeHtml(url)}`);
     a.href = url; a.rel = 'noopener noreferrer';
@@ -209,7 +234,7 @@ export function createMenus(ctx, root, settings, hooks) {
   };
 
   // ---------------------------------------------------------------- perk choice
-  const perk = screen('perk'), kp = el('div', 'perks', perk.e, '<h1>Choose one</h1>');
+  const perk = screen('perk'), kp = el('div', 'panel plate', perk.e, '<h1>Choose one</h1>');
   const lead = el('p', 'lead', kp), cards = el('div', 'cards', kp), kf = el('div', 'foot', kp);
   const again3 = button(kf, '', () => {
     if (horde().reroll()) { drawPerks(); focus(cards.firstChild); } else audio('ui_deny');
@@ -218,20 +243,20 @@ export function createMenus(ctx, root, settings, hooks) {
     const h = horde();
     cards.replaceChildren();
     h.choices.forEach((p, i) => {
-      item(el('button', 'card', cards, `${glyph(p.glyph)}<b>${escapeHtml(p.name)}</b><p>${escapeHtml(p.text)}</p><em>${escapeHtml(p.group)}</em>`), () => hooks.perk(i));
+      item(el('button', 'card', cards, `${stamp(p.glyph)}<b>${escapeHtml(p.name)}</b><p>${escapeHtml(p.text)}</p><em>${escapeHtml(p.group)}</em>`), () => hooks.perk(i));
     });
     setText(lead, `Wave ${h.wave} is held. What you take lasts for the rest of the run.`);
     setText(again3, `Show three others for ${h.rerollCost} Alloy`);
-    again3.style.opacity = h.alloy >= h.rerollCost ? 1 : 0.45;
+    setClass(again3, 'off', h.alloy < h.rerollCost);
   }
   perk.opened = () => {
     drawPerks();
     [...cards.children].forEach((c, i) => play(c, [{ opacity: 0, transform: 'translateY(1.6em)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: i * 70 }));
   };
-  perk.back = () => {};
+  perk.back = () => {}; perk.leave = ''; perk.side = true;
 
   // ---------------------------------------------------------------- run summary
-  const over = screen('over'), op = el('div', 'panel sum', over.e, '<h1></h1>'), oh = op.firstChild;
+  const over = screen('over'), op = el('div', 'panel plate sum', over.e, '<h1></h1>'), oh = op.firstChild;
   const big = el('p', 'big', op), cols = el('div', 'cols scroll', op), of = el('div', 'foot', op);
   button(of, 'Hold again', () => hooks.start());
   button(of, 'Leave for the title', () => hooks.title());
@@ -245,9 +270,9 @@ export function createMenus(ctx, root, settings, hooks) {
     cols.innerHTML = `<dl>${line('Kilnborn broken', t.kills)}${line('Executions', t.executions)}${line('Clean Vents', t.cleanVents)}${
       s.accuracy === null ? '' : line('Shots on target', `${Math.round(s.accuracy * 100)}%`)}${line('Alloy earned', t.earned)}${line('Works raised', t.built)}${
       line('Times down', t.downs)}${line('Time held', time(t.time))}</dl><div class="took">${
-      s.perks.length ? s.perks.map((p) => `<div>${glyph(p.glyph)}<span>${escapeHtml(p.name)}</span></div>`).join('') : '<div>No perks taken</div>'}</div>`;
+      s.perks.length ? s.perks.map((p) => `<div>${stamp(p.glyph)}<span>${escapeHtml(p.name)}</span></div>`).join('') : '<div>No perks taken</div>'}</div>`;
   };
-  over.back = () => {};
+  over.back = () => {}; over.leave = ''; over.side = true;
 
   // ---------------------------------------------------------------- stack
   function show(s, on) {
@@ -267,6 +292,7 @@ export function createMenus(ctx, root, settings, hooks) {
     const s = top();
     if (!s) return;
     e.stopPropagation();
+    device(false);
     if (KEY[e.code]) step(...KEY[e.code]);
     else if (e.code === 'Tab') step(0, e.shiftKey ? -1 : 1);
     else if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) activate(cur);
@@ -275,7 +301,7 @@ export function createMenus(ctx, root, settings, hooks) {
     else return;
     e.preventDefault();
   }
-  const onMouse = (e) => { if (top()) e.stopPropagation(); };
+  const onMouse = (e) => { if (top()) { e.stopPropagation(); device(false); } };
   addEventListener('keydown', onKey, true);
   addEventListener('mousedown', onMouse, true);
 
@@ -290,6 +316,7 @@ export function createMenus(ctx, root, settings, hooks) {
     const south = once(0), east = once(1), menu = once(9);
     const x = (p.buttons[15]?.pressed ? 1 : 0) - (p.buttons[14]?.pressed ? 1 : 0) || (Math.abs(p.axes[0]) > 0.5 ? Math.sign(p.axes[0]) : 0);
     const y = (p.buttons[13]?.pressed ? 1 : 0) - (p.buttons[12]?.pressed ? 1 : 0) || (Math.abs(p.axes[1]) > 0.5 ? Math.sign(p.axes[1]) : 0);
+    if (x || y || south || east) device(true);
     if (!x && !y) next = 0;
     else if (now > next) { step(y ? 0 : x, y); next = now + (next ? 110 : 340); }
     const box = s.e.querySelector('.scroll');
@@ -311,6 +338,7 @@ export function createMenus(ctx, root, settings, hooks) {
       root.classList.add('menu');
       show(s, true);
       s.opened?.();
+      onPad = !!ctx.systems.input?.usingPad;
       sound = false; focus(itemsOf(s)[0], false); sound = true;
       const b = s.e.querySelector('.scroll');
       if (b) b.scrollTop = 0;

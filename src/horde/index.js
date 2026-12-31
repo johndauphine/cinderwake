@@ -5,7 +5,7 @@
  * Contract: phase, wave, alloy, start(), skip(), buildFort(spot, type).
  * Beyond it, for the HUD and other systems:
  *   timer, remaining, total, rules, boss, prompt, choices, choosePerk(i), rerollCost, reroll(), perks, stats, best,
- *   bleed (0..1 of the down window), summary, forts (each with pos, hp, damage(n, from)), lureAt(pos), marked(),
+ *   bleed (0..1 of the down window), bleedLeft (seconds), canBuild, summary, forts (each with pos, hp, damage(n, from)), lureAt(pos), marked(),
  *   toMenu(), GOAL
  * Extra events: perk:offer, perk:taken, horde:note { title, text, tone }, down:end, cover:changed, strike.
  */
@@ -20,6 +20,8 @@ import { systemsOf } from './systems.js';
 
 const BUILD_S = 30, CLEAR_S = 3.6, HOLD_S = 0.45, START_ALLOY = 320, CLEAN_PAY = 6;
 const REACH = 2.5;
+/** Seconds after the last breath at which the HUD has faded to black. */
+export const OVER_BLACK = 0.9;
 
 export async function create(ctx) {
   const { events, rng } = ctx;
@@ -143,8 +145,24 @@ export async function create(ctx) {
   const strike = { t: -1, pos: new THREE.Vector3() };
 
   // ---------------------------------------------------------------- interaction prompts
-  const prompt = { id: '', kind: '', title: '', text: '', options: [], sel: 0, hold: 0, rev: 0 };
-  let near_ = null, holdArmed = false, lastSel = 0;
+  /** `brief` marks the one-line offer shown in a fight, in place of the full list. */
+  const prompt = { id: '', kind: '', title: '', options: [], sel: 0, hold: 0, rev: 0, brief: false };
+  let near_ = null, holdArmed = false, lastSel = 0, turn = 0;
+
+  // Previous and next: Z and X or the wheel, and left and right on the d-pad. While a list is open the d-pad belongs to
+  // it, so browsing does not also change the weapon.
+  const browsing = () => prompt.options.length > 1 && !ctx.loop?.paused;
+  const onKey = (e) => { if (browsing() && !e.repeat) { if (e.code === 'KeyZ') turn = -1; else if (e.code === 'KeyX') turn = 1; } };
+  const onWheel = (e) => { if (browsing() && e.deltaY) turn = Math.sign(e.deltaY); };
+  addEventListener('keydown', onKey);
+  addEventListener('wheel', onWheel, { passive: true });
+  const input = ctx.systems.input, pressed = input?.pressed;
+  if (pressed) input.pressed = (a) => !((a === 'weapon2' || a === 'weapon3') && input.usingPad && browsing()) && pressed(a);
+  function takeTurn() {
+    const d = turn || (pressed && input.usingPad ? (pressed('weapon3') ? 1 : 0) - (pressed('weapon2') ? 1 : 0) : 0);
+    turn = 0;
+    return d;
+  }
 
   const invested = (f) => FORTS[f.type].cost.slice(0, f.level).reduce((a, b) => a + b, 0);
   const repairCost = (f) => Math.ceil((invested(f) * 0.4 * (1 - f.hp / f.maxHp)) / 5) * 5;
@@ -152,11 +170,11 @@ export async function create(ctx) {
   function optionsFor(target) {
     if (target === press) {
       const w = S.weapons, list = [];
-      list.push({ id: 'patch', label: 'Re-pressurise suit', text: 'Full pressure', cost: 90, ok: (S.player?.hp ?? 0) < maxHp() });
-      list.push({ id: 'hone', label: `Hone rounds ${['I', 'II', 'III', 'IV', 'V'][hone] || ''}`, text: 'All your weapons hit 10% harder', cost: 220 + hone * 160, ok: hone < 5 });
-      if (!w?.stub && w?.addFlasks) list.push({ id: 'flask', label: 'Ember flasks', text: 'Two flasks', cost: 70, ok: true });
+      list.push({ id: 'patch', glyph: 'heart', label: 'Re-pressurise suit', text: 'Back to full pressure', none: 'Your suit is at full pressure', cost: 90, ok: (S.player?.hp ?? 0) < maxHp() - 0.5 });
+      list.push({ id: 'hone', glyph: 'rivet', label: `Hone rounds ${['I', 'II', 'III', 'IV', 'V'][hone] || ''}`, text: 'All your weapons hit 10% harder', none: 'Honed as far as they go', cost: 220 + hone * 160, ok: hone < 5 });
+      if (!w?.stub && w?.addFlasks) list.push({ id: 'flask', glyph: 'flask', label: 'Ember flasks', text: 'Two flasks', cost: 70, ok: true });
       const broken = forts.slots.filter((f) => f.state === 'up' && f.hp < f.maxHp);
-      list.push({ id: 'weld', label: 'Master weld', text: 'Every fortification back to full', cost: Math.max(50, Math.round(broken.reduce((s, f) => s + repairCost(f), 0) * 0.8 / 5) * 5), ok: broken.length > 0 });
+      list.push({ id: 'weld', glyph: 'wrench', label: 'Master weld', text: 'All your works back to full', none: 'None of your works needs mending', cost: Math.max(50, Math.round(broken.reduce((s, f) => s + repairCost(f), 0) * 0.8 / 5) * 5), ok: broken.length > 0 });
       return list;
     }
     const f = target;
@@ -171,7 +189,11 @@ export async function create(ctx) {
   }
 
   function act(target, opt) {
-    if (!opt.ok || opt.cost > alloy) { S.audio.play?.('ui_deny'); events.emit('horde:deny', { cost: opt.cost }); return false; }
+    if (!opt.ok || opt.cost > alloy) {
+      S.audio.play?.('ui_deny');
+      if (opt.ok) events.emit('horde:deny', { cost: opt.cost });
+      return false;
+    }
     if (target === press) {
       if (opt.id === 'patch') heal(1);
       else if (opt.id === 'hone') hone++;
@@ -193,6 +215,7 @@ export async function create(ctx) {
     let hit = null, bd = REACH * REACH;
     for (const f of forts.slots) {
       if ((f.state !== 'empty' && f.state !== 'up') || Math.abs(f.pos.y - p.y) > 1.2) continue;
+      if (f.state === 'empty' && phase !== 'build') continue;
       const d = (f.pos.x - p.x) ** 2 + (f.pos.z - p.z) ** 2;
       if (d < bd) { bd = d; hit = f; }
     }
@@ -200,36 +223,44 @@ export async function create(ctx) {
     return hit;
   }
 
-  /** Tap `use` for the next option, hold it to buy. One button, so it works the same on a pad. */
+  /** In a fight only what cannot wait is offered: a holed suit at the Press, or a work that is failing. */
+  const urgent = (t) => optionsFor(t).filter((o) => o.ok && (o.id === 'patch' ? S.player.hp < maxHp() * 0.7 : o.id === 'repair' && t.hp < t.maxHp * 0.85));
+
+  function closePrompt() {
+    if (near_ && near_ !== press) forts.hideGhost(near_);
+    near_ = null; holdArmed = false; turn = 0;
+    prompt.id = ''; prompt.options = []; prompt.hold = 0; prompt.rev++;
+  }
+
+  /** Hold `use` to buy the marked option. */
   function interact(raw) {
-    const t = findTarget(), input = S.input;
+    const t = findTarget(), opts = !t ? [] : phase === 'combat' ? urgent(t) : optionsFor(t), dir = takeTurn();
     if (near_ && near_ !== t && near_ !== press) forts.hideGhost(near_);
-    if (!t) {
-      if (near_) { near_ = null; prompt.id = ''; prompt.options = []; prompt.hold = 0; prompt.rev++; }
-      return;
+    if (!opts.length) { if (near_) closePrompt(); return; }
+    if (t !== near_) {
+      near_ = t; holdArmed = false; prompt.hold = 0;
+      prompt.sel = t !== press && t.state === 'empty' ? lastSel : Math.max(0, opts.findIndex((o) => o.ok && o.cost <= alloy));
     }
-    if (t !== near_) { near_ = t; prompt.sel = t !== press && t.state === 'empty' ? lastSel : 0; holdArmed = false; prompt.hold = 0; }
-    const opts = optionsFor(t);
     prompt.sel = Math.min(prompt.sel, opts.length - 1);
-    if (input.pressed?.('use')) holdArmed = true;
-    if (holdArmed && input.down?.('use')) {
-      prompt.hold += raw / HOLD_S;
-      if (prompt.hold >= 1) { act(t, opts[prompt.sel]); holdArmed = false; prompt.hold = 0; prompt.rev++; return; }
-    } else {
-      if (holdArmed && opts.length > 1) {
-        prompt.sel = (prompt.sel + 1) % opts.length;
-        S.audio.play?.('ui_hover');
-        if (t !== press && t.state === 'empty') lastSel = prompt.sel;
-      }
-      holdArmed = false;
-      prompt.hold = 0;
+    if (dir && opts.length > 1) {
+      prompt.sel = (prompt.sel + dir + opts.length) % opts.length;
+      holdArmed = false; prompt.hold = 0;
+      S.audio.play?.('ui_hover');
+      if (t !== press && t.state === 'empty') lastSel = prompt.sel;
     }
-    const id = `${t === press ? 'press' : forts.slots.indexOf(t)}|${prompt.sel}|${alloy}|${opts.map((o) => `${o.id}${o.cost}${o.ok}`).join()}`;
+    const pick = opts[prompt.sel];
+    if (S.input.pressed?.('use')) { if (pick.ok && pick.cost <= alloy) holdArmed = true; else act(t, pick); }
+    if (holdArmed && S.input.down?.('use')) {
+      prompt.hold += raw / HOLD_S;
+      if (prompt.hold >= 1) { act(t, pick); holdArmed = false; prompt.hold = 0; prompt.rev++; return; }
+    } else { holdArmed = false; prompt.hold = 0; }
+    const id = `${phase}|${t === press ? 'press' : forts.slots.indexOf(t)}|${prompt.sel}|${alloy}|${opts.map((o) => `${o.id}${o.cost}${o.ok}`).join()}`;
     if (id !== prompt.id) {
       prompt.id = id; prompt.rev++;
       prompt.kind = t === press ? 'press' : t.state === 'empty' ? 'spot' : 'fort';
-      prompt.title = t === press ? 'The Press' : t.state === 'empty' ? 'Mounting plate' : `${FORTS[t.type].name}, level ${t.level}`;
-      prompt.options = opts.map((o) => ({ ...o, afford: o.ok && o.cost <= alloy }));
+      prompt.title = t === press ? 'The Press' : t.state === 'empty' ? 'Build a defence here' : `${FORTS[t.type].name}, level ${t.level}`;
+      prompt.brief = phase === 'combat';
+      prompt.options = opts.map((o) => ({ ...o, text: o.ok ? o.text : o.none, afford: o.cost <= alloy }));
     }
     if (t !== press && t.state === 'empty') forts.showGhost(t, opts[prompt.sel].id);
   }
@@ -247,7 +278,7 @@ export async function create(ctx) {
   }
 
   function beginCombat() {
-    for (const f of forts.slots) forts.hideGhost(f);
+    closePrompt();
     queue = [...plan.groups];
     trickle = []; nextGroup = 0; trickleT = 0; waveT = 0; hinted = false; bossFoe = null;
     strikeT = plan.rules.strikeEvery; surgeT = plan.rules.surgeEvery;
@@ -394,6 +425,9 @@ export async function create(ctx) {
       perks: perks.list.map((p) => p.def), accuracy: stats.shots ? Math.min(1, stats.hits / stats.shots) : null,
     };
     setPhase('over');
+    closePrompt();
+    // The screen is black by now; the hall behind the result belongs to the fallen player alone.
+    later(OVER_BLACK, () => { S.enemies.clear?.(); S.vfx.clear?.(); });
     events.emit('down:end', { revived: false });
     events.emit('game:over', summary);
   }
@@ -403,8 +437,8 @@ export async function create(ctx) {
     timers.length = 0; queue = []; trickle = []; choices = [];
     S.enemies.clear?.();
     forts.reset(); perks.reset();
-    foes.length = 0; paid = new WeakSet(); lastHit = null; bossFoe = null; near_ = null;
-    prompt.id = ''; prompt.options = []; prompt.rev++;
+    foes.length = 0; paid = new WeakSet(); lastHit = null; bossFoe = null;
+    closePrompt();
     strike.t = -1; ring.material.opacity = 0;
     if (slowT > 0) { slowT = 0; ctx.time.scale = 1; }
     wave = 0; alloy = 0; downs = 0; hone = 0; lastSel = 0; summary = null; plan = null; cover = false;
@@ -517,6 +551,9 @@ export async function create(ctx) {
     get next() { return plan; },
     get boss() { return bossFoe && !foeDead(bossFoe) ? bossFoe : null; },
     get bleed() { return bleed / bleedMax; },
+    get bleedLeft() { return Math.max(0, bleed); },
+    /** True while an empty mounting plate and the Alloy for the cheapest work are both at hand. */
+    get canBuild() { return forts.slots.some((f) => f.state === 'empty') && FORT_TYPES.some((t) => perks.price(FORTS[t].cost[0]) <= alloy); },
     get canSelfRevive() { return !autoUp; },
     get choices() { return choices; },
     get rerollCost() { return 100 + rerolls * 100; },
@@ -569,6 +606,8 @@ export async function create(ctx) {
     update,
     dispose() {
       off.forEach((f) => f());
+      removeEventListener('keydown', onKey); removeEventListener('wheel', onWheel);
+      if (pressed) input.pressed = pressed;
       forts.dispose(); press.dispose(); palette.dispose();
       ring.geometry.dispose(); ring.material.dispose();
       group.removeFromParent();

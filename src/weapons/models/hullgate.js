@@ -7,7 +7,7 @@
  * because iron gets too hot and rubber would not survive this gun.
  */
 import * as G from '../geo.js';
-import { MARK } from '../finish.js';
+import { LOOK, MARK } from '../finish.js';
 
 const BORE = 0.112, GAP = 0.0315;
 
@@ -22,12 +22,22 @@ export function hullgate(kit) {
   kit.bone('louvreL0', [0.052, 0.147, 0.31]);
   kit.bone('louvreR0', [-0.052, 0.147, 0.31]);
 
-  const hot = (x, y, z) => Math.max(0, Math.min(1, 1.15 - Math.abs(z - 0.3) / 0.26));
+  // Hottest where the charges burn; the receiver draws some off behind, and it is dark steel again by the gate block.
+  const hot = (x, y, z) => Math.max(0.02, Math.min(1, 1.04 - (z - 0.17) / 0.33, 0.45 + (z - 0.11) / 0.1));
+
+  // Where it gets rubbed: butt, grip heel, gate block, wheel, hammer spurs and the breech shoulder.
+  kit.contact([0, 0.08, -0.33], 0.075);
+  kit.contact([0, -0.08, -0.028], 0.03);
+  kit.contact([0, 0.11, 0.55], 0.075, 0.9);
+  kit.contact([-0.0565, 0.098, 0.05], 0.036);
+  kit.contact([0, 0.158, -0.1], 0.026);
+  kit.contact([0, 0.155, 0.02], 0.045, 0.7);
+  kit.contact([-0.04, 0.066, 0], 0.04, 0.6);
 
   // Bores.
   for (const s of [-1, 1]) {
-    K(turn([[0.13, 0.034], [0.168, 0.034], [0.174, 0.0275], [0.49, 0.0262], [0.49, 0.024]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => hot(x, y, z) * 0.8 });
-    K(turn([[0.548, 0.0215], [0.548, 0.0298], [0.552, 0.0325], [0.572, 0.0325], [0.578, 0.0295], [0.578, 0.0232], [0.57, 0.0205], [0.42, 0.0205], [0.42, 0]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => (Math.hypot(Math.abs(x) - GAP, y - BORE) < 0.0225 ? 0.6 : 0.08) });
+    K(turn([[0.13, 0.034], [0.168, 0.034], [0.174, 0.0275], [0.49, 0.0262], [0.49, 0.024]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => hot(x, y, z) * 0.95 });
+    K(turn([[0.548, 0.0215], [0.548, 0.0298], [0.552, 0.0325], [0.572, 0.0325], [0.578, 0.0295], [0.578, 0.0232], [0.57, 0.0205], [0.42, 0.0205], [0.42, 0]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => (Math.hypot(Math.abs(x) - GAP, y - BORE) < 0.0225 ? 0.35 : 0.02) });
     for (const z of [0.205, 0.415]) K(turn([[z - 0.007, 0.0265], [z - 0.007, 0.0302], [z + 0.007, 0.0302], [z + 0.007, 0.0265]], { segs: 32 }), 'brass', { at: [s * GAP, BORE, 0] });
   }
 
@@ -78,8 +88,8 @@ export function hullgate(kit) {
   // Copper saddle: corrugated plates across both bores.
   const saddle = [[-0.064, 0.092, 0.003], [-0.058, 0.092, 0.003], [-0.0575, 0.118, 0.02], [-0.0345, 0.1405, 0.02], [-0.006, 0.127, 0.01], [0.006, 0.127, 0.01], [0.0345, 0.1405, 0.02], [0.0575, 0.118, 0.02], [0.058, 0.092, 0.003], [0.064, 0.092, 0.003], [0.067, 0.122, 0.02], [0.05, 0.147, 0.012], [-0.05, 0.147, 0.012], [-0.067, 0.122, 0.02]];
   const finGeo = plate(saddle, 0.003, { plane: 'front', bevel: 0.0009, lo: true });
-  for (let i = 0; i < 17; i++) K(finGeo, 'verdigrisCopper', { at: [0, 0, 0.226 + i * 0.0108], glow: (x, y, z) => hot(x, y, z) * (0.92 - 0.4 * Math.min(1, Math.abs(x) / 0.05)), pulse: 0.08 });
-  K(plate(rect(0.222, -0.045, 0.402, 0.045, 0.004), 0.004, { plane: 'top', bevel: 0.001 }), 'blackIron', { at: [0, 0.1375, 0], glow: (x, y, z) => hot(x, y, z), pulse: 0.35, tone: 0.1 });
+  for (let i = 0; i < 17; i++) K(finGeo, 'verdigrisCopper', { at: [0, 0, 0.226 + i * 0.0108], glow: (x, y, z) => hot(x, y, z) * (0.92 - 0.4 * Math.min(1, Math.abs(x) / 0.05)), pulse: 0.28 });
+  K(plate(rect(0.222, -0.045, 0.402, 0.045, 0.004), 0.004, { plane: 'top', bevel: 0.001 }), 'blackIron', { at: [0, 0.1375, 0], glow: (x, y, z) => hot(x, y, z), pulse: 0.4, tone: 0.1 });
   for (const s of [-1, 1]) {
     const bone = s > 0 ? 'louvreL0' : 'louvreR0';
     // Hatch leaves meet on the centre line and hinge at the outside.
@@ -105,7 +115,7 @@ export function hullgate(kit) {
 
   // Pistol grip and butt in charred timber with copper straps.
   const gripG = plate([[-0.036, 0.062, 0.01], [0.014, 0.056, 0.008], [0.018, 0.012, 0.02], [0.004, -0.058, 0.02], [-0.004, -0.078, 0.008], [-0.05, -0.068, 0.012], [-0.036, -0.01, 0.05]], 0.044, { bevel: 0.0135, bevelSegs: 4, rim: 0.001 });
-  K(gripG, 'charredWood', { tone: 0.6 });
+  K(gripG, 'charredWood', { tone: 0.6, look: LOOK.grainUp });
   for (const s of [-1, 1]) {
     kit.fasten(G.slotScrew(0.0046), 'brass', [[s * 0.0222, 0.041, -0.011]], [s, 0, 0]);
   }

@@ -2,7 +2,7 @@
  * Models for the fortifications and the Press. All built from foundry salvage: hatch plates, sluice boards,
  * hydraulic legs, copper windings. Local space: +Z faces the enemy, feet at y = 0.
  *
- * model(type, level) returns { base, head?, headPivot?, head2?, muzzles? } of compiled blueprints, cached for good.
+ * model(type, level) returns { base, head?, headPivot?, muzzles? } of compiled blueprints, cached for good.
  */
 import * as THREE from 'three';
 import { Blueprint, box, lathe, rod, ringTube, tube, plate, rivet, hexBolt, sack, chain } from './kit.js';
@@ -21,6 +21,18 @@ function rrect(w, h, r = 0.05, n = 4) {
 const circle = (r, n = 28, x = 0, y = 0) => Array.from({ length: n }, (_, i) => [x + Math.cos((i / n) * 2 * PI) * r, y + Math.sin((i / n) * 2 * PI) * r]);
 const around = (n, r, fn, off = 0) => Array.from({ length: n }, (_, i) => { const a = off + (i / n) * 2 * PI; return fn(Math.cos(a) * r, Math.sin(a) * r, a, i); });
 const row = (n, a, b) => Array.from({ length: n }, (_, i) => a + ((b - a) * i) / Math.max(1, n - 1));
+
+/** Broken bits on the floor around a work. They lie flat from the start and appear one by one as it is damaged. */
+function litter(b, seed, mats, r0, r1, count = 14) {
+  for (let i = 0; i < count; i++) {
+    const q = (k) => { const h = Math.sin(seed * 91.7 + i * 12.9 + k * 78.2) * 43758.5; return h - Math.floor(h); };
+    const a = q(1) * 2 * PI, r = r0 + (r1 - r0) * q(2), s = 0.6 + q(3) * 0.9, o = { shows: 0.3 + 0.5 * (i / count), wear: 1 };
+    const at = (y) => [Math.cos(a) * r, y, Math.sin(a) * r], mat = mats[i % mats.length];
+    if (i % 3 === 0) b.add(mat, rod(0.011 * s, 0.17 * s, 8), { ...o, at: at(0.011 * s), rot: [H, 0, q(4) * 6] });
+    else if (i % 3 === 1) b.add(mat, plate([[-0.1 * s, -0.05 * s], [0.03 * s, -0.08 * s], [0.12 * s, 0.01], [0.02, 0.07 * s], [-0.07 * s, 0.06 * s]], 0.014, 0.004), { ...o, at: at(0.007), rot: [-H, 0, q(4) * 6] });
+    else b.add('steel', hexBolt(0.015 * s), { ...o, at: at(0), rot: [0, q(4) * 6, 0] });
+  }
+}
 
 // ---------------------------------------------------------------- Barricade: salvaged sluice boards on iron legs
 function barricade(level) {
@@ -41,8 +53,11 @@ function barricade(level) {
   const boards = [[0.17, 2.42, 0.012, 0.24], [0.43, 2.5, -0.014, 0.235], [0.685, 2.36, 0.008, 0.225], [0.93, 2.46, -0.01, 0.2]];
   boards.forEach(([y, len, tilt, h], i) => {
     const t = 0.88 + (i % 2) * 0.2;
-    b.add('wood', box(len, h, 0.085, 0.014, 2), { at: [(i % 2 ? 0.03 : -0.02), y, 0.07], rot: [0, 0, tilt], step: 0.2 + i * 0.09, breaks: [2, 0.6, 0.72, 0.42][i], tint: [t, t, t * 0.97], wear: 0.35 });
+    b.add('wood', box(len, h, 0.085, 0.014, 2), { at: [(i % 2 ? 0.03 : -0.02), y, 0.07], rot: [0, 0, tilt], step: 0.2 + i * 0.09, breaks: [2, 0.6, 0.72, 0.42][i], tint: [t * 1.35, t * 1.24, t * 1.1], wear: 0.25, grain: true });
+    // Split and sheared ends, each bound with an iron hoop.
+    for (const sx of [-1, 1]) b.add('iron', box(0.05, h + 0.016, 0.1, 0.004), { at: [sx * (len / 2 - 0.09 - (i % 2) * 0.05), y + sx * tilt * len * 0.46, 0.07], rot: [0, 0, tilt], step: 0.24 + i * 0.09, breaks: [2, 0.6, 0.72, 0.42][i] });
   });
+  litter(b, 1 + level, ['wood', 'iron'], 0.5, 1.15, 16);
   for (const x of [-0.62, 0.62]) {
     b.add('iron', box(0.085, 0.99, 0.016, 0.005), { at: [x, 0.545, 0.122], step: 0.62, breaks: 0.8 });
     b.bolts('steel', row(8, 0.12, 0.98).map((y) => [x, y, 0.13]), [H, 0, 0], { breaks: 0.8 });
@@ -108,7 +123,8 @@ function leg(b, a, { r0 = 0.12, y0 = 0.72, r1 = 0.62, thick = 0.05, step = 0.1 }
 
 // ---------------------------------------------------------------- Rivet turret on a tripod
 function turret(level) {
-  const b = new Blueprint(`turret${level}`), h = new Blueprint(`turretHead${level}`);
+  const b = new Blueprint(`turret${level}`), h = new Blueprint(`turretHead${level}`, { turns: true });
+  litter(b, 5 + level, ['iron', 'copper', 'brass'], 0.3, 0.85);
   for (const a of [-H, PI / 6, (5 * PI) / 6]) leg(b, a, { y0: 0.78, r1: 0.6, thick: 0.05 + level * 0.004 });
   // Slewing drum with a toothless clamp ring and a pressure bottle slung between the legs.
   b.add('iron', lathe([[0, 0.68], [0.1, 0.68, 1], [0.13, 0.71, 1], [0.13, 0.8], [0.16, 0.82, 1], [0.16, 0.86, 1], [0.11, 0.88], [0, 0.88]], 28), { step: 0.2 });
@@ -177,6 +193,7 @@ function flip(g) {
 // ---------------------------------------------------------------- Arc snare: a floor coil ringed with insulators
 function snare(level) {
   const b = new Blueprint(`snare${level}`), n = level + 2, R = 0.92;
+  litter(b, 9 + level, ['ceramic', 'copper', 'ceramic'], 0.35, 1.25, 18);
   // Low iron frame: ring segments and spokes, so the floor stays visible.
   b.add('iron', lathe([[R + 0.08, 0], [R + 0.05, 0.03, 1], [R - 0.05, 0.03, 1], [R - 0.06, 0]], 56), { step: 0, from: [0, 0.4, 0] });
   for (const [c, s, a] of around(6, 0.52, (c, s, a) => [c, s, a], 0.3)) b.add('iron', box(0.78, 0.022, 0.055, 0.006), { at: [c, 0.013, s], rot: [0, -a, 0], step: 0.15 });
@@ -219,8 +236,9 @@ function mergeStack(ys, [r0, r1]) {
 
 // ---------------------------------------------------------------- Decoy bell: a harbour bell in a wrecked yoke
 function bell(level) {
-  const b = new Blueprint(`bell${level}`), h = new Blueprint(`bellHead${level}`);
+  const b = new Blueprint(`bell${level}`), h = new Blueprint(`bellHead${level}`, { turns: true });
   const top = 1.72, half = 0.52;
+  litter(b, 13 + level, ['copper', 'iron', 'copper'], 0.25, 0.8);
   for (const sx of [-1, 1]) {
     // Uprights are pairs of rolled flats with spacers, raked fore and aft.
     for (const sz of [-1, 1]) {
@@ -243,9 +261,29 @@ function bell(level) {
   const S = 1 + (level - 1) * 0.08;
   h.add('iron', rod(0.032, 2 * half - 0.02, 16), { rot: [0, 0, H], step: 0.4 });
   h.add('iron', box(0.34, 0.075, 0.11, 0.016, 2), { at: [0, -0.02, 0], step: 0.42 });
-  h.add('bronze', lathe([[0, -0.1], [0.07, -0.1], [0.12, -0.115], [0.155, -0.15], [0.17, -0.2, 0.4], [0.172, -0.215], [0.168, -0.23], [0.18, -0.36], [0.2, -0.46], [0.235, -0.55], [0.238, -0.565, 0.5], [0.24, -0.58], [0.285, -0.66, 1], [0.29, -0.685, 1], [0.27, -0.69], [0.225, -0.6], [0.185, -0.48], [0.155, -0.3], [0.14, -0.18], [0, -0.14]].reverse(), 44).scale(S, S, S), { step: 0.55, wear: 1, breaks: 2 });
-  // Raised inscription bands made of small lozenges.
-  h.add('bronze', around(26, 0.173 * S, (c, s, a) => { const g = box(0.012, 0.03, 0.022, 0.004); g.rotateY(-a); g.translate(c, -0.275 * S, s); return g; }), { step: 0.6, wear: 1 });
+  // Dredged up from the harbour: green all over, bare only on the lip where the clapper and the tide have worked it.
+  const skin = [[0, -0.1], [0.07, -0.1], [0.12, -0.115], [0.155, -0.15], [0.17, -0.2, 0.4], [0.172, -0.215], [0.168, -0.23], [0.18, -0.36], [0.2, -0.46], [0.235, -0.55]];
+  const lip = [[0.235, -0.55], [0.238, -0.565, 0.5], [0.24, -0.58], [0.285, -0.66, 1], [0.29, -0.685, 1], [0.27, -0.69], [0.225, -0.6]];
+  const bore = [[0.225, -0.6], [0.185, -0.48], [0.155, -0.3], [0.14, -0.18], [0, -0.14]];
+  const turned = (p) => lathe([...p].reverse(), 44).scale(S, S, S);
+  h.add('copper', turned(skin), { step: 0.55, wear: 1, tint: [0.8, 0.84, 0.8] });
+  h.add('bronze', turned(lip), { step: 0.55, wear: 1, tint: [0.62, 0.58, 0.5] });
+  h.add('iron', turned(bore), { step: 0.55 });
+  // Raised inscription bands made of small lozenges, some of them worn away.
+  h.add('copper', around(26, 0.173 * S, (c, s, a) => { const g = box(0.012, 0.03, 0.022, 0.004); g.rotateY(-a); g.translate(c, -0.275 * S, s); return g; }).filter((_, i) => i % 7 !== 3 && i !== 11), { step: 0.6, wear: 1 });
+  const wall = (y) => { let i = 0; while (skin[i + 1][1] > y) i++; const [p, q] = [skin[i], skin[i + 1]]; return p[0] + ((q[0] - p[0]) * (y - p[1])) / (q[1] - p[1]); };
+  // Barnacles in two crusts low on the waist, front and back.
+  for (let i = 0; i < 30; i++) {
+    const a = (i % 2 ? 0.95 : 4.3) + Math.sin(i * 5.3) * 0.5, y = -0.5 + Math.sin(i * 3.1) * 0.042 - Math.abs(Math.sin(i * 1.7)) * 0.02, k = 0.7 + (i % 5) * 0.16, r = wall(y);
+    const g = lathe([[0.015 * k, -0.003], [0.008 * k, 0.012 * k, 1], [0.005 * k, 0.006 * k]], 7);
+    g.rotateZ(-H); g.rotateY(-a); g.translate(Math.cos(a) * r * S, y * S, Math.sin(a) * r * S);
+    h.add('ceramic', g, { step: 0.6, wear: 0.2, tint: [0.5, 0.52, 0.47] });
+  }
+  // Cracks run up from the lip as it is beaten.
+  for (const [a0, shows, reach] of [[1.75, 0.3, 0.2], [0.9, 0.55, 0.3], [2.5, 0.7, 0.26], [4.6, 0.4, 0.24]]) {
+    const pts = row(7, 0, 1).map((t, i) => { const y = -0.547 + t * reach, a = a0 + (i % 2 ? 0.09 : -0.05) + t * 0.2, r = wall(y) + 0.001; return [Math.cos(a) * r * S, y * S, Math.sin(a) * r * S]; });
+    h.add('rubber', tube(pts, 0.0075, 18, 5), { shows, tint: [0.2, 0.2, 0.2] });
+  }
   h.add('iron', tube([[0, -0.14, 0], [0.01, -0.4, 0], [0, -0.62 * S, 0]], 0.014, 8, 8), { step: 0.6 });
   h.add('iron', lathe([[0, -0.05], [0.03, -0.045], [0.05, -0.015, 1], [0.05, 0.015, 1], [0.03, 0.045], [0, 0.05]], 18), { at: [0, -0.64 * S, 0], step: 0.6 });
   for (const sx of [-1, 1]) h.add('steel', tube([[sx * 0.1, 0.03, 0.04], [sx * 0.1, -0.08, 0.06], [sx * 0.07, -0.13, 0.03]], 0.012, 10, 7), { step: 0.6 });
@@ -270,7 +308,8 @@ function bell(level) {
 
 // ---------------------------------------------------------------- Mender: a post with a jointed welding arm
 function mender(level) {
-  const b = new Blueprint(`mender${level}`), h = new Blueprint(`menderHead${level}`);
+  const b = new Blueprint(`mender${level}`), h = new Blueprint(`menderHead${level}`, { turns: true });
+  litter(b, 17 + level, ['iron', 'copper', 'steel'], 0.3, 0.75);
   b.add('iron', lathe([[0, 0], [0.36, 0], [0.36, 0.035, 1], [0.3, 0.06, 1], [0.17, 0.08], [0.13, 0.14], [0.115, 0.2], [0.11, 1.02], [0.15, 1.05, 1], [0.15, 1.12, 1], [0, 1.13]], 30), { step: 0 });
   b.bolts('steel', around(8, 0.315, (c, s) => [c, 0.05, s]), [0, 0, 0], {}, hexBolt, 0.022);
   for (const y of [0.32, 0.86]) b.add('brass', lathe([[0.11, y - 0.02], [0.125, y - 0.02, 1], [0.125, y + 0.02, 1], [0.11, y + 0.02]], 26), { step: 0.2 });
@@ -281,9 +320,17 @@ function mender(level) {
     b.add('rubber', tube([[x, 0.82, z], [x * 1.5, 0.95, z * 1.5], [x * 1.1, 1.06, z * 1.1], [0, 1.14, -0.05]], 0.012, 20, 7), { step: 0.6, breaks: 0.35 + i * 0.15 });
   }
   b.add('iron', ringTube(0.29, 0.012, 30, 7, PI), { rot: [H, 0, PI], at: [0, 0.55, 0], step: 0.5, breaks: 0.6 });
-  // Hose reel on the front.
-  b.add('iron', lathe([[0, -0.05], [0.13, -0.05, 1], [0.13, -0.04, 1], [0.06, -0.035], [0.06, 0.035], [0.13, 0.04, 1], [0.13, 0.05, 1], [0, 0.05]], 26), { at: [0, 0.6, 0.18], rot: [H, 0, 0], step: 0.5, breaks: 0.5 });
-  b.add('rubber', row(4, -0.024, 0.024).map((z) => { const g = ringTube(0.082, 0.013, 30, 7); g.translate(0, 0, z); return g; }), { at: [0, 0.6, 0.18], step: 0.55, breaks: 0.5 });
+  // Gas hose coiled on two hooks, and its open end hanging.
+  b.add('rubber', [0.105, 0.122, 0.139].flatMap((r, i) => [ringTube(r, 0.0125, 34, 8).translate(0.006 * i, -0.012 * i, 0.012), ringTube(r - 0.008, 0.0125, 34, 8).translate(-0.004 * i, -0.01 * i, 0.036)]), { at: [0, 0.6, 0.15], step: 0.55, breaks: 0.5 });
+  b.add('rubber', tube([[0.13, 0.56, 0.18], [0.16, 0.4, 0.2], [0.11, 0.24, 0.24], [0.16, 0.17, 0.27]], 0.0125, 18, 8), { step: 0.58, breaks: 0.5 });
+  for (const a of [0.6, PI - 0.6]) b.add('steel', tube([[Math.cos(a) * 0.09, 0.6 + Math.sin(a) * 0.09, 0.1], [Math.cos(a) * 0.09, 0.6 + Math.sin(a) * 0.09, 0.2], [Math.cos(a) * 0.12, 0.6 + Math.sin(a) * 0.15, 0.215]], 0.009, 12, 7), { step: 0.5 });
+  // Racks of cut patches, ready to weld on: what this post is for.
+  for (const sx of [-1, 1]) {
+    b.add('iron', box(0.13, 0.03, 0.34, 0.007), { at: [sx * 0.24, 0.3, 0.02], step: 0.45 });
+    for (const z of [-0.14, 0.18]) b.add('iron', box(0.13, 0.11, 0.014, 0.004), { at: [sx * 0.24, 0.35, z], step: 0.45 });
+    b.add('iron', box(0.12, 0.03, 0.05, 0.006), { at: [sx * 0.14, 0.27, 0.02], step: 0.45 });
+    row(level + 1, 0.2, 0.29).forEach((x, i) => b.add(['copper', 'steel', 'brass'][(i + (sx > 0 ? 1 : 0)) % 3], plate(rrect(0.27 - i * 0.02, 0.24 + (i % 2) * 0.05, 0.03), 0.012, 0.004, i % 2 ? [circle(0.025, 14, 0.08, 0.07)] : []), { at: [sx * x, 0.445 + (i % 2) * 0.025, 0.02], rot: [0, H, sx * -0.12], step: 0.6 + i * 0.05, breaks: 0.4 + i * 0.12, wear: 1 }));
+  }
 
   // Arm: shoulder at the head origin, reaching along +Z, elbow raised.
   h.add('iron', lathe([[0, 0], [0.13, 0, 1], [0.13, 0.05, 1], [0.08, 0.08], [0.075, 0.15], [0, 0.16]], 26), { step: 0.4 });
@@ -296,6 +343,12 @@ function mender(level) {
   for (const [p, r] of [[[0, 0.12, 0], 0.06], [E, 0.052], [T, 0.04]]) h.add('brass', rod(r, 0.12, 20), { at: p, rot: [0, 0, H], step: 0.65, wear: 1 });
   h.add('rubber', tube([[0.02, 0.14, -0.06], [0.07, 0.42, 0.1], [0.05, 0.56, 0.36], [0.06, 0.4, 0.66], [0, 0.24, 0.88]], 0.013, 40, 8), { step: 0.75, breaks: 0.6 });
   h.add('steel', lathe([[0, 0], [0.03, 0, 1], [0.032, 0.05], [0.016, 0.08], [0.012, 0.17, 1], [0, 0.17]], 16), { at: T, rot: [PI - 0.5, 0, 0], step: 0.8, breaks: 0.8 });
+  // The nozzle glows, and a half-welded patch hangs in its clamp with the bead still hot.
+  h.add('hot', lathe([[0, 0], [0.013, 0, 1], [0.013, 0.02, 1], [0, 0.026]], 12), { at: [0, 0.055, 0.94], rot: [PI - 0.5, 0, 0], step: 0.82 });
+  for (const sx of [-1, 1]) h.add('steel', tube([[sx * 0.055, 0.2, 0.86], [sx * 0.1, 0.12, 0.93], [sx * 0.11, 0.02, 1.0]], 0.0085, 14, 7), { step: 0.82, breaks: 0.45 });
+  h.add('steel', plate(rrect(0.27, 0.2, 0.02), 0.013, 0.004), { at: [0, 0.0, 1.0], rot: [-0.5, 0, 0], step: 0.84, breaks: 0.45, wear: 1 });
+  h.add('copper', plate(rrect(0.17, 0.12, 0.02), 0.01, 0.003), { at: [0, -0.006, 1.011], rot: [-0.5, 0, 0.12], step: 0.86, breaks: 0.45, wear: 1 });
+  for (const [x, y, w, d] of [[0, 0.056, 0.17, 0.009], [0.081, 0.012, 0.009, 0.08]]) h.add('hot', box(w, d, 0.008, 0.002), { at: [x - y * 0.12, y * 0.88 - 0.006, 1.013 - y * 0.48], rot: [-0.5, 0, 0.12], step: 0.88, breaks: 0.45 });
   if (level >= 2) h.add('copper', plate(rrect(0.24, 0.2, 0.04), 0.012, 0.004), { at: [0, 0.27, 0.88], rot: [0.9, 0, 0], step: 0.85, breaks: 0.4 });
   if (level >= 3) { h.add('copper', box(0.2, 0.15, 0.16, 0.02, 2), { at: [0, 0.18, -0.15], step: 0.8, breaks: 0.55 }); lamp(h, [0, 0.255, -0.15], 0.95); }
   return { base: b.compile(), head: h.compile(), headPivot: [0, 1.13, 0], tip: [0, 0.055, 0.94] };
@@ -332,7 +385,20 @@ function press() {
   }
   const head = plate([[-0.8, 0.02], [-0.7, -0.14], [-0.3, -0.18], [-0.2, -0.24], [0.2, -0.24], [0.3, -0.18], [0.7, -0.14], [0.8, 0.02], [0.72, 0.13], [0.3, 0.17], [0.16, 0.24], [-0.16, 0.24], [-0.3, 0.17], [-0.72, 0.13]], 0.42, 0.026);
   b.add('iron', head, { at: [0, 2.26, -0.12] });
-  b.add('brass', plate(rrect(0.46, 0.15, 0.03), 0.02, 0.005), { at: [0, 2.3, 0.1], wear: 1 });
+  // Maker's plate, with the name of the city cast in.
+  b.add('brass', plate(rrect(0.46, 0.15, 0.03), 0.02, 0.005), { at: [0, 2.3, 0.1], wear: 1, tint: [0.5, 0.48, 0.42] });
+  b.add('brass', lettering('HESPER', 0.0155), { at: [0, 2.302, 0.113], wear: 0, tint: [1.5, 1.5, 1.4] });
+  // The back is worked from too: ribs, a firing door, a valve wheel and a lamp to see by.
+  for (const x of [-0.44, -0.15, 0.15, 0.44]) b.add('iron', box(0.05, 0.24, 0.05, 0.01), { at: [x, 2.26, -0.345] });
+  b.add('copper', plate(rrect(0.5, 0.26, 0.04), 0.022, 0.006), { at: [0.1, 0.56, -0.488], rot: [0, PI, 0], wear: 1 });
+  b.bolts('brass', [-0.11, 0.31].flatMap((x) => [[x, 0.65, -0.5], [x, 0.47, -0.5]]), [-H, 0, 0], {}, rivet, 0.016);
+  b.add('iron', box(0.34, 0.3, 0.05, 0.02), { at: [-0.98, 0.24, -0.54] });
+  for (const y of [0.17, 0.225, 0.28]) b.add('hot', box(0.22, 0.02, 0.012, 0.004), { at: [-0.98, y, -0.566] });
+  b.add('brass', ringTube(0.095, 0.013, 30, 8), { at: [-0.98, 1.06, -0.64], wear: 1 });
+  for (const a of [0, PI / 3, (2 * PI) / 3]) b.add('brass', rod(0.008, 0.19, 8), { at: [-0.98, 1.06, -0.64], rot: [0, 0, a], wear: 1 });
+  b.add('steel', rod(0.017, 0.14, 12), { at: [-0.98, 1.06, -0.585], rot: [H, 0, 0] });
+  b.add('copper', tube([[-0.74, 1.2, -0.42], [-0.5, 1.12, -0.52], [-0.3, 0.98, -0.5], [-0.24, 0.8, -0.44]], 0.03, 30, 12), {});
+  lamp(b, [-0.05, 0.805, -0.42]);
   b.bolts('brass', [-0.19, 0.19].flatMap((x) => [[x, 2.345, 0.11], [x, 2.255, 0.11]]), [H, 0, 0], {}, rivet, 0.012);
   b.bolts('steel', [-0.62, -0.5, 0.5, 0.62].map((x) => [x, 2.24, 0.09]), [H, 0, 0], {}, hexBolt, 0.028);
   // Pressure plant: copper boiler, relief stack, gauge and pipe runs on the left.
@@ -364,6 +430,9 @@ function press() {
   b.add('steel', tube([[0.22, 0.815, 0.47], [0.4, 0.82, 0.44], [0.55, 0.82, 0.3]], 0.011, 14, 7), {});
   b.add('steel', tube([[0.22, 0.815, 0.43], [0.4, 0.825, 0.41], [0.56, 0.825, 0.34]], 0.011, 14, 7), {});
 
+  // Handled every day, so its iron is rubbed greyer than the raw stock.
+  for (const p of b.parts) if (p.mat === 'iron') p.tint = [1.7, 1.68, 1.6];
+
   // Ram: screw, slide and die. Origin at the top of its stroke.
   r.add('steel', rod(0.075, 1.045, 26), { at: [0, 0.467, 0] });
   r.add('steel', row(14, 0.12, 0.92).map((y) => { const g = ringTube(0.078, 0.013, 26, 6); g.rotateX(H + 0.07); g.translate(0, y, 0); return g; }), {});
@@ -380,6 +449,20 @@ function press() {
     w.add('iron', lathe([[0, -0.07], [0.05, -0.06], [0.075, -0.02, 1], [0.075, 0.02, 1], [0.05, 0.06], [0, 0.07]], 18), { at: [c * 1.78, 0.075, s * 1.78], rot: [0, 0, 0] });
   }
   return { base: b.compile(), ram: r.compile(), wheel: w.compile() };
+}
+/** Raised capitals built from bars on a 2 by 4 grid, centred on the origin. */
+function lettering(word, u) {
+  const P = [[0, 0, 0, 4], [0, 4, 2, 4], [2, 4, 2, 2], [2, 2, 0, 2]];
+  const FONT = {
+    H: [[0, 0, 0, 4], [2, 0, 2, 4], [0, 2, 2, 2]], E: [[0, 0, 0, 4], [0, 4, 2, 4], [0, 2, 1.6, 2], [0, 0, 2, 0]],
+    S: [[2, 4, 0, 4], [0, 4, 0, 2], [0, 2, 2, 2], [2, 2, 2, 0], [2, 0, 0, 0]], P, R: [...P, [0.7, 2, 2, 0]],
+  };
+  const pitch = 3.4, x0 = -((word.length - 1) * pitch + 2) / 2;
+  return [...word].flatMap((ch, i) => FONT[ch].map(([x1, y1, x2, y2]) => {
+    const g = box((Math.hypot(x2 - x1, y2 - y1) + 0.5) * u, 0.5 * u, 0.01, 0.002);
+    g.rotateZ(Math.atan2(y2 - y1, x2 - x1));
+    return g.translate((x0 + i * pitch + (x1 + x2) / 2) * u, ((y1 + y2) / 2 - 2) * u, 0);
+  }));
 }
 function ingot() {
   const g = box(0.2, 0.055, 0.09, 0.008), p = g.attributes.position;

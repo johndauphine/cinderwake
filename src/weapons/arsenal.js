@@ -4,14 +4,14 @@ import { Kit } from './geo.js';
 import { createFinisher } from './finish.js';
 import { tidebreaker } from './models/tidebreaker.js';
 import { hullgate } from './models/hullgate.js';
-import { longshore, harpoon } from './models/longshore.js';
+import { deepline, harpoon } from './models/deepline.js';
 import { flask } from './models/flask.js';
 import { collar, casing } from './models/spent.js';
 
-const MODELS = { tidebreaker, hullgate, longshore, flask, harpoon, collar, casing };
+const MODELS = { tidebreaker, hullgate, deepline, flask, harpoon, collar, casing };
 
 /** Yard colours, so a gun can be told apart at a glance: harbour teal, oxide red and faded ochre. */
-const PAINT = { tidebreaker: '#44706e', hullgate: '#70382b', longshore: '#8f7443' };
+const PAINT = { tidebreaker: '#3f8a83', hullgate: '#8a2c18', deepline: '#a87f2c' };
 
 export function createArsenal(ctx) {
   const finisher = createFinisher(ctx), baked = new Map();
@@ -36,7 +36,7 @@ export function createArsenal(ctx) {
   function build(name, { lod = 0, own = true } = {}) {
     const b = bake(name, lod);
     // A flask always holds live slag, so it is never quite dark.
-    let heat = { value: new THREE.Vector4(name === 'flask' ? 0.5 : 0, 0, 2.6, 0) }, mats;
+    let heat = { value: new THREE.Vector4(name === 'flask' ? 0.5 : 0, 0, name === 'flask' ? 3 : 2.1, 0) }, mats;
     if (own || !b.shared) {
       mats = b.mats.map((m) => finisher.material(m, b.density, heat, PAINT[name]));
       if (!own) b.shared = { mats, heat };

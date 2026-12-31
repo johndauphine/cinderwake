@@ -10,19 +10,21 @@ import * as THREE from 'three';
 const SIZE = 1024;
 
 /**
+ * hue, hold: the metal's own colour and how firmly it overrides the library's patina, so every metal does not share one rust,
+ * rough: its own sheen, mottle: how blotchy it may be, flat: how much of the library's relief is ironed out,
  * grain: cast texture strength, brush: scratch strength, wear: how far edges have chipped,
  * lift: brightens the library colour, since a gun in shade must still read against dark ground,
  * layers: 1 if there is paint and primer over the metal, stencil: 1 for painted marks, 0 for stamped ones.
  * base is only used while the materials system is missing.
  */
 const FINISH = {
-  blackIron: { lift: 1.5, bare: [0.27, 0.262, 0.255], bareRough: 0.34, grain: 0.55, brush: 0.35, wear: 0.26, layers: 0, stencil: 0, ink: [0.5, 0.49, 0.46], base: { color: 0x2b2f31, metalness: 0.85, roughness: 0.5 } },
-  brass: { bare: [0.86, 0.66, 0.34], bareRough: 0.2, grain: 0.18, brush: 0.55, wear: 0.4, layers: 0, stencil: 0, ink: [0.06, 0.045, 0.03], base: { color: 0x9a7238, metalness: 1, roughness: 0.36 } },
-  verdigrisCopper: { bare: [0.8, 0.42, 0.27], bareRough: 0.28, grain: 0.35, brush: 0.4, wear: 0.42, layers: 0, stencil: 0, ink: [0.04, 0.04, 0.03], base: { color: 0x6d6a55, metalness: 0.75, roughness: 0.55 } },
-  paintedSteel: { lift: 1.15, bare: [0.42, 0.41, 0.4], bareRough: 0.32, grain: 0.22, brush: 0.5, wear: 0.33, layers: 1, stencil: 1, ink: [0.78, 0.7, 0.55], base: { color: 0x43585a, metalness: 0.05, roughness: 0.48 } },
-  rubber: { lift: 1.35, bare: [0.075, 0.075, 0.072], bareRough: 0.62, grain: 0.7, brush: 0.12, wear: -0.7, layers: 0, stencil: 0, ink: [0.02, 0.02, 0.02], base: { color: 0x191b1c, metalness: 0, roughness: 0.78 } },
-  charredWood: { bare: [0.15, 0.088, 0.05], bareRough: 0.5, grain: 0.3, brush: 0.3, wear: 0.24, layers: 0, stencil: 0, ink: [0.02, 0.015, 0.01], base: { color: 0x3a2418, metalness: 0, roughness: 0.62 } },
-  suitPlate: { bare: [0.4, 0.39, 0.37], bareRough: 0.32, grain: 0.4, brush: 0.4, wear: 0.45, layers: 1, stencil: 1, ink: [0.72, 0.5, 0.2], base: { color: 0x34393a, metalness: 0.4, roughness: 0.52 } },
+  blackIron: { hue: [0.05, 0.055, 0.06], hold: 0.96, rough: 0.46, mottle: 0.12, flat: 0.86, lift: 1.5, bare: [0.36, 0.355, 0.35], bareRough: 0.3, grain: 0.4, brush: 0.35, wear: 0.3, layers: 0, stencil: 0, ink: [0.5, 0.49, 0.46], base: { color: 0x2b2f31, metalness: 0.85, roughness: 0.5 } },
+  brass: { hue: [0.46, 0.29, 0.1], hold: 0.8, rough: 0.27, mottle: 0.16, flat: 0.9, bare: [0.86, 0.66, 0.34], bareRough: 0.17, grain: 0.1, brush: 0.55, wear: 0.4, layers: 0, stencil: 0, ink: [0.06, 0.045, 0.03], base: { color: 0x9a7238, metalness: 1, roughness: 0.36 } },
+  verdigrisCopper: { hue: [0.33, 0.2, 0.13], hold: 0.25, rough: 0.5, mottle: 0.3, flat: 0.85, bare: [0.8, 0.42, 0.27], bareRough: 0.28, grain: 0.35, brush: 0.4, wear: 0.42, layers: 0, stencil: 0, ink: [0.04, 0.04, 0.03], base: { color: 0x6d6a55, metalness: 0.75, roughness: 0.55 } },
+  paintedSteel: { hold: 0, rough: 0.42, mottle: 0.08, flat: 0.75, lift: 1.55, bare: [0.42, 0.41, 0.4], bareRough: 0.32, grain: 0.14, brush: 0.5, wear: 0.33, layers: 1, stencil: 1, ink: [0.78, 0.7, 0.55], base: { color: 0x43585a, metalness: 0.05, roughness: 0.48 } },
+  rubber: { hue: [0.022, 0.022, 0.021], hold: 0.7, rough: 0.8, mottle: 0.1, flat: 0.5, lift: 1.35, bare: [0.075, 0.075, 0.072], bareRough: 0.62, grain: 0.7, brush: 0.12, wear: -0.7, layers: 0, stencil: 0, ink: [0.02, 0.02, 0.02], base: { color: 0x191b1c, metalness: 0, roughness: 0.78 } },
+  charredWood: { hue: [0.06, 0.034, 0.02], hold: 1, rough: 0.55, mottle: 0, flat: 1, bare: [0.19, 0.11, 0.062], bareRough: 0.42, grain: 0, brush: 0.15, wear: 0.24, layers: 0, stencil: 0, ink: [0.02, 0.015, 0.01], base: { color: 0x3a2418, metalness: 0, roughness: 0.62 } },
+  suitPlate: { hold: 0, rough: 0.5, mottle: 0.1, flat: 0.3, bare: [0.4, 0.39, 0.37], bareRough: 0.32, grain: 0.4, brush: 0.4, wear: 0.45, layers: 1, stencil: 1, ink: [0.72, 0.5, 0.2], base: { color: 0x34393a, metalness: 0.4, roughness: 0.52 } },
 };
 
 /* ------------------------------------------------------------------ generated textures */
@@ -77,6 +79,8 @@ function put(out, layer, n, x, y, ch, v) {
 }
 
 /* Marks sheet: 4 x 4 cells. Letterforms are stroked on a small grid so they read as invented yard stamps. */
+/** Special surfaces, stored where a mark's cell number would be: grain along Y instead of Z, coated lens, molten glass. */
+export const LOOK = { grainUp: -1, lens: -2, ember: -3 };
 export const MARK = { crest: 0, serialT: 1, chevron: 2, dial: 3, crestH: 4, serialH: 5, crestL: 6, serialL: 7, glyphs: 8, bar: 9, vent: 10, band: 11, flask: 12, seal: 13, tally: 14, note: 15 };
 
 function drawMarks(rng) {
@@ -88,18 +92,29 @@ function drawMarks(rng) {
   const cell = (id, fn) => { g.save(); g.translate((id % 4) * S, Math.floor(id / 4) * S); g.beginPath(); g.rect(4, 4, S - 8, S - 8); g.clip(); fn(); g.restore(); };
   const line = (w, ...p) => { g.lineWidth = w; g.beginPath(); p.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
   const text = (s, x, y, px, align = 'center') => { g.font = `700 ${px}px Bahnschrift, "Arial Narrow", sans-serif`; g.textAlign = align; g.textBaseline = 'middle'; g.fillText(s, x, y); };
-  // Yard script: a stem with one to three branches, so no two glyphs match a real alphabet.
-  const glyph = (x, y, w, h, lw) => {
-    const stem = x + w * rng.pick([0.15, 0.5, 0.85]);
-    line(lw, [stem, y], [stem, y + h]);
-    const k = rng.int(1, 3);
-    for (let i = 0; i < k; i++) {
-      const yy = y + h * rng.pick([0.08, 0.35, 0.62, 0.92]), side = stem > x + w * 0.5 ? x : x + w;
-      if (rng() < 0.5) line(lw, [stem, yy], [side, yy]); else line(lw, [stem, yy], [side, yy + h * rng.pick([-0.25, 0.25])]);
+  // Tideline script, an invented alphabet: every letter is a weight hung from a line, and the line breaks between words.
+  const bow = (lw, x, y, r, a, b) => { g.lineWidth = lw; g.beginPath(); g.arc(x, y, r, a, b); g.stroke(); };
+  const LETTERS = [
+    (x, y, w, h, l) => { line(l, [x + w / 2, y], [x + w / 2, y + h * 0.42]); bow(l, x + w / 2, y + h * 0.7, h * 0.24, 0, 7); },
+    (x, y, w, h, l) => { line(l, [x + w * 0.2, y], [x + w * 0.2, y + h]); line(l, [x + w * 0.8, y], [x + w * 0.8, y + h * 0.6]); },
+    (x, y, w, h, l) => line(l, [x + w * 0.1, y], [x + w / 2, y + h * 0.92], [x + w * 0.9, y]),
+    (x, y, w, h, l) => { line(l, [x + w / 2, y], [x + w / 2, y + h * 0.7]); bow(l, x + w / 2, y + h * 0.52, w * 0.42, 0.15, Math.PI - 0.15); },
+    (x, y, w, h, l) => line(l, [x + w * 0.2, y], [x + w * 0.2, y + h * 0.9], [x + w * 0.9, y + h * 0.9]),
+    (x, y, w, h, l) => { line(l, [x + w / 2, y], [x + w / 2, y + h]); line(l, [x + w * 0.1, y + h * 0.55], [x + w * 0.9, y + h * 0.55]); },
+    (x, y, w, h, l) => { bow(l, x + w / 2, y, w * 0.42, 0, Math.PI); g.fillRect(x + w / 2 - l * 0.7, y + h * 0.74, l * 1.4, l * 1.4); },
+  ];
+  const script = (n, x, y, w, h, lw) => {
+    const step = w / n, split = n > 5 ? Math.ceil(n * 0.55) : n;
+    let last = -1;
+    for (let i = 0; i < n; i++) {
+      let k = rng.int(0, LETTERS.length - 1);
+      if (k === last) k = (k + 1) % LETTERS.length;
+      last = k;
+      LETTERS[k](x + i * step + step * 0.14, y + lw / 2, step * 0.72, h, lw);
     }
-    if (rng() < 0.35) g.fillRect(x + w * 0.35, y + h + lw, w * 0.3, lw);
+    g.fillRect(x, y - lw / 2, split * step - (split < n ? step * 0.12 : 0), lw);
+    if (split < n) g.fillRect(x + split * step + step * 0.06, y - lw / 2, (n - split) * step - step * 0.06, lw);
   };
-  const script = (n, x, y, w, h, lw) => { for (let i = 0; i < n; i++) glyph(x + (i * w) / n, y, (w / n) * 0.62, h, lw); };
 
   // A wave parted by a wedge.
   cell(MARK.crest, () => {
@@ -107,16 +122,14 @@ function drawMarks(rng) {
     for (const s of [-1, 1]) for (let i = 0; i < 3; i++) line(10, [128 + s * 54, 88 + i * 30], [128 + s * 84, 70 + i * 30], [128 + s * 112, 88 + i * 30]);
     script(6, 34, 186, 194, 34, 7);
   });
-  cell(MARK.serialT, () => { text('TB-0417', 128, 84, 62); g.fillRect(16, 124, 224, 6); script(9, 20, 148, 222, 28, 6); text('HESPER DEEP', 128, 212, 30); });
+  cell(MARK.serialT, () => { text('TB-0417', 128, 84, 62); g.fillRect(16, 122, 224, 5); script(7, 18, 146, 220, 36, 7); text('HESPER DEEP', 128, 218, 30); });
   cell(MARK.chevron, () => { for (let i = -2; i < 6; i++) { g.beginPath(); g.moveTo(i * 60, 250); g.lineTo(i * 60 + 90, 6); g.lineTo(i * 60 + 122, 6); g.lineTo(i * 60 + 32, 250); g.fill(); } });
   cell(MARK.dial, () => {
-    g.lineWidth = 6; g.beginPath(); g.arc(128, 128, 116, 0, 7); g.stroke();
-    for (let i = 0; i <= 30; i++) {
-      const a = Math.PI * (0.75 + (1.5 * i) / 30), big = i % 5 === 0;
-      line(big ? 8 : 4, [128 + Math.cos(a) * 106, 128 + Math.sin(a) * 106], [128 + Math.cos(a) * (big ? 78 : 90), 128 + Math.sin(a) * (big ? 78 : 90)]);
-    }
-    g.lineWidth = 16; g.beginPath(); g.arc(128, 128, 66, Math.PI * 1.85, Math.PI * 2.25); g.stroke();
-    script(3, 98, 178, 66, 22, 5);
+    // A quadrant: the pointer hinges at the bottom middle and sweeps a third of a turn, with the danger band on the right.
+    const at = (a, r) => [128 + Math.sin(a) * r, 226 - Math.cos(a) * r];
+    for (let i = 0; i <= 20; i++) { const a = -1.05 + (2.1 * i) / 20, big = i % 5 === 0; line(big ? 9 : 5, at(a, 196), at(a, big ? 158 : 176)); }
+    g.lineWidth = 15; g.beginPath(); g.arc(128, 226, 140, -Math.PI / 2 + 0.55, -Math.PI / 2 + 1.05); g.stroke();
+    g.lineWidth = 5; g.beginPath(); g.arc(128, 226, 206, -Math.PI / 2 - 1.05, -Math.PI / 2 + 1.05); g.stroke();
   });
   // Two bores behind a gate.
   cell(MARK.crestH, () => {
@@ -125,14 +138,14 @@ function drawMarks(rng) {
     line(13, [30, 142], [226, 142]); line(13, [30, 32], [30, 148]); line(13, [226, 32], [226, 148]);
     script(6, 34, 184, 194, 34, 7);
   });
-  cell(MARK.serialH, () => { text('HG-22', 128, 84, 76); g.fillRect(16, 130, 224, 6); script(9, 20, 152, 222, 28, 6); text('TWIN BORE', 128, 214, 30); });
+  cell(MARK.serialH, () => { text('HG-22', 128, 78, 76); g.fillRect(16, 122, 224, 5); script(7, 18, 146, 220, 36, 7); text('TWIN BORE', 128, 218, 30); });
   // A barb over three tide lines.
   cell(MARK.crestL, () => {
     line(13, [22, 80], [206, 80]); line(13, [236, 80], [178, 46]); line(13, [236, 80], [178, 114]);
     for (let i = 0; i < 3; i++) line(8, [40 + i * 20, 130 + i * 15], [216 - i * 20, 130 + i * 15]);
     script(6, 34, 190, 194, 34, 7);
   });
-  cell(MARK.serialL, () => { text('LS-09', 128, 84, 76); g.fillRect(16, 130, 224, 6); script(9, 20, 152, 222, 28, 6); text('LINE CLEAR', 128, 214, 30); });
+  cell(MARK.serialL, () => { text('DL-09', 128, 78, 76); g.fillRect(16, 122, 224, 5); script(7, 18, 146, 220, 36, 7); text('LINE CLEAR', 128, 218, 30); });
   cell(MARK.glyphs, () => { for (let i = 0; i < 3; i++) script(8 - i, 22, 30 + i * 74, 214, 44, 8); });
   cell(MARK.bar, () => { text('240', 128, 70, 88); text('BAR', 128, 142, 52); script(5, 44, 186, 170, 34, 7); });
   cell(MARK.vent, () => { line(16, [128, 150], [128, 40]); line(16, [84, 84], [128, 36], [172, 84]); text('VENT', 128, 198, 64); });
@@ -192,14 +205,21 @@ const FRAG_HEAD = /* glsl */`
 precision highp sampler2DArray; precision highp sampler3D;
 varying vec4 vWpFx; varying vec4 vWpMark; varying vec3 vWpPos; varying vec3 vWpNrm; varying vec2 vWpUv;
 uniform sampler2DArray wpSheet; uniform sampler3D wpDensity;
-uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpA, wpB, wpHeat;
+uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpA, wpB, wpHeat, wpHue; uniform vec3 wpC;
 float wpAo = 1.0; vec3 wpGlow = vec3(0.0);
 
 /* Furnace range only: dull red, then #ff5a14, then #ffc36b. */
 vec3 wpBlackBody(float t) {
   vec3 c = mix(vec3(0.42, 0.012, 0.0), vec3(1.0, 0.102, 0.007), smoothstep(0.08, 0.55, t));
   c = mix(c, vec3(1.0, 0.546, 0.147), smoothstep(0.5, 1.0, t));
-  return c * t * t * (0.3 + 1.1 * t * t);
+  return c * t * t * (0.32 + 0.68 * t * t);
+}
+/* How far a point behind the surface slides per metre of depth, in the units of coordinate c. */
+vec2 wpTilt(vec2 c, vec3 N) {
+  vec3 V = normalize(vViewPosition), p1 = dFdx(-vViewPosition), p2 = dFdy(-vViewPosition), r1 = cross(p2, N), r2 = cross(N, p1);
+  float det = dot(p1, r1);
+  vec3 gx = (r1 * dFdx(c.x) + r2 * dFdy(c.x)) / det, gy = (r1 * dFdx(c.y) + r2 * dFdy(c.y)) / det;
+  return vec2(dot(gx, V), dot(gy, V)) / max(abs(dot(N, V)), 0.3);
 }
 float wpMarkAt(vec2 m, float cell) {
   float c = cell - 1.0;
@@ -216,6 +236,7 @@ const FRAG_BODY = /* glsl */`
   vec4 s1 = texture(wpSheet, vec3(vWpUv * 9.0, 1.0));
   vec4 s2 = texture(wpSheet, vec3(vWpUv.yx * 27.0 + 0.43, 1.0));
   float tone = vWpMark.w;
+  normal = normalize(mix(normal, nonPerturbedNormal, wpC.z));
 
   vec3 q = (vWpPos + normalize(vWpNrm) * 0.0075 - wpMin) / wpSize;
   float occ = smoothstep(0.1, 0.42, texture(wpDensity, q).r);
@@ -230,14 +251,40 @@ const FRAG_BODY = /* glsl */`
   float hair = smoothstep(0.35, 0.9, s1.r + s2.r * 0.45) * wpA.y * (0.35 + 0.65 * n1.g);
   bare = max(bare, hair * 0.6);
 
-  vec3 col = diffuseColor.rgb * wpB.w * mix(0.74, 1.22, n1.r) * mix(0.84, 1.14, tone);
-  col = mix(col, col * vec3(0.55, 0.5, 0.46), smoothstep(0.52, 0.8, n2.g) * 0.55);
+  /* Keep the library's light and dark, but not its colour, where this metal has its own. */
+  float lum = dot(diffuseColor.rgb, vec3(0.3333)) / max(dot(wpHue.rgb, vec3(0.3333)), 1e-3);
+  vec3 col = mix(diffuseColor.rgb, wpHue.rgb * mix(1.0, clamp(lum, 0.6, 1.5), 0.25), wpHue.a);
+  col *= wpB.w * (1.0 + wpC.y * (n1.r - 0.5) * 2.0) * mix(0.86, 1.12, tone);
+  col = mix(col, col * vec3(0.6, 0.56, 0.52), smoothstep(0.52, 0.8, n2.g) * wpC.y * 2.0);
   col = mix(col, vec3(0.19, 0.075, 0.035), primer * 0.85);
   col = mix(col, wpBare.rgb * mix(0.72, 1.1, n2.r), bare);
 
-  float rough = roughnessFactor + (n2.g - 0.5) * 0.3 + (n1.r - 0.5) * 0.22 + (tone - 0.5) * 0.12;
+  float rough = mix(roughnessFactor, wpC.x, max(0.65, wpHue.a * 0.92)) + (n2.g - 0.5) * 0.2 + (n1.r - 0.5) * 0.16 + (tone - 0.5) * 0.1;
   rough = mix(rough, wpBare.a + (n3.r - 0.5) * 0.28, bare);
-  float metal = mix(metalnessFactor, wpB.z, bare) * (1.0 - primer);
+  /* Rust in the library also dulls the metal, so that is held back by the same amount as its colour. */
+  float metal = mix(mix(metalnessFactor, 0.9 * wpB.z, wpHue.a * wpHue.a), wpB.z, bare) * (1.0 - primer);
+
+#ifdef WP_WOOD
+  {
+    /* Quarter-sawn timber: growth layers run dead straight along the part, dark latewood between pale earlywood. */
+    float along = vWpMark.z < -0.5 ? vWpPos.y : vWpPos.z, over = vWpMark.z < -0.5 ? vWpPos.z : vWpPos.y;
+    float drift = (texture(wpSheet, vec3(along * 0.7, tone, 0.0)).r - 0.5) * 0.0035;
+    float layer = vWpPos.x * 0.55 + over + drift;
+    float broad = texture(wpSheet, vec3(along * 0.5, layer * 9.0, 0.0)).r, fine = texture(wpSheet, vec3(along * 1.6, layer * 46.0, 0.0)).g;
+    float late = smoothstep(0.45, 0.8, fine), pore = smoothstep(0.62, 0.85, texture(wpSheet, vec3(along * 5.0, layer * 120.0, 0.0)).r);
+    vec3 wood = mix(vec3(0.15, 0.078, 0.038), vec3(0.075, 0.036, 0.018), broad) * mix(1.15, 0.5, late) * (1.0 - 0.45 * pore);
+    /* Char: a soft scorch that runs with the grain and deepens in every recess. */
+    float scorch = texture(wpSheet, vec3(along * 1.1 + 0.4, layer * 3.0, 0.0)).r;
+    wood *= mix(1.0, 0.34, clamp(smoothstep(0.35, 1.0, scorch) * 0.6 + cav, 0.0, 1.0));
+    col = mix(wood, wpBare.rgb * mix(1.1, 0.7, late), bare);
+    rough = 0.5 + 0.16 * late + 0.14 * pore - 0.1 * bare;
+    float hgt = -(late * 0.00005 + pore * 0.00006);
+    vec3 p1 = dFdx(-vViewPosition), p2 = dFdy(-vViewPosition), r1 = cross(p2, normal), r2 = cross(normal, p1);
+    float det = dot(p1, r1);
+    normal = normalize(abs(det) * normal - sign(det) * (dFdx(hgt) * r1 + dFdy(hgt) * r2));
+    metal = 0.0;
+  }
+#endif
 
   /* Oil and soot settle where nobody can wipe. */
   float grime = clamp(cav * 0.75 + smoothstep(0.6, 0.9, n1.g) * 0.25, 0.0, 1.0) * wpA.w;
@@ -250,7 +297,7 @@ const FRAG_BODY = /* glsl */`
   vec3 heatTint = mix(vec3(1.0, 0.82, 0.5), mix(vec3(0.62, 0.42, 0.62), vec3(0.4, 0.52, 0.78), smoothstep(0.6, 0.95, temper)), smoothstep(0.3, 0.65, temper));
   col *= mix(vec3(1.0), heatTint, smoothstep(0.1, 0.4, temper) * 0.55 * metal);
 
-  vec2 bump = (n3.ba - 0.5) * wpA.x * (1.0 - 0.7 * bare) + (s1.ba - 0.5) * wpA.y * 1.5 + (s2.ba - 0.5) * wpA.y * 0.8;
+  vec2 bump = (n3.ba - 0.5) * wpA.x * (1.0 - 0.7 * bare) + (s1.ba - 0.5) * wpA.y * 0.45 + (s2.ba - 0.5) * wpA.y * 0.35;
 
   if (vWpMark.z > 0.5) {
     vec2 m = vWpMark.xy;
@@ -258,7 +305,7 @@ const FRAG_BODY = /* glsl */`
       float cell = floor(vWpMark.z + 0.5), ink = wpMarkAt(m, cell);
       vec2 e = vec2(0.012, 0.0);
       vec2 slope = vec2(wpMarkAt(m + e.xy, cell) - wpMarkAt(m - e.xy, cell), wpMarkAt(m + e.yx, cell) - wpMarkAt(m - e.yx, cell));
-      float worn = smoothstep(0.24, 0.42, ragged) * (1.0 - bare * wpB.y);
+      float worn = smoothstep(0.12, 0.26, ragged) * (1.0 - bare * wpB.y);
       ink *= mix(1.0, worn, wpB.y);
       col = mix(col, wpInk * mix(0.75, 1.1, n2.r), ink * mix(0.8, 0.92, wpB.y));
       metal *= 1.0 - ink * wpB.y;
@@ -275,13 +322,49 @@ const FRAG_BODY = /* glsl */`
   float len = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
   normal = normalize(normal + (T * bump.x + B * bump.y) * len);
 
+  vec3 V = normalize(vViewPosition);
+  float ndv = abs(dot(normal, V));
+
+  if (vWpMark.z < -1.5 && vWpMark.z > -2.5) {
+    /* Coated lens: a dark tube seen through it, a violet to sea-green bloom and one faint ghost off the inner glass. */
+    normal = nonPerturbedNormal;
+    vec2 c = (vWpMark.xy - 0.5) * 2.0, k = wpTilt(vWpMark.xy, normal) * 0.03;
+    float tube = smoothstep(0.35, 1.0, length(c - k)), ghost = smoothstep(0.12, 0.0, abs(length(c + k * 0.6 + vec2(0.2, -0.24)) - 0.3));
+    col = mix(vec3(0.2, 0.06, 0.26), vec3(0.05, 0.27, 0.24), smoothstep(-0.6, 0.7, c.y + k.y * 0.5)) * mix(0.75, 0.16, tube) + ghost * vec3(0.03, 0.07, 0.06);
+    col *= smoothstep(1.0, 0.9, length(c));
+    rough = 0.06; metal = 0.9; wpAo = 1.0;
+  }
+
   diffuseColor.rgb = max(col, vec3(0.0));
   roughnessFactor = clamp(rough, 0.08, 1.0);
   metalnessFactor = clamp(metal, 0.0, 1.0);
 
-  /* Cooler skin forms where air moves, so hot metal is never one flat colour. */
-  float t = clamp(wpHeat.x * vWpFx.z * mix(0.78, 1.14, n2.r), 0.0, 1.1);
-  wpGlow = wpBlackBody(t) * wpHeat.z + vec3(1.0, 0.36, 0.07) * (vWpFx.w > 1.0 ? vWpFx.w - 1.0 : vWpFx.w * wpHeat.y) * mix(0.7, 1.2, n1.r);
+  /* The pulse is a surge of temperature, not added paint, so it climbs the same colours and keeps the part's gradient. */
+  float surge = wpHeat.y * min(vWpFx.w, 1.0) * step(vWpFx.w, 1.0) * 0.3 * (0.35 + 0.65 * vWpFx.z);
+  float t = clamp((wpHeat.x * vWpFx.z + surge) * mix(0.93, 1.05, n2.r), 0.0, 1.05);
+  wpGlow = wpBlackBody(t) * wpHeat.z * (0.45 + 0.6 * ndv) + vec3(1.0, 0.36, 0.07) * max(vWpFx.w - 1.0, 0.0);
+  /* Light thrown by hot metal onto its neighbours. */
+  float near = texture(wpDensity, q).g, fire = wpHeat.x + wpHeat.y * 0.22;
+  wpGlow += (col * 1.6 + 0.012) * vec3(1.0, 0.27, 0.05) * near * fire * fire * 2.4;
+
+  if (vWpMark.z < -2.5) {
+    /* Molten slag behind thick glass: crust plates drift at three depths, bright where they part, hotter towards the foot. */
+    normal = nonPerturbedNormal;
+    vec2 k = wpTilt(vWpUv, normal);
+    float low = smoothstep(0.03, -0.034, vWpPos.y), sum = 0.0;
+    for (int i = 0; i < 3; i++) {
+      float dep = 0.0025 + 0.006 * float(i), scale = 11.0 - 2.5 * float(i);
+      vec2 p = (vWpUv - k * dep) * vec2(scale, scale * 1.25) + vec2(0.37, 0.21) * float(i) + vec2(0.0, wpHeat.w * (0.4 + 0.25 * float(i)));
+      float seam = 1.0 - smoothstep(0.0, 0.3, abs(texture(wpSheet, vec3(p, 0.0)).r - 0.5));
+      sum += seam * seam * (0.3 + 0.16 * float(i));
+    }
+    float body = clamp(0.2 + 0.34 * low + 0.62 * sum * mix(0.6, 1.1, low), 0.0, 1.05), rim = pow(1.0 - ndv, 3.0);
+    /* The slag sits back from the seams, so the thick glass goes dark there. */
+    body *= smoothstep(-0.0185, -0.0125, vWpPos.y) * smoothstep(0.0145, 0.0085, vWpPos.y) * 0.6 + 0.4;
+    wpGlow = wpBlackBody(body * (0.62 + 0.5 * wpHeat.x)) * wpHeat.z * (1.0 - 0.85 * rim) + vec3(0.05, 0.018, 0.006) * rim;
+    diffuseColor.rgb = vec3(0.02, 0.009, 0.005);
+    roughnessFactor = 0.07; metalnessFactor = 0.0; wpAo = 1.0;
+  }
 }
 `;
 
@@ -295,11 +378,11 @@ reflectedLight.directSpecular *= mix(1.0, wpAo, 0.6);
 export function createFinisher(ctx) {
   const sheet = buildSheet(ctx.rng.fork(41));
 
-  /** heat is the instance's shared uniform: x heat 0..1, y pulse, z gain. paint is the CSS colour of painted parts. */
+  /** heat is the instance's shared uniform: x heat 0..1, y pulse, z gain, w slag drift. paint is the CSS colour of painted parts. */
   function material(name, density, heat, paint) {
     const lib = ctx.systems.materials, f = FINISH[name];
     // The library's own wear is turned down because the edge tags here know exactly where the bevels are.
-    const opts = { wear: 0.34, wetness: 0.4 };
+    const opts = { wear: 0.15, wetness: 0.4 };
     if (f.layers && paint) opts.tint = paint;
     const base = lib && !lib.stub ? lib.get(name, opts) : new THREE.MeshStandardMaterial({ ...f.base, ...(opts.tint && { color: paint }) });
     const m = base.clone();
@@ -309,18 +392,22 @@ export function createFinisher(ctx) {
       wpInk: { value: new THREE.Vector3(...f.ink) }, wpBare: { value: new THREE.Vector4(...f.bare, f.bareRough) },
       wpA: { value: new THREE.Vector4(f.grain, f.brush, f.wear, name === 'rubber' ? 0.35 : 0.8) },
       wpB: { value: new THREE.Vector4(f.layers, f.stencil, name === 'rubber' || name === 'charredWood' ? 0 : 1, f.lift || 1) }, wpHeat: heat,
+      wpHue: { value: new THREE.Vector4(...(f.hue || [0.2, 0.2, 0.2]), f.hold) }, wpC: { value: new THREE.Vector3(f.rough, f.mottle, f.flat) },
     };
     m.onBeforeCompile = (shader, renderer) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${VERT_HEAD}`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);
-      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${FRAG_HEAD}`)
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${name === 'charredWood' ? '#define WP_WOOD\n' : ''}${FRAG_HEAD}`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${FRAG_BODY}`)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += wpGlow;')
         .replace('#include <aomap_fragment>', `#include <aomap_fragment>\n${AO_BODY}`);
       base.onBeforeCompile?.call(m, shader, renderer);
+      // The library chips every bevel alike. Guns chip where they are handled (Kit.contact), so theirs is held back here.
+      const lay = shader.uniforms.mtPat;
+      if (f.layers && lay) shader.uniforms.mtPat = { value: lay.value.clone().setW(lay.value.w - 0.42) };
     };
-    m.customProgramCacheKey = () => `wp1|${base.customProgramCacheKey?.() ?? ''}`;
+    m.customProgramCacheKey = () => `wp${name === 'charredWood' ? 'wood' : '1'}|${base.customProgramCacheKey?.() ?? ''}`;
     return m;
   }
 

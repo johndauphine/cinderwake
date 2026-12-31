@@ -5,6 +5,7 @@
  * wall stands between the shooter's body and the muzzle, or between the muzzle and the target, the wall takes the round.
  */
 import * as THREE from 'three';
+import { HARPOON } from './models/deepline.js';
 import { partScale, falloff } from './specs.js';
 
 // WORLD is physics.MASK.WORLD_SHOT: solid to bullets, so railings and invisible bounds are left out.
@@ -164,7 +165,7 @@ export function createBallistics(ctx, arsenal) {
 
   function worldImpact(h, weapon, k, loud) {
     S.vfx?.impact?.(h.point, h.normal, h.surface, k);
-    S.vfx?.decal?.(h.point, h.normal, h.surface, weapon === 'longshore' ? 0.34 : 0.12 + rng() * 0.07);
+    S.vfx?.decal?.(h.point, h.normal, h.surface, weapon === 'deepline' ? 0.34 : 0.12 + rng() * 0.07);
     if (loud) S.audio?.play?.(`impact_${h.surface === 'core' ? 'metal' : h.surface}`, { pos: h.point, gain: weapon === 'hullgate' ? 0.6 : 1 });
     if (weapon !== 'tidebreaker') return;
     // Rivets that strike at a shallow angle skip away.
@@ -195,7 +196,6 @@ export function createBallistics(ctx, arsenal) {
   /* ---------------------------------------------------------------- harpoons */
 
   const bolts = Array.from({ length: 6 }, () => ({ live: false, stuck: 0, pos: new THREE.Vector3(), dir: new THREE.Vector3(), left: 0, flown: 0, pierced: 0, mult: 1, spec: null, buff: 1, struck: [], pin: null, mesh: null }));
-  const LENGTH = 0.6;
 
   function boltMesh(b) {
     if (!b.mesh) {
@@ -234,7 +234,7 @@ export function createBallistics(ctx, arsenal) {
         S.vfx?.impact?.(foe.point, foe.normal, foe.surface || 'ceramic', 1.8);
         b.pos.copy(foe.point); b.flown += foe.dist; todo -= step;
         b.struck.push(e);
-        const killed = deliver(e, dmg, foe.part, foe.point, foe.normal, b.dir, 'longshore', b.spec);
+        const killed = deliver(e, dmg, foe.part, foe.point, foe.normal, b.dir, 'deepline', b.spec);
         if (killed && !b.pin && LIGHT.has(e.type)) pinBehind(b, e, foe.point);
         b.mult *= 0.78;
         if (++b.pierced >= b.spec.pierce) { retire(b); return; }
@@ -272,11 +272,11 @@ export function createBallistics(ctx, arsenal) {
   function stick(b, wall) {
     b.live = false; b.stuck = 14;
     // Leave the shaft standing out of the wall, further out when there is a body on it.
-    const depth = LENGTH - (b.pin ? 0.12 : 0.2);
+    const depth = HARPOON - (b.pin ? 0.12 : 0.2);
     b.mesh.position.copy(wall.point).addScaledVector(b.dir, -depth);
     b.wobble = 1;
     pellet.copy(b.dir);
-    worldImpact(wall, 'longshore', 2, true);
+    worldImpact(wall, 'deepline', 2, true);
     S.render?.addShake?.(0.05 / (1 + b.flown * 0.08), 0.18);
     if (wall.surface === 'water') retire(b);
   }
@@ -385,7 +385,7 @@ export function createBallistics(ctx, arsenal) {
       for (const b of bolts) {
         if (b.live) {
           advance(b, b.spec.speed * dt);
-          if (b.live) b.mesh.position.copy(b.pos).addScaledVector(b.dir, -LENGTH);
+          if (b.live) b.mesh.position.copy(b.pos).addScaledVector(b.dir, -HARPOON);
         } else if (b.stuck > 0) {
           // The shaft hums for a moment after it bites.
           b.wobble = Math.max(0, b.wobble - dt * 2.2);

@@ -9,15 +9,15 @@ export const LAYER = { steel: 0, quilt: 1, rubber: 2, web: 3, hide: 4, cast: 5, 
 
 /** tile: metres covered by one repeat of the detail layer. wear: how readily edges chip to bare metal or thread. */
 export const SURF = {
-  plate: { color: 0x474e51, rough: 0.52, metal: 0.55, layer: LAYER.steel, tile: 0.34, wear: 0.9 },
-  plateDark: { color: 0x32383b, rough: 0.58, metal: 0.55, layer: LAYER.steel, tile: 0.27, wear: 0.75 },
+  plate: { color: 0x656d70, rough: 0.4, metal: 0.92, layer: LAYER.steel, tile: 0.42, wear: 0.8 },
+  plateDark: { color: 0x454c50, rough: 0.5, metal: 0.88, layer: LAYER.steel, tile: 0.36, wear: 0.65 },
   /** Faded hull paint on the salvaged hatch cover: the palest large shape on her. */
-  hatch: { color: 0x84968d, rough: 0.6, metal: 0.52, layer: LAYER.steel, tile: 0.34, wear: 0.95 },
+  hatch: { color: 0x7f948a, rough: 0.46, metal: 0.12, layer: LAYER.steel, tile: 0.34, wear: 0.95 },
   steel: { color: 0x8b8a86, rough: 0.36, metal: 1, layer: LAYER.turned, tile: 0.16, wear: 0.3 },
   iron: { color: 0x55555a, rough: 0.52, metal: 0.95, layer: LAYER.cast, tile: 0.2, wear: 0.6 },
   brass: { color: 0x86704f, rough: 0.42, metal: 1, layer: LAYER.cast, tile: 0.22, wear: 0.65, patina: 0.55 },
   copper: { color: 0xc67a52, rough: 0.42, metal: 1, layer: LAYER.turned, tile: 0.12, wear: 0.4, patina: 0.8 },
-  quilt: { color: 0x736b57, rough: 0.9, metal: 0, layer: LAYER.quilt, tile: 0.125, wear: 0.18 },
+  quilt: { color: 0x5f5a4b, rough: 0.92, metal: 0, layer: LAYER.quilt, tile: 0.27, wear: 0.1 },
   canvas: { color: 0x625c4a, rough: 0.88, metal: 0, layer: LAYER.canvas, tile: 0.11, wear: 0.3 },
   rubber: { color: 0x2d3134, rough: 0.62, metal: 0, layer: LAYER.rubber, tile: 0.1, wear: 0.2 },
   web: { color: 0x4a4434, rough: 0.86, metal: 0, layer: LAYER.web, tile: 0.05, wear: 0.35 },
@@ -95,7 +95,7 @@ function buildLayers(N) {
   const data = new Uint8Array(N * N * 4 * 8);
   const fine = fbm(N, 64, 64, 3, 11), mid = fbm(N, 12, 12, 4, 23), broad = fbm(N, 4, 4, 4, 31);
   const grit = valueNoise(N, 256, 256, 71);
-  const brush = fbm(N, 4, 160, 2, 41), pores = cells(N, 34, 7), dents = cells(N, 7, 91), grain = cells(N, 26, 13);
+  const brush = fbm(N, 4, 160, 2, 41), pores = cells(N, 34, 7), grain = cells(N, 26, 13);
 
   /** height in arbitrary units, rough as an offset around 0.5, normal strength k. */
   const write = (layer, height, rough, k) => {
@@ -117,28 +117,27 @@ function buildLayers(N) {
   };
   const tri = (v) => Math.abs(((v % 1) + 1) % 1 - 0.5) * 2;
 
-  // Hammered, oiled plate: shallow dents, casting pits and scratches.
+  // Rolled plate, dressed with a grinder: long low waves, a faint one-way grain and a few scratches. No cell noise here,
+  // because any pebbling reads as leather.
   {
-    const [h, r] = make((u, v, i) => {
-      const pit = sstep(0.3, 0.05, pores.near[i]) * sstep(0.5, 0.75, mid[i]);
-      const dent = sstep(0, 0.9, dents.near[i]) * 0.1;
-      return [0.62 + dent + (fine[i] - 0.5) * 0.09 + (grit[i] - 0.5) * 0.03 - pit * 0.3, 0.5 + (mid[i] - 0.5) * 0.9 + (fine[i] - 0.5) * 0.3 + pit * 0.2];
-    });
-    scratches(h, N, 70, 5, 0.16);
-    write(LAYER.steel, h, r, 2.6);
+    const [h, r] = make((u, v, i) => [0.62 + (broad[i] - 0.5) * 0.34 + (brush[i] - 0.5) * 0.022, 0.5 + (broad[i] - 0.5) * 0.75 + (brush[i] - 0.5) * 0.2 + (mid[i] - 0.5) * 0.3]);
+    scratches(h, N, 46, 5, 0.1, 0.5);
+    write(LAYER.steel, h, r, 1.5);
   }
-  // Diamond quilting with a stitched channel over a visible weave. Two diamonds per tile.
+  // Padded canvas: hand-stitched rows that wander, some spaced wider than others, with loose cloth puckering off the
+  // thread. The padding is soft and uneven; wrinkles run across it, so the rows never read as a printed grid.
   {
     const [h, r] = make((u, v, i) => {
-      const a = (u + v) * 2, b = (u - v) * 2, da = tri(a + 0.5), db = tri(b + 0.5);
-      const ch = Math.min(da, db), puff = Math.sqrt(sstep(0, 1, ch * 1.25)) * 0.62;
-      const run = da < db ? b : a;
-      const stitch = sstep(0.075, 0.03, ch) * sstep(0.35, 0.6, tri(run * 9));
-      const w = (Math.sin(u * Math.PI * 2 * 64) * Math.sin(v * Math.PI * 2 * 64)) * 0.022;
-      const pucker = Math.sin(run * Math.PI * 2 * 9) * sstep(0.45, 0.05, ch) * 0.035;
-      return [0.18 + puff + stitch * 0.16 + w + pucker + (broad[i] - 0.5) * 0.12, 0.55 + (mid[i] - 0.5) * 0.5 - stitch * 0.2];
+      const wu = u + (broad[i] - 0.5) * 0.085 + 0.02 * Math.sin(v * Math.PI * 4), wv = v + (broad[mod(i + (N >> 1) * N, N * N)] - 0.5) * 0.085 + 0.025 * Math.sin(u * Math.PI * 2);
+      const a = (wu + wv) * 2 + 0.09 * Math.sin((wu + wv) * Math.PI * 2), b = (wu - wv) * 2 + 0.08 * Math.sin((wu - wv) * Math.PI * 2 + 1), da = tri(a + 0.5), db = tri(b + 0.5);
+      const ch = Math.min(da, db), run = da < db ? b : a, fill = 0.55 + 0.9 * mid[i];
+      const puff = sstep(0, 0.85, ch) * 0.42 * fill, near = sstep(0.32, 0.02, ch);
+      const pucker = Math.sin((run * 7 + mid[i] * 2.2) * Math.PI * 2) * near * 0.05 * fill;
+      const stitch = sstep(0.026, 0.01, ch) * sstep(0.3, 0.55, tri(run * 16));
+      const wrinkle = Math.sin((wu * 3 + broad[i] * 5) * Math.PI * 2) * 0.035, w = Math.sin(u * Math.PI * 2 * 128) * Math.sin(v * Math.PI * 2 * 128) * 0.012;
+      return [0.36 + puff + pucker + stitch * 0.05 - wrinkle + w + (broad[i] - 0.5) * 0.3, 0.55 + (mid[i] - 0.5) * 0.4 - stitch * 0.1];
     });
-    write(LAYER.quilt, h, r, 10);
+    write(LAYER.quilt, h, r, 10.5);
   }
   // Moulded rubber: fine grain, scuffs.
   {
@@ -223,7 +222,7 @@ const FRAG_HEAD = /* glsl */`
 uniform mediump sampler2DArray tDetail; uniform sampler2D tSuit;
 uniform float uWet, uFade, uHeat; uniform vec3 uStripe, uRim;
 varying vec4 vSurf; varying vec4 vMask; varying vec3 vBind; varying vec3 vBindN; varying vec2 vDUv;
-vec3 suitAlb; vec4 suitDet; float suitRough, suitMetal, suitCav, suitHot;
+vec3 suitAlb; vec4 suitDet; float suitRough, suitMetal, suitCav, suitHot, suitBead;
 // Two planar lookups in the bind pose, blended by facing: never swims and has no seams at uv edges.
 vec4 suitNoise(float s) {
   vec3 w = abs(vBindN); w.xz += 0.001; float k = smoothstep(0.35, 0.65, w.x / (w.x + w.z));
@@ -242,9 +241,9 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
   float ao = vMask.y, edge = vMask.x, hgt = suitDet.z;
   suitAlb = diffuseColor.rgb;
   suitMetal = vSurf.y;
-  suitRough = vSurf.x + (suitDet.w - 0.5) * 0.42 + (n1.x - 0.5) * 0.3;
+  suitRough = vSurf.x + (suitDet.w - 0.5) * 0.34 + (n1.x - 0.5) * 0.2;
   // Broad tonal drift so large plates never read as one flat value.
-  suitAlb *= 0.72 + 0.56 * n1.x + (n2.y - 0.5) * 0.3;
+  suitAlb *= 0.82 + 0.36 * n1.x + (n2.y - 0.5) * 0.14;
 
   // Painted stripe with chipped borders.
   float band = 1.0 - smoothstep(0.93, 1.0, abs(vMask.z) + (n3.y - 0.5) * 0.1);
@@ -258,10 +257,10 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
     // Edges rub to bright metal with a thin dark halo of old oxide around the break.
     // Handled areas go bright; most edges only dull, so wear never reads as an outline.
     float use = smoothstep(0.42, 0.66, n1.x * 0.55 + n2.x * 0.5);
-    float w = edge * (0.42 + 0.42 * use) + (n3.y - 0.5) * 0.9 + (n2.x - 0.5) * 0.55 - (1.0 - ao) * 0.4;
+    float w = edge * (0.12 + 0.6 * use) + (n3.y - 0.5) * 0.9 + (n2.x - 0.5) * 0.55 - (1.0 - ao) * 0.4;
     float bare = smoothstep(0.42, 0.62, w) * vSurf.w * (1.0 - paint * 0.4) * (0.35 + 0.65 * use);
     float halo = smoothstep(0.24, 0.42, w) * vSurf.w * (1.0 - bare);
-    vec3 bright = suitAlb.r > suitAlb.b * 1.5 ? min(suitAlb * 1.5, vec3(0.8)) : vec3(0.33, 0.32, 0.3);
+    vec3 bright = suitAlb.r > suitAlb.b * 1.5 ? min(suitAlb * 1.5, vec3(0.8)) : vec3(0.46, 0.45, 0.43);
     suitAlb = mix(suitAlb, vec3(0.075, 0.05, 0.036), halo * 0.42);
     suitAlb = mix(suitAlb, bright, bare * 0.85);
     suitMetal = mix(suitMetal, 1.0, bare);
@@ -280,10 +279,9 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
     // Cloth and rubber fade and fray where they stand proud.
     float worn = smoothstep(0.55, 0.95, hgt * 0.55 + edge * 0.5 + (n2.y - 0.4) * 0.7) * vSurf.w * 2.0;
     suitAlb = mix(suitAlb, suitAlb * 1.65 + 0.012, clamp(worn, 0.0, 1.0));
-    suitAlb *= cloth ? mix(0.26, 1.12, smoothstep(0.12, 0.72, hgt)) : 0.8 + 0.3 * hgt;
-    // Salt tide marks left by drying sea water.
-    float tide = smoothstep(0.035, 0.0, abs(n1.y - 0.5)) * smoothstep(0.5, 0.62, n2.x);
-    suitAlb = mix(suitAlb, vec3(0.34, 0.33, 0.29), tide * 0.28 * float(cloth));
+    suitAlb *= cloth ? mix(layer == 1 ? 0.58 : 0.4, 1.06, smoothstep(0.15, 0.72, hgt)) : 0.8 + 0.3 * hgt;
+    // Salt bloom where sea water has dried.
+    suitAlb = mix(suitAlb, vec3(0.3, 0.29, 0.26), smoothstep(0.6, 0.85, n2.x * 0.6 + n1.y * 0.4) * 0.16 * float(cloth));
   }
   // Soot and grease collect where the voxel occlusion is low, silt near the boots.
   float grime = smoothstep(0.62, 0.12, ao + (n2.x - 0.5) * 0.45);
@@ -295,13 +293,27 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
   suitRough = mix(suitRough, 0.8, silt * 0.5);
   suitCav = mix(0.35, 1.0, ao);
 
-  // Rain: a film on upward faces, runs down the sides. Cloth soaks it up and darkens.
+  // Rain. Cloth soaks it up and darkens; hard parts carry a film on top, runs down the sides, and beads between them.
   float upF = clamp(vBindN.y * 0.6 + 0.4, 0.0, 1.0);
-  float runs = smoothstep(0.5, 0.66, n2.z) * smoothstep(0.25, 0.7, n1.z + 0.2);
-  float wet = uWet * clamp(upF * 0.75 + runs * 0.7, 0.0, 1.0) * mix(0.5, 1.0, ao);
-  suitAlb *= 1.0 - wet * (cloth ? 0.42 : 0.16) * (1.0 - suitMetal * 0.7);
-  suitRough = mix(suitRough, suitRough * (cloth ? 0.72 : 0.5), wet);
-  suitRough = clamp(suitRough, 0.13, 1.0);
+  float runs = smoothstep(0.52, 0.62, n2.z) * smoothstep(0.3, 0.6, n1.y + 0.1);
+  float wet = uWet * mix(0.5, 1.0, ao);
+  suitBead = 0.0;
+  if (cloth) {
+    float soak = wet * clamp(upF * 0.8 + runs * 0.6, 0.0, 1.0);
+    suitAlb *= 1.0 - soak * 0.5;
+    suitRough = mix(suitRough, 0.52, soak * 0.75);
+  } else {
+    float film = wet * clamp(upF * upF * 0.8 + runs, 0.0, 1.0);
+    suitAlb *= 1.0 - film * 0.22 * (1.0 - suitMetal);
+    suitRough = mix(suitRough, 0.12, film * 0.85);
+    // Beads in two sizes, thinned out so they cluster; a run wipes the ones in its path.
+    float big = suitNoise(5.0).w, small = suitNoise(11.0).w, some = smoothstep(0.42, 0.6, n3.x * 0.5 + n2.y * 0.5);
+    suitBead = max(smoothstep(0.3, 0.08, big), smoothstep(0.34, 0.12, small) * 0.55) * some * (1.0 - runs) * wet;
+    // Too small to resolve at a distance: let them go before they shimmer.
+    suitBead *= smoothstep(0.0035, 0.0012, length(fwidth(vBind)));
+    suitRough = mix(suitRough, 0.07, clamp(suitBead * 1.6, 0.0, 1.0));
+  }
+  suitRough = clamp(suitRough, 0.07, 1.0);
   suitHot = uHeat * step(0.7, vMask.w) * smoothstep(0.95, 0.25, ao);
   diffuseColor.rgb = suitAlb;
 }
@@ -316,6 +328,10 @@ const FRAG_NORMAL = /* glsl */`
   float det = max(dot(T, T), dot(B, B)), k = det == 0.0 ? 0.0 : inversesqrt(det);
   vec2 d = suitDet.xy * 2.0 - 1.0;
   normal = normalize(normal + (T * d.x + B * d.y) * k * 0.95);
+  // Beads stand up from the plate: bump from the screen-space slope of their height, 1.4 mm at most.
+  vec3 r1 = cross(q1, normal), r2 = cross(normal, q0);
+  float dt = dot(q0, r1), hs = 0.0014;
+  if (abs(dt) > 1e-12) normal = normalize(normal - clamp(vec3((r1 * dFdx(suitBead) + r2 * dFdy(suitBead)) * hs / dt), -0.9, 0.9));
 }
 `;
 
@@ -346,11 +362,18 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
           totalEmissiveRadiance += uRim * suitCav * sky * (suitAlb * 0.27 + rim * 0.07);
         }`)
       .replace('#include <aomap_fragment>', `
+        // Beside a furnace the lamp light would burn her out to one flat colour: roll the top off and keep the shape.
+        {
+          float lit = max(max(reflectedLight.directDiffuse.r, reflectedLight.directDiffuse.g), reflectedLight.directDiffuse.b), over = max(0.0, lit - 0.42);
+          reflectedLight.directDiffuse *= lit > 0.42 ? (0.42 + over / (1.0 + over * 1.9)) / lit : 1.0;
+          float glint = max(max(reflectedLight.directSpecular.r, reflectedLight.directSpecular.g), reflectedLight.directSpecular.b), hotter = max(0.0, glint - 1.1);
+          reflectedLight.directSpecular *= glint > 1.1 ? (1.1 + hotter / (1.0 + hotter * 0.7)) / glint : 1.0;
+        }
         reflectedLight.indirectDiffuse *= suitCav;
         reflectedLight.indirectSpecular *= clamp(pow(suitCav, 1.4) + 0.05, 0.0, 1.0);
         reflectedLight.directSpecular *= mix(0.55, 1.0, suitCav);`);
   };
-  m.customProgramCacheKey = () => 'warden-suit-5';
+  m.customProgramCacheKey = () => 'warden-suit-9';
   return m;
 }
 
