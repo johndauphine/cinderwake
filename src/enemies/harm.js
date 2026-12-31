@@ -94,7 +94,15 @@ export function createHarm(ctx, api, ground) {
     const execution = blade && (e.staggered || dmg >= e.hp) && e.type !== 'saint';
     if (execution) dmg = Math.max(dmg, e.hp);
     // A boss never drops while a core is still sealed.
-    if (e.type === 'saint' && e.hp - dmg < 1 && e.plates.some((p) => p.part.startsWith('core') && !p.state)) dmg = Math.max(0, e.hp - 1);
+    if (e.type === 'saint' && e.plates.some((p) => p.part.startsWith('core') && !p.state)) {
+      const spent = e.hp - dmg < 1, now = ctx.time.t;
+      if (spent) dmg = Math.max(0, e.hp - 1);
+      // Tell a player who keeps shooting the shell what to aim for, more often once nothing else will hurt it.
+      if (!part.startsWith('core') && e.hp < e.maxHp * 0.9 && !(now - e.toldAt < (spent ? 8 : 25))) {
+        e.toldAt = now;
+        events.emit('horde:note', { title: 'Break the core plates', text: spent ? 'It cannot fall while one is sealed' : 'The shell turns most of your fire', tone: 'warn' });
+      }
+    }
     e.hp -= dmg;
     e.hurt = 1; e.calm = 0; e.flare = Math.min(1, e.flare + dmg / (e.maxHp * 0.6));
     e.seen = true; e.pressed = Math.min(3, (e.pressed || 0) + 0.7);

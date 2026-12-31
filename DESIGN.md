@@ -108,5 +108,7 @@ hero shots. Both set `window.__READY` once warmed up, and expose `window.__cw = 
 `python tools/capture.py --url "/index.html?shot=vista" --out shots/vista.png` (see its docstring for steps).
 
 ## 6. Quality bar
+Approved by the user, so do not change without asking: the music, and the sound of the gunfire (`src/audio/recorded.js`).
+
 Critics look only at captured frames and do not read builder reports. They score 1 to 10 against shipped AAA work;
 8 passes. They must name concrete defects with locations. Scores are reported as given.
