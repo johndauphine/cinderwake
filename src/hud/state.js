@@ -14,7 +14,7 @@ export function createReader(ctx) {
     vent: null, boss: null, bossHp: 0, cores: [1, 1, 1],
   };
   const vent = { t: 0, a: 0.45, b: 0.62, missed: false, from: 1 };
-  let running = false, dur = 1.8, boostT = 0;
+  let running = false, dur = 1.8, boostT = 0, plated = null, plates = [];
   const off = [
     ctx.events.on('vent:start', (p = {}) => {
       running = true;
@@ -34,12 +34,14 @@ export function createReader(ctx) {
       st.timer = h.timer ?? 0; st.down = h.phase === 'down' ? h.bleed : 0; st.revive = h.canSelfRevive !== false;
       st.boss = h.boss || null;
       if (st.boss) {
-        const b = st.boss, plates = b.plates || b.cores;
+        const b = st.boss;
+        // The Saint's list holds all its armour; the bar shows only the plates over its cores. Bare numbers are 0 to 1.
+        if (b !== plated) { plated = b; plates = (b.plates || []).filter((q) => typeof q === 'number' || q.part?.startsWith('core')); }
         st.bossHp = b.hp / (b.maxHp || b.hp);
         for (let i = 0; i < 3; i++) {
-          const q = plates?.[i];
+          const q = plates[i];
           // Without plate data the bar still shows three stages of the fight.
-          st.cores[i] = q === undefined ? Math.max(0, Math.min(1, st.bossHp * 3 - (2 - i))) : typeof q === 'number' ? q : q.broken ? 0 : (q.hp ?? 1) / (q.maxHp || q.hp || 1);
+          st.cores[i] = q === undefined ? Math.max(0, Math.min(1, st.bossHp * 3 - (2 - i))) : typeof q === 'number' ? q : q.state ? 0 : Math.max(0, q.hp / q.max);
         }
       }
     }

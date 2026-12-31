@@ -27,8 +27,9 @@ export function createFittings(kit) {
       return { g: rng.pick(pool), s: [w / q(w), h / q(h), d / q(d)] };
     },
     stone(w, h, d, x, y, z, ry = 0, o = {}) {
-      const b = f.block(w, h, d, o), flip = rng() < 0.5 ? Math.PI : 0;
-      kit.add(o.mat || 'rubble', b.g, M(x, y, z, ry + flip, o.rx || 0, o.rz || 0, ...b.s), o);
+      // Turning a block round doubles the variety; its tilt has to turn with it.
+      const b = f.block(w, h, d, o), turn = rng() < 0.5, k = turn ? -1 : 1;
+      kit.add(o.mat || 'rubble', b.g, M(x, y, z, ry + (turn ? Math.PI : 0), (o.rx || 0) * k, (o.rz || 0) * k, ...b.s), o);
     },
     box(mat, w, h, d, x, y, z, o = {}) { kit.add(mat, chamferBox(w, h, d, o.c ?? 0.015), M(x, y, z, o.ry || 0, o.rx || 0, o.rz || 0), o); },
 

@@ -163,15 +163,19 @@ export function buildShell(kit, f, props, out) {
       // Loose stones and torn iron along the broken crown.
       for (let u = w.from; u < w.to; u += 0.55) {
         const h = profile(key, u);
-        if (key === 'N' && u > BREACH.x0 && u < BREACH.x1) continue;
+        if (key === 'N' && u > BREACH.x0 - 1.4 && u < BREACH.x1 + 1.4) continue;
         for (let i = 0; i < 2; i++) kit.add('rubble', f.rock(), M(sg * (u + rng.range(-0.3, 0.3)), h - rng.range(0.55, 1.1), -rng.range(0.1, 0.9), rng() * 6, rng() * 6, 0, rng.range(0.12, 0.4)), { vary: 0.35 });
         if (rng() < 0.12) kit.add('blackIron', tube(bendPath([v3(sg * u, h - 1.6, -0.4), v3(sg * u + 0.05, h - 0.2, -0.4), v3(sg * u + rng.range(-0.7, 0.7), h + rng.range(0.1, 0.8), rng.range(-0.7, 0.3))], 0.3), 0.018, 6), null, { tint: RUST });
       }
       // Dark core keeps daylight out of the joints.
       for (let u = w.from - 1; u < w.to + 1; u += 1) {
-        const hole = holes.find((h) => u + 1 > h.a && u < h.b), top = Math.min(profile(key, u), profile(key, u + 0.5), profile(key, u + 1)) - 1.7;
+        const hole = holes.find((h) => u + 1 > h.a && u < h.b), top = Math.min(profile(key, u), profile(key, u + 0.5), profile(key, u + 1)) - 1;
         const y0 = hole ? hole.top + 0.1 : BED;
         if (top - y0 > 0.3) f.box('basaltBlock', 1.02, top - y0, 0.5, sg * (u + 0.5), (top + y0) / 2, -0.95, { tint: [0.35, 0.36, 0.38] });
+      }
+      // The same behind the jambs of each gate, where the courses are cut short.
+      for (const h of holes) for (const [a, b] of [[h.a - 1.5, h.a - 0.04], [h.b + 0.04, h.b + 1.5]]) {
+        f.box('basaltBlock', b - a, h.top + 0.5 - y00, 0.7, sg * (a + b) / 2, (h.top + 0.5 + y00) / 2, -0.55, { tint: [0.6, 0.61, 0.63] });
       }
       for (const [at, hw, proj] of BUTTRESS[key]) {
         const bh = Math.min(7.4, profile(key, at) - 0.6), n = Math.round(bh / 0.74);
@@ -199,6 +203,9 @@ export function buildShell(kit, f, props, out) {
       f.rubble(x + s * 0.6, -HALF_Z - 1.2, 2.4, 46, -0.2, 0.42, 'rubble', 2.4);
       for (let i = 0; i < 5; i++) kit.add('blackIron', tube(bendPath([v3(x + s * 1.5, 1.6 + i * 0.75, -HALF_Z - 0.5), v3(x + s * 0.2 - s * i * 0.12, 1.7 + i * 0.72, -HALF_Z - 0.45), v3(x - s * rng.range(0.6, 1.4), 1.2 + i * 0.7 + rng.range(-0.5, 0.4), -HALF_Z - rng.range(0.1, 0.9))], 0.35), 0.02, 6), null, { tint: RUST });
     }
+    // Solid heart of the sill, and stones that came to rest on it.
+    f.box('basaltBlock', BREACH.x1 - BREACH.x0 + 2, 1.9, 0.5, (BREACH.x0 + BREACH.x1) / 2, -0.35, -HALF_Z - 0.6, { tint: SOOT });
+    for (let i = 0; i < 16; i++) { const x = rng.range(BREACH.x0, BREACH.x1); f.stone(rng.range(0.4, 0.9), rng.range(0.25, 0.45), rng.range(0.4, 0.7), x, 1.15 + rng.range(-0.05, 0.1), -HALF_Z - 0.5, rng.range(-0.7, 0.7), { chip: 1, slant: rng() < 0.6, rz: rng.range(-0.2, 0.2) }); }
     for (let x = BREACH.x0 + 0.5; x < BREACH.x1; x += 1.1) f.rubble(x, -HALF_Z - 1.6, 1.1, 5, -0.3, 0.4, 'rubble', 0.8);
   }
 
@@ -302,6 +309,8 @@ export function buildShell(kit, f, props, out) {
       kit.add('basaltBlock', extrude([...inner, ...outer].reverse(), g.depth), M(0, 0, -g.depth / 2), { tint: [0.8, 0.6, 0.5], shadow: false });
       paving(-R, R, -g.depth, 0, 0, { max: 1.2, tint: [0.6, 0.55, 0.5] });
       for (const z of [-0.7, -1.7]) for (const s of [-1, 1]) f.box('blackIron', 0.09, spring + 0.2, 0.14, s * (R - 0.03), (spring + 0.2) / 2, z, { tint: RUST });
+      // Sooted end wall behind the flames.
+      f.box('basaltBlock', g.w + 1.6, g.h + 0.9, 0.4, 0, (g.h + 0.9) / 2, -g.depth - 0.22, { tint: SOOT, shadow: false });
       // Fire grate at the back.
       for (let x = -R + 0.25; x < R; x += 0.24) kit.add('blackIron', tube([v3(x, 0, -g.depth + 0.42), v3(x, spring + Math.sqrt(Math.max(0, R * R - x * x)) - 0.05, -g.depth + 0.42)], 0.03, 7, false), null, { tint: RUST });
       f.box('blackIron', g.w, 0.09, 0.09, 0, 1, -g.depth + 0.42); f.box('blackIron', g.w, 0.09, 0.09, 0, 2.2, -g.depth + 0.42);
@@ -398,7 +407,7 @@ export function buildShell(kit, f, props, out) {
         const cut = rng() < 0.25 ? rng.range(0.4, 0.7) : 1;
         kit.add('blackIron', cBeam((z1 - z0) * cut, 0.2, 0.08, 0.014), M(x, top(x) + 0.22, z0 + ((z1 - z0) * cut) / 2, 0, cut < 1 ? 0.05 : 0), { tint: RUST });
       }
-      for (const s of [-1, 1]) for (const x of [20, 24, 28]) if (!(s < 0 && b === 1 && x === 20)) {
+      for (const s of [-1, 1]) for (const x of [20, 24, 28, 31.7]) if (!(s < 0 && b === 1 && x === 20)) {
         const y = 10.9 - ((x - 16) / 16) * 1.7 + 0.3;
         kit.add('blackIron', cBeam(z1 - z0, 0.2, 0.08, 0.014), M(s * x, y, (z0 + z1) / 2), { tint: RUST });
       }
@@ -412,7 +421,7 @@ export function buildShell(kit, f, props, out) {
     // Each sheet spans two purlins: centres sit halfway between them.
     for (const s of [-1, 1]) for (const [xs, aisle] of [[[18, 22, 26, 30], true], [[4, 8, 12], false]]) for (const x of xs) for (let z = -16; z < 15.5; z += 1.85) {
       const keep = noise3(z * 0.2 + (aisle ? 20 : 0), s * 3 + x * 0.13, 6) + rng.range(-0.12, 0.12);
-      if (keep < (aisle ? 0.46 : 0.66) || (s < 0 && z > -6 && z < 5 && (!aisle || x < 21))) continue;
+      if (keep < (aisle ? 0.46 : 0.66) || (s < 0 && z > -6 && z < 5 && (!aisle || x < 23))) continue;
       const over = rng() * 0.03;
       if (aisle) sheet(s * x, 11.33 - ((x - 16) / 16) * 1.7 + over, z, s * -0.106); else sheet(s * x, top(x) + 0.36 + over, z, s * -0.169);
     }
@@ -525,12 +534,12 @@ export function buildShell(kit, f, props, out) {
   function dressing() {
     // Air hoses snake between the moulds.
     for (const [pts, r, tint] of [
-      [[[2.2, 14.8], [0.6, 13.4], [1.6, 11.8], [-0.8, 10.4], [-2.6, 10.9]], 0.032, SOOT], [[[6.2, 13.6], [7.4, 12.2], [6.9, 10.2], [8.4, 8.9]], 0.032, SOOT],
-      [[[-7.6, 11], [-6.4, 9.3], [-7.4, 7.5], [-5.8, 6.2]], 0.026, [0.7, 0.4, 0.3]], [[[-17.4, 1.2], [-15.9, -0.6], [-17.6, -2.6], [-16.8, -4.4]], 0.03, SOOT],
+      [[[2.2, 14.8], [0.6, 13.4], [1.6, 11.8], [-0.8, 10.4], [-2.6, 10.9]], 0.032, IRON], [[[6.2, 13.6], [7.4, 12.2], [6.9, 10.2], [8.4, 8.9]], 0.032, IRON],
+      [[[-7.6, 11], [-6.4, 9.3], [-7.4, 7.5], [-5.8, 6.2]], 0.026, RUST], [[[-17.4, 1.2], [-15.9, -0.6], [-17.6, -2.6], [-16.8, -4.4]], 0.03, SOOT],
       [[[17.6, 7], [18.9, 5.2], [17.7, 3.4]], 0.03, SOOT], [[[3, -8.4], [1.2, -9.4], [2.4, -11.4], [0.6, -12.6]], 0.03, SOOT],
     ]) {
       const path = new THREE.CatmullRomCurve3(pts.map(([x, z]) => v3(x, r * 0.9, z))).getPoints(pts.length * 9);
-      kit.add('rope', tube(path, r, 7), null, { tint, grime: 0, streak: 0 });
+      kit.add('rubber', tube(path, r, 8), null, { tint, grime: 0, streak: 0 });
       const e = path[path.length - 1], d = v3().subVectors(e, path[path.length - 3]).normalize();
       kit.add('brass', tube([e, e.clone().addScaledVector(d, 0.14)], r * 1.35, 8), null, { grime: 0 });
     }

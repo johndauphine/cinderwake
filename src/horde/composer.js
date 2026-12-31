@@ -146,5 +146,8 @@ export function composeWave(wave, rng) {
   return { wave, boss, rules, scaling: scalingFor(wave, rules), budget: Math.round(budget), total, counts, groups };
 }
 
+/** Share of a kill's listed Alloy that is paid. Crowds grow faster than prices, so late kills are worth less each. */
+export const payScale = (wave) => 1 / (1 + 0.06 * Math.max(0, wave - 4));
+
 /** Alloy paid for clearing a wave. */
 export const clearPay = (wave) => 90 + wave * 14 + (isBossWave(wave) ? 200 : 0);

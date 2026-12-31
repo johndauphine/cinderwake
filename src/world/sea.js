@@ -123,7 +123,7 @@ export function createSea(ctx, group) {
   // Close wreckage in the surf: pier stumps and a fallen gantry leg.
   for (let i = 0; i < 11; i++) {
     const x = -34 + i * 6.6 + rng.range(-2, 2), z = -36 - rng.range(0, 22), h = rng.range(3, 8);
-    put(lathe([[1.5, -4], [1.35, h - 0.7], [1.6, h - 0.5], [1.6, h], [0.5, h + rng.range(0, 0.7)], [0, h]], 10, { wobble: 0.25, seed: i }), M(x, SEA_Y, z, rng() * 6, rng.range(-0.16, 0.16), rng.range(-0.16, 0.16)), 0.5, rng());
+    put(lathe([[1.7, -4], [1.45, h * 0.35], [1.35, h * 0.8], [1.1, h], [0.7, h + rng.range(0.2, 1.3)], [0.2, h - 0.4], [0, h - 0.5]], 9, { wobble: 0.75, seed: i }), M(x, SEA_Y, z, rng() * 6, rng.range(-0.16, 0.16), rng.range(-0.16, 0.16)), 0.5, rng());
   }
   // Arched viaduct marching out to the city.
   for (let i = 0; i < 9; i++) {

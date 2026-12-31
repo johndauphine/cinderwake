@@ -87,7 +87,7 @@ export function createProps(kit, f) {
       f.chips(0, 0, l * 0.62, 16, p.y || 0 ? 0.004 : 0, 0.028);
     },
     ingots(p) {
-      const { l, h, d } = p, mat = rng.pick(['verdigrisCopper', 'blackIron', 'brass']);
+      const { l, h, d } = p, mat = rng.pick(['verdigrisCopper', 'blackIron']);
       for (const x of [-0.38, 0, 0.38]) f.box('charredWood', 0.14, 0.12, d, x * l, 0.06, 0);
       for (const z of [-0.36, 0, 0.36]) f.box('charredWood', l, 0.045, 0.18, 0, 0.142, z * d);
       const rows = 5, rh = (h - 0.165) / rows;

@@ -365,8 +365,8 @@ function press() {
   b.add('steel', tube([[0.22, 0.815, 0.43], [0.4, 0.825, 0.41], [0.56, 0.825, 0.34]], 0.011, 14, 7), {});
 
   // Ram: screw, slide and die. Origin at the top of its stroke.
-  r.add('steel', rod(0.075, 0.95, 26), { at: [0, 0.42, 0] });
-  r.add('steel', row(13, 0.12, 0.84).map((y) => { const g = ringTube(0.078, 0.013, 26, 6); g.rotateX(H + 0.07); g.translate(0, y, 0); return g; }), {});
+  r.add('steel', rod(0.075, 1.045, 26), { at: [0, 0.467, 0] });
+  r.add('steel', row(14, 0.12, 0.92).map((y) => { const g = ringTube(0.078, 0.013, 26, 6); g.rotateX(H + 0.07); g.translate(0, y, 0); return g; }), {});
   r.add('iron', box(0.86, 0.16, 0.2, 0.024, 2), { at: [0, -0.02, 0] });
   for (const sx of [-1, 1]) r.add('brass', lathe([[0.088, -0.12], [0.13, -0.12, 1], [0.13, 0.12, 1], [0.088, 0.12]], 26), { at: [sx * 0.52, -0.02, 0], wear: 1 });
   r.add('iron', box(0.42, 0.16, 0.36, 0.03, 2), { at: [0, -0.17, 0.08] });

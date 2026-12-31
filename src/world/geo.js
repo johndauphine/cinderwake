@@ -405,7 +405,7 @@ export function chainLink(half = 0.075, w = 0.045, r = 0.016) {
 }
 
 /** Domed rivet head on +Y. */
-export const rivetHead = (r = 0.022) => lathe([[r * 1.12, 0], [r, r * 0.28], [r * 0.7, r * 0.62], [r * 0.3, r * 0.78], [0, r * 0.8]], 7);
+export const rivetHead = (r = 0.022) => lathe([[r * 1.1, 0], [r * 0.88, r * 0.5], [0, r * 0.82]], 7);
 
 /** Hex nut with a stud end on +Y. */
 export function hexBolt(r = 0.03) {
@@ -478,7 +478,7 @@ export function splitPoly(poly, p, d) {
 
 /** Roof sheet in XZ, torn and buckled; the material supplies the corrugation. Both faces are modelled. */
 export function roofSheet(w, len, rng, tear = 0.4) {
-  const nx = Math.round(w / 0.1), nz = Math.round(len / 0.12), s = rng() * 500;
+  const nx = Math.round(w / 0.16), nz = Math.round(len / 0.15), s = rng() * 500;
   const pos = [], idx = [], at = (i, j, k) => (k * (nz + 1) + j) * (nx + 1) + i;
   for (let k = 0; k < 2; k++) for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
     const x = (i / nx - 0.5) * w, z = (j / nz - 0.5) * len;

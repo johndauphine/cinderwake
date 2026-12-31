@@ -278,7 +278,7 @@ export async function create(ctx) {
     setOpacity(downed, down ? 1 : 0);
     if (down) {
       setText(dTitle, st.revive ? 'Break one to get back up' : 'Second Tide');
-      setText(dText, st.revive ? 'Any kill restores your suit' : 'You are getting back up');
+      setText(dText, st.revive ? 'Your next kill restores your suit' : 'You are getting back up');
       setTransform(dBar, `scaleX(${Math.max(0, st.down).toFixed(3)})`);
     }
 

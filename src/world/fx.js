@@ -54,9 +54,11 @@ export function createFx(ctx, group, kit, f, props, out) {
     }
   }
   const fallMesh = new THREE.Mesh(fall, shader(/* glsl */`
-    attribute vec3 info; varying vec2 vUv; varying vec3 vInfo;
-    void main() { vUv = uv; vInfo = info; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`, /* glsl */`
-    uniform float t; varying vec2 vUv; varying vec3 vInfo; ${NOISE}
+    attribute vec3 info; varying vec2 vUv; varying vec3 vInfo, vP;
+    void main() { vUv = uv; vInfo = info; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`, /* glsl */`
+    
+#include <cw_scene>
+    uniform float t; varying vec2 vUv; varying vec3 vInfo, vP; ${NOISE}
     void main() {
       float v = vUv.y, x = vUv.x, k = v / vInfo.y;
       float speed = sqrt(max(v, 0.02)) * 1.9;
@@ -66,10 +68,26 @@ export function createFx(ctx, group, kit, f, props, out) {
       float edge = smoothstep(0.0, 0.1, side) * smoothstep(1.0, 0.9, side);
       float a = smoothstep(0.32 + k * 0.1, 0.72, strands * 0.7 + fine * 0.42) * edge;
       float foam = smoothstep(0.55, 0.95, fine + k * 0.35);
-      vec3 c = mix(vec3(0.012, 0.024, 0.026), vec3(0.13, 0.165, 0.165), foam * 0.8 + strands * 0.2);
-      gl_FragColor = vec4(c, clamp(a * (0.62 + foam * 0.4), 0.0, 0.92)); ${OUT} }`));
+      vec3 c = mix(vec3(0.012, 0.024, 0.026), vec3(0.085, 0.108, 0.108), foam * 0.8 + strands * 0.2);
+      gl_FragColor = vec4(cwApplyFog(c, vP, 1.0, 0.0), clamp(a * (0.62 + foam * 0.4), 0.0, 0.92) * smoothstep(0.0, 0.5, vInfo.y - v)); ${OUT} }`));
   fallMesh.name = 'falls';
   group.add(fallMesh);
+
+  // Wash spreading over the paving at the foot of the west gate.
+  const w = out.falls.find((s) => s.pos.y === 0), wash = new THREE.PlaneGeometry(w.w + 3, 4.6);
+  wash.rotateX(-Math.PI / 2); wash.rotateY(w.yaw); wash.translate(w.pos.x + w.in.x * 1.9, 0.035, w.pos.z + w.in.z * 1.9);
+  const washMesh = new THREE.Mesh(wash, shader('varying vec2 vUv; varying vec3 vP; void main() { vUv = uv; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', /* glsl */`
+#include <cw_scene>
+    uniform float t; varying vec2 vUv; varying vec3 vP; ${NOISE}
+    void main() {
+      float x = abs(vUv.x - 0.5) * 2.0, y = vUv.y;
+      vec2 q = vec2((vUv.x - 0.5) * 6.6, y * 4.6);
+      float n = wf(q * vec2(1.6, 1.1) - vec2(sin(q.y) * 0.3, t * 1.1)), fine = wf(q * 6.0 - vec2(0.0, t * 2.2));
+      float near = 1.0 - smoothstep(0.0, 0.75 + (n - 0.5) * 0.9, length(vec2(x * 0.8, 1.0 - y)));
+      float a = near * (smoothstep(0.42, 0.75, n * 0.6 + fine * 0.5) * 0.7 + 0.12);
+      gl_FragColor = vec4(cwApplyFog(mix(vec3(0.02, 0.03, 0.032), vec3(0.1, 0.125, 0.125), fine), vP, 1.0, 0.0), clamp(a, 0.0, 0.8)); ${OUT} }`));
+  washMesh.renderOrder = 2;
+  group.add(washMesh);
 
   // ---------------------------------------------------------------- channel water
 
@@ -89,6 +107,8 @@ export function createFx(ctx, group, kit, f, props, out) {
   // Foam gathers under the falls and along the quay stones.
   const foam = new THREE.Mesh(merge(pools), shader(/* glsl */`
     varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position + vec3(0, 0.012, 0), 1.0); }`, /* glsl */`
+
+#include <cw_scene>
     uniform float t; varying vec3 vP; ${NOISE}
     void main() {
       vec2 p = vP.xz; float fall = exp(-max(0.0, p.y + 23.6) * 0.42);
@@ -97,7 +117,7 @@ export function createFx(ctx, group, kit, f, props, out) {
       float n = wf(q * 0.8 + 9.0), lace = wf(q * 5.0 + n * 3.0);
       float a = smoothstep(0.5, 0.72, lace) * smoothstep(0.56, 0.8, n + fall * 0.5) * 0.18 + fall * smoothstep(0.35, 0.75, wf(q * 3.0)) * 0.8;
       a += smoothstep(0.3, 0.0, bank + (n - 0.5) * 0.4) * lace * 0.4;
-      gl_FragColor = vec4(vec3(0.1, 0.13, 0.13), clamp(a, 0.0, 0.8)); ${OUT} }`));
+      gl_FragColor = vec4(cwApplyFog(vec3(0.1, 0.13, 0.13), vP, 1.0, 0.0), clamp(a, 0.0, 0.8)); ${OUT} }`));
   foam.renderOrder = 2;
   group.add(foam);
 
@@ -115,6 +135,8 @@ export function createFx(ctx, group, kit, f, props, out) {
       vec3 c = mix(vec3(0.05, 0.008, 0.002), vec3(1.0, 0.16, 0.015), smoothstep(0.15, 0.6, heat));
       c = mix(c, vec3(1.0, 0.52, 0.14), core) * (0.3 + core * 1.5);
       gl_FragColor = vec4(c, 1.0); ${OUT} }`, { set: { transparent: false, depthWrite: true } });
+  // Without this the haze pass treats the fire as open sky and washes it out.
+  fireMat.userData.cwPrepass = true;
   const fires = out.fires.map((k) => {
     const g = new THREE.PlaneGeometry(k.w + 0.3, k.h + 0.2);
     g.translate(0, k.h / 2, 0); g.rotateY(k.yaw); g.translate(k.pos.x, 0, k.pos.z);
@@ -143,7 +165,7 @@ export function createFx(ctx, group, kit, f, props, out) {
   puff.setAttribute('par', new THREE.InstancedBufferAttribute(par, 3));
   puff.instanceCount = count;
   const steam = new THREE.Mesh(puff, shader(/* glsl */`
-    attribute vec4 org; attribute vec3 par; uniform float t; varying vec2 vQ; varying float vA; varying float vS;
+    attribute vec4 org; attribute vec3 par; uniform float t; varying vec2 vQ; varying float vA; varying float vS; varying vec3 vP; varying float vD;
     void main() {
       float life = fract(t * 0.11 + par.z), s = par.z * 37.0;
       vec3 c = org.xyz + vec3(sin(s) * org.w * 0.5, life * par.x, cos(s * 1.7) * org.w * 0.5);
@@ -153,15 +175,17 @@ export function createFx(ctx, group, kit, f, props, out) {
       float r = s + t * 0.12 * (fract(s) > 0.5 ? 1.0 : -1.0); mat2 R = mat2(cos(r), sin(r), -sin(r), cos(r));
       // Fade close to the lens so nobody walks into a flat card.
       vA = smoothstep(0.0, 0.18, life) * pow(1.0 - life, 1.4) * par.y * smoothstep(0.8, 3.5, -v.z);
-      v.xy += R * position.xy * size; vQ = position.xy; vS = s;
+      v.xy += R * position.xy * size; vQ = position.xy; vS = s; vP = c; vD = -v.z;
       gl_Position = projectionMatrix * v;
     }`, /* glsl */`
-    uniform float t; varying vec2 vQ; varying float vA; varying float vS; ${NOISE}
+
+#include <cw_scene>
+    uniform float t; varying vec2 vQ; varying float vA; varying float vS; varying vec3 vP; varying float vD; ${NOISE}
     void main() {
       float r = length(vQ), n = wf(vQ * 1.6 + vS + vec2(0.0, -t * 0.25));
-      float a = smoothstep(1.0, 0.1, r + (n - 0.5) * 0.9) * (0.4 + n * 0.8) * vA * 0.3;
+      float a = smoothstep(1.0, 0.1, r + (n - 0.5) * 0.9) * (0.4 + n * 0.8) * vA * 0.3 * cwSoft(vD, 0.5);
       if (a < 0.003) discard;
-      gl_FragColor = vec4(mix(vec3(0.12, 0.155, 0.165), vec3(0.34, 0.33, 0.31), n), a); ${OUT} }`));
+      gl_FragColor = vec4(cwApplyFog(mix(vec3(0.12, 0.155, 0.165), vec3(0.34, 0.33, 0.31), n), vP, 1.0, 0.0), a); ${OUT} }`));
   steam.frustumCulled = false; steam.renderOrder = 5;
   group.add(steam);
 
@@ -198,7 +222,7 @@ export function createFx(ctx, group, kit, f, props, out) {
     group.add(l);
     lights.push({ l, power, flicker, p: lights.length * 3.1 });
   };
-  for (const k of out.fires) add(k.light.clone().addScaledVector(k.in, 0.5), 0xff7a2c, 95, 17, 0.3);
+  for (const k of out.fires) add(k.light.clone().addScaledVector(k.in, 1.9), 0xff7a2c, 80, 17, 0.3);
   add(v3(1.15, 2.3, 4.25), 0xff6a20, 90, 15, 0.16);
   add(v3(-0.4, 6.4, 0.6), 0xff8238, 60, 16, 0.12);
   // Lamps nearest to play; the rest are only emissive.

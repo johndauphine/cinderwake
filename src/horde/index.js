@@ -10,7 +10,7 @@
  * Extra events: perk:offer, perk:taken, horde:note { title, text, tone }, down:end, cover:changed, strike.
  */
 import * as THREE from 'three';
-import { composeWave, rulesFor, clearPay, isBossWave, FOES, ACTIVE_CAP, GOAL_WAVE } from './composer.js';
+import { composeWave, rulesFor, clearPay, payScale, isBossWave, FOES, ACTIVE_CAP, GOAL_WAVE } from './composer.js';
 import { createPerkSet } from './perks.js';
 import { createForts, FORTS, FORT_TYPES, foePos, foeDead } from './forts.js';
 import { createPress } from './press.js';
@@ -109,7 +109,7 @@ export async function create(ctx) {
     hpFrac: () => (S.player?.hp ?? 100) / maxHp(),
     inCover: () => cover,
     playerPos,
-    slow(scale, seconds) { slowT = seconds; ctx.time.scale = scale; S.render.pulse?.({ kind: 'slow', strength: 0.6, dur: seconds }); },
+    slow(scale, seconds) { slowT = seconds; ctx.time.scale = scale; S.render.pulse?.({ kind: 'cleanVent', strength: 0.6, dur: seconds }); },
     nearestFort(pos, r) {
       let hit = null, bd = r * r;
       for (const f of forts.slots) {
@@ -241,7 +241,7 @@ export async function create(ctx) {
     timer = BUILD_S;
     perks.run('build');
     const fresh = (wave - 1) % 5 === 0;
-    S.render.setGrade?.({ haze: plan.rules.haze, modifier: plan.rules.keys[0] });
+    S.render.setGrade?.({ haze: plan.rules.haze });
     setPhase('build');
     if (fresh) note(plan.rules.name, plan.rules.text, 'rule');
   }
@@ -277,6 +277,8 @@ export async function create(ctx) {
       hpScale: scaling.hp, damageScale: scaling.damage, accuracy: scaling.accuracy, aggression: scaling.aggression,
     });
     if (!e || typeof e !== 'object') return;
+    // Enemies are pooled, so this object may have been paid for in an earlier life.
+    paid.delete(e);
     // Systems that do not know the options still get tougher enemies.
     if (e.hpScale === undefined && e.hp > 0) { e.hpScale = scaling.hp; e.hp *= scaling.hp; if (e.maxHp) e.maxHp *= scaling.hp; }
     if (u.type === 'saint') bossFoe = e;
@@ -306,7 +308,6 @@ export async function create(ctx) {
       surgeT = r.surgeEvery;
       note('Surge', 'The sea hits the works', 'warn');
       S.render.addShake?.(0.35, 1.1);
-      S.render.pulse?.({ kind: 'surge', strength: 0.5, dur: 1.2 });
       S.audio.play?.('impact_water', { gain: 1.4 });
       for (const f of forts.slots) if (f.alive && f.pos.y < 0.5) forts.damage(f, f.maxHp * 0.07, null);
     }
@@ -329,7 +330,7 @@ export async function create(ctx) {
         forts.bolt(_w.copy(strike.pos).setY(strike.pos.y + 26), strike.pos);
         events.emit('strike', { pos: strike.pos });
         S.audio.play?.('thunder', { pos: strike.pos, gain: 1.6 });
-        S.render.pulse?.({ kind: 'lightning', strength: 0.8, dur: 0.3 });
+        S.render.pulse?.({ kind: 'explosion', strength: 0.6, dur: 0.3 });
         burst(strike.pos, 3.4, 240, 'storm');
         if (d < 3.2 && phase === 'combat') S.player.damage?.(32, strike.pos.clone());
       }
@@ -412,6 +413,7 @@ export async function create(ctx) {
     S.player.reset?.(st?.pos, st?.yaw);
     S.weapons.reset?.();
     S.vfx.clear?.();
+    S.render.setGrade?.({ haze: 1 });
   }
 
   // ---------------------------------------------------------------- events from the fight
@@ -425,7 +427,7 @@ export async function create(ctx) {
     stats.kills++;
     stats.byType[type] = (stats.byType[type] || 0) + 1;
     if (execution) stats.executions++;
-    const gain = Math.round(base * (execution ? 1.5 : 1));
+    const gain = Math.max(1, Math.round(base * payScale(wave) * (execution ? 1.5 : 1)));
     pay(gain, execution ? 'Execution' : FOES[type]?.label);
     perks.run('kill', {
       enemy: e, type, pos, execution, pay: gain, byPlayer, distance: pos.distanceTo(playerPos()),
@@ -437,7 +439,8 @@ export async function create(ctx) {
         if (pos.distanceTo(playerPos()) < 2.6 && phase === 'combat') S.player.damage?.(14, pos);
       });
     }
-    if (phase === 'down' && !autoUp && p.source !== 'turret') getUp(pos);
+    // The player has to earn it: a turret or snare finishing something off does not count.
+    if (phase === 'down' && !autoUp && p.weapon !== 'turret' && p.weapon !== 'snare') getUp(pos);
   });
   on('hit', (p = {}) => {
     const e = p.enemy || p.e || p.target;
@@ -481,7 +484,8 @@ export async function create(ctx) {
 
     if (phase === 'build') {
       timer -= dt;
-      if (S.input.pressed?.('skip')) timer = 0;
+      // The press that chose a menu item must not also skip the build it opened.
+      if (timer < BUILD_S - 0.4 && S.input.pressed?.('skip')) timer = 0;
       const s = Math.ceil(timer);
       if (s !== countT && s <= 5 && s > 0) S.audio.play?.('ui_hover');
       countT = s;

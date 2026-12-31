@@ -3,7 +3,7 @@
  * reaches into another system directly.
  *
  * api: { t, burst(pos, radius, damage, tag), hurt(enemy, amount, tag), near(pos, radius, skip), heal(n), hpFrac(),
- *        pay(n, why), forts, nearestFort(pos, radius), inCover(), slow(scale, seconds), playerPos(), say(text) }
+ *        pay(n, why), nearestFort(pos, radius), inCover(), slow(scale, seconds), playerPos() }
  * hooks: kill(k), hit(h), clean(), struck(d), tick(dt), wave(), fortHit(f, d), fortLost(f), turretHit(e)
  * `k` and `h` are normalised by index.js: { enemy, type, pos, weak, execution, bySplash, distance, damage }.
  * `glyph` names a drawing in src/hud/glyphs.js.
