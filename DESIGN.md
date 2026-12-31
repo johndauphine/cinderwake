@@ -8,9 +8,10 @@ CINDERWAKE is its own game. The target from other AAA cover shooters is **produc
 logos, weapons, creatures, maps, HUD layout, dialogue, music or sounds. Specifically not allowed: chainsaw bayonets,
 skull-in-gear emblems, glowing blue chest-lamp armour, bandana soldiers, pale reptilian humanoids, burrow-hole spawns,
 a sliding reload-timing bar. If something you made reads as another game's asset, redesign it.
-Models, effects, interface and audio are authored in code. Outside assets are limited to CC0 surface scans from Poly
-Haven in `assets/textures/`, used as base layers by the materials system, and licensed motion clips in
-`assets/motion/`, retargeted onto our own rigs under procedural layers. Each folder has a `manifest.json` with authors,
+Models, effects, interface and music are authored in code. Outside assets are limited to CC0 surface scans from Poly
+Haven in `assets/textures/`, used as base layers by the materials system, licensed motion clips in
+`assets/motion/`, retargeted onto our own rigs under procedural layers, and CC0 recordings in `assets/audio/`, used as
+the real-world core of guns, impacts and blasts, with our own layers for what is unique to this world. Each folder has a `manifest.json` with authors,
 licences and links. The CC BY and MIT motion sources must be credited in the game's credits screen (HUD owner). Only
 the lead adds downloads. Glazed ceramic, molten slag, water and glass stay procedural.
 
@@ -39,7 +40,7 @@ muzzle vents; a second R press at the bright pulse gives a *Clean Vent* (instant
 a miss scalds and slows the vent. Shown on the weapon itself and by a round HUD dial, never a sliding bar.
 - **Tidebreaker**: rivet carbine, default, 600 rpm, with a hydraulic *splitter wedge* for melee executions.
 - **Hullgate**: twin-bore scatter gun, brutal inside 8 m.
-- **Longshore**: single-shot harpoon rail, pins light enemies to walls.
+- **Deepline**: single-shot harpoon rail, pins light enemies to walls.
 - **Ember flask**: thrown grenade with a visible arc.
 
 ## 2. Look

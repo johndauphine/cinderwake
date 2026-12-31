@@ -4,6 +4,7 @@
  */
 import { Kit, SR, finish, loudness, impulse } from './kit.js';
 import { SOUNDS, ALIASES } from './sounds.js';
+import { RECORDED } from './recorded.js';
 
 export const MAX_VOICES = 48;
 const MAX_HRTF = 14;
@@ -19,18 +20,33 @@ const hash = (s) => {
   return h >>> 0;
 };
 
+/** At most n renders at a time. The highest priority waiting goes next, so the guns overtake once their files are in. */
+function limiter(n) {
+  const waiting = [];
+  return async (pri, job) => {
+    if (n > 0) n--;
+    else {
+      await new Promise((go) => {
+        const i = waiting.findIndex((w) => w.pri < pri);
+        waiting.splice(i < 0 ? waiting.length : i, 0, { pri, go });
+      });
+    }
+    try { return await job(); } finally { if (waiting.length) waiting.shift().go(); else n++; }
+  };
+}
+
 /** Renders every variation of a table of definitions into `bank`, most important first. */
-export async function renderBank(defs, bank, onItem) {
-  const jobs = [];
-  for (const [name, def] of Object.entries(defs)) {
-    bank[name] = { name, def, takes: [], last: -1 };
-    for (let i = 0; i < (def.n || 1); i++) jobs.push({ name, def, i });
-  }
-  jobs.sort((a, b) => a.i - b.i || (b.def.pri || 0) - (a.def.pri || 0));
-  const work = async () => {
-    for (let j = jobs.shift(); j; j = jobs.shift()) {
-      const { name, def, i } = j;
-      const k = new Kit({ dur: def.dur, ch: def.ch || 1, seed: hash(name) + i * 7919 });
+export async function renderBank(defs, bank, { onItem, lib, recorded = {} } = {}) {
+  const slot = limiter(6);
+  const entries = Object.entries(defs).sort((a, b) => (b[1].pri || 0) - (a[1].pri || 0));
+  for (const [name, def] of entries) bank[name] = { name, def, takes: [], used: [] };
+  await Promise.all(entries.map(async ([name, plain]) => {
+    const rec = recorded[name];
+    const def = rec && lib && await lib.ready(rec.need) ? { ...plain, ...rec } : plain;
+    bank[name].def = def;
+    if (!def.make) return;
+    await Promise.all(Array.from({ length: def.n || 1 }, (_, i) => slot(def.pri || 0, async () => {
+      const k = new Kit({ dur: def.dur, ch: def.ch || 1, seed: hash(name) + i * 7919, lib });
       def.make(k, i);
       const buffer = finish(await k.render(), { loop: def.loop, dense: def.dense });
       const lk = loudness(buffer);
@@ -38,13 +54,16 @@ export async function renderBank(defs, bank, onItem) {
       const take = { buffer, lk, gain: def.level === undefined ? 1 : Math.min(1, db(def.level - lk)) };
       bank[name].takes.push(take);
       onItem?.(name, i, take);
-    }
-  };
-  await Promise.all(Array.from({ length: 6 }, work));
+    })));
+  }));
   return bank;
 }
 
-export const renderSounds = (bank, onItem) => renderBank(SOUNDS, bank, onItem);
+/** Synthesised definitions, plus names that exist only as recordings: those borrow a relative or stay silent. */
+const DEFS = { ...SOUNDS };
+for (const [name, r] of Object.entries(RECORDED)) if (!DEFS[name]) DEFS[name] = r.from ? { ...SOUNDS[r.from] } : { bus: r.bus, pri: r.pri, ref: r.ref };
+
+export const renderSounds = (bank, lib) => renderBank(DEFS, bank, { lib, recorded: RECORDED });
 export const renderImpulses = async () => ({ hall: await impulse('hall'), outdoor: await impulse('outdoor') });
 
 // ---------------------------------------------------------------- mixer
@@ -62,13 +81,18 @@ function compressor(ac, { threshold, ratio, knee, attack, release }) {
   return [c, trim];
 }
 
+/**
+ * duck: share of duck() that applies. bed: share of the loudness-window dip. side: dB given up for a moment under each
+ * of the player's own shots. The gun bus has no compressor, so nothing rounds off its attack.
+ */
 const BUSES = {
-  weapons: { comp: { threshold: -13, ratio: 2.5, knee: 8, attack: 0.006, release: 0.14 }, duck: 0.25, bed: 0 },
-  impacts: { comp: { threshold: -16, ratio: 3, knee: 8, attack: 0.004, release: 0.12 }, duck: 0.5, bed: 0 },
-  enemies: { comp: { threshold: -18, ratio: 2.5, knee: 10, attack: 0.01, release: 0.2 }, duck: 0.6, bed: 0.3 },
-  foley: { comp: { threshold: -18, ratio: 3, knee: 10, attack: 0.008, release: 0.15 }, duck: 0.8, bed: 0.6 },
-  ambience: { duck: 1, bed: 1 },
-  music: { duck: 0.8, bed: 0.45 },
+  gun: { duck: 0.1, bed: 0 },
+  weapons: { comp: { threshold: -13, ratio: 2.5, knee: 8, attack: 0.006, release: 0.14 }, duck: 0.25, bed: 0, side: 2 },
+  impacts: { comp: { threshold: -16, ratio: 3, knee: 8, attack: 0.004, release: 0.12 }, duck: 0.5, bed: 0, side: 3 },
+  enemies: { comp: { threshold: -18, ratio: 2.5, knee: 10, attack: 0.01, release: 0.2 }, duck: 0.6, bed: 0.3, side: 4 },
+  foley: { comp: { threshold: -18, ratio: 3, knee: 10, attack: 0.008, release: 0.15 }, duck: 0.8, bed: 0.6, side: 5 },
+  ambience: { duck: 1, bed: 1, side: 6 },
+  music: { duck: 0.8, bed: 0.45, side: 3 },
   ui: { duck: 0, bed: 0 },
 };
 
@@ -88,7 +112,7 @@ export function createMixer(ac, irs) {
   muffle.type = 'lowpass';
   muffle.frequency.value = 20000;
   world.connect(muffle).connect(master);
-  const [lim, limTrim] = compressor(ac, { threshold: -2.5, ratio: 20, knee: 0, attack: 0.001, release: 0.11 });
+  const [lim, limTrim] = compressor(ac, { threshold: -1.5, ratio: 20, knee: 0, attack: 0.001, release: 0.11 });
   const pre = gain(0.5), clip = ac.createWaveShaper();
   clip.curve = safetyCurve();
   master.connect(lim);
@@ -96,11 +120,11 @@ export function createMixer(ac, irs) {
 
   const buses = {};
   for (const [name, o] of Object.entries(BUSES)) {
-    const input = gain(), volume = gain(), duck = gain(), bed = gain();
+    const input = gain(), volume = gain(), duck = gain(), bed = gain(), side = gain();
     let node = input;
     if (o.comp) { const [c, trim] = compressor(ac, o.comp); input.connect(c); node = trim; }
-    node.connect(volume).connect(duck).connect(bed).connect(name === 'ui' ? master : world);
-    buses[name] = { input, volume, duck, bed, o };
+    node.connect(volume).connect(duck).connect(bed).connect(side).connect(name === 'ui' ? master : world);
+    buses[name] = { input, volume, duck, bed, side, o };
   }
   const verb = {};
   for (const [name, level] of [['hall', 0.9], ['outdoor', 0.75]]) {
@@ -109,7 +133,16 @@ export function createMixer(ac, irs) {
     input.connect(conv).connect(ret).connect(world);
     verb[name] = { input, ret };
   }
-  return { ac, buses, verb, master, muffle, limiter: lim };
+  /** The player fired at time t: everything else steps back, then returns within about a third of a second. */
+  function yieldToGun(t) {
+    for (const b of Object.values(buses)) {
+      if (!b.o.side) continue;
+      b.side.gain.cancelScheduledValues(t);
+      b.side.gain.setTargetAtTime(db(-b.o.side), t, 0.004);
+      b.side.gain.setTargetAtTime(1, t + 0.07, 0.1);
+    }
+  }
+  return { ac, buses, verb, master, muffle, yieldToGun };
 }
 
 // ---------------------------------------------------------------- voices
@@ -154,7 +187,7 @@ export function createVoices(mixer, bank, env = {}) {
     for (let i = voices.length - 1; i >= 0; i--) if (!voices[i].loop && t > voices[i].start + voices[i].len) voices.splice(i, 1);
     let same = 0, oldest = null;
     for (const v of voices) if (v.name === name) { same++; if (!oldest || v.start < oldest.start) oldest = v; }
-    if (def.max && same >= def.max) { release(oldest, 0.03, t); stats.stolen++; }
+    if (def.max && same >= def.max) { release(oldest, def.steal || 0.03, t); stats.stolen++; }
     if (voices.length < MAX_VOICES) return true;
     let worst = voices[0];
     for (const v of voices) if (score(v, t) < score(worst, t)) worst = v;
@@ -164,12 +197,14 @@ export function createVoices(mixer, bank, env = {}) {
     return true;
   }
 
+  /** A random take, never one of the last few. */
   function pick(entry) {
-    const n = entry.takes.length;
-    let i = Math.floor(Math.random() * n);
-    if (n > 1 && i === entry.last) i = (i + 1) % n;
-    entry.last = i;
-    return entry.takes[i];
+    const { takes, used } = entry, n = takes.length;
+    let i;
+    do i = Math.floor(Math.random() * n); while (used.includes(i));
+    used.push(i);
+    if (used.length > (n > 2 ? n >> 1 : n - 1)) used.shift();
+    return takes[i];
   }
 
   function play(rawName, o = {}) {
@@ -181,15 +216,21 @@ export function createVoices(mixer, bank, env = {}) {
     }
     if (!entry.takes.length) return null;
     const { def } = entry, now = o.at ?? ac.currentTime;
-    const pos = def.flat ? null : o.follow || o.pos || null;
+    // The player's own gun is not placed: positional filtering would dull it, and it is always right here.
+    const own = !!o.own, pos = def.flat || own ? null : o.follow || o.pos || null, key = own ? `own ${name}` : name;
     const d = pos ? Math.hypot(pos.x - ear.x, pos.y - ear.y, pos.z - ear.z) : 0;
 
     // The same sound twice at one place in one instant is a pellet spread or a double trigger.
-    const prev = recent.get(name);
+    const prev = recent.get(key);
     if (prev && !def.loop && !o.layer && now - prev.t < 0.022 && now >= prev.t
       && (!pos || Math.hypot(pos.x - prev.x, pos.y - prev.y, pos.z - prev.z) < 2)) { stats.deduped++; return null; }
     if (prev) { prev.t = now; if (pos) { prev.x = pos.x; prev.y = pos.y; prev.z = pos.z; } }
-    else recent.set(name, { t: now, x: pos?.x ?? 0, y: pos?.y ?? 0, z: pos?.z ?? 0 });
+    else recent.set(key, { t: now, x: pos?.x ?? 0, y: pos?.y ?? 0, z: pos?.z ?? 0 });
+
+    if (own && !o.layer) {
+      mixer.yieldToGun(now);
+      if (def.tail) play(def.tail, { own, at: o.at, gain: o.gain, fade: 0.012, layer: true });
+    }
 
     // Crossfade to the distant recording between 14 and 45 m.
     let near = 1;
@@ -203,25 +244,26 @@ export function createVoices(mixer, bank, env = {}) {
     const occluded = pos && !def.loop ? blocked(pos, d) : false;
     const att = pos ? fall(def, d) * (occluded ? 0.5 : 1) : 1;
     const take = pick(entry), jitter = def.loop || def.bus === 'ui' ? 0 : 1;
-    const level = take.gain * (o.gain ?? 1) * near * db((Math.random() * 2 - 1) * 1.2 * jitter);
+    const level = take.gain * (o.gain ?? 1) * near * db((Math.random() * 2 - 1) * (own ? 0.5 : 1.2) * jitter);
     const eff = take.lk + toDb(level * att);
     if (!def.loop && def.bus !== 'ui') {
       if (eff < Math.max(window(now) - HDR_WINDOW, -66)) { stats.culled++; return null; }
-      top = Math.max(top, eff);
+      // The guns hold the window where it was before they had recordings, so music and beds dip no longer than then.
+      top = Math.max(top, own ? Math.min(eff, -13) : eff);
     }
     if (!room(name, def, def.pri * 6 + eff, now)) { stats.culled++; return null; }
 
     const src = ac.createBufferSource(), amp = ac.createGain();
     src.buffer = take.buffer;
     src.loop = !!def.loop;
-    const rate = (o.rate ?? 1) * 2 ** (((Math.random() * 2 - 1) * 0.55 * jitter) / 12) * (def.bus === 'ui' ? 1 : env.rate?.() ?? 1);
+    const rate = (o.rate ?? 1) * 2 ** (((Math.random() * 2 - 1) * (own ? 0.3 : 0.55) * jitter) / 12) * (def.bus === 'ui' ? 1 : env.rate?.() ?? 1);
     src.playbackRate.value = rate;
     // Sound is late from far away. Kept under a tenth of a second so fights stay readable.
-    const start = now + (d > 20 ? Math.min((d - 20) / 343, 0.09) : 0);
+    const start = now + (o.delay || 0) + (d > 20 ? Math.min((d - 20) / 343, 0.09) : 0);
     const v = { name, def, src, amp, pos: pos && { x: pos.x, y: pos.y, z: pos.z }, follow: o.follow || null, pri: def.pri, eff, start,
       len: take.buffer.duration / rate, loop: !!def.loop, gain: level, occluded, dead: false, check: now + 0.2 };
     src.connect(amp);
-    const bus = buses[def.bus];
+    const bus = buses[own ? 'gun' : def.bus];
     if (pos) {
       v.tone = ac.createBiquadFilter();
       v.tone.type = 'lowpass';
@@ -239,7 +281,7 @@ export function createVoices(mixer, bank, env = {}) {
     const wet = def.wet ?? 1;
     if (wet && def.bus !== 'ui' && !(def.loop && !pos)) {
       // The room hears more of a far sound than the ear does directly.
-      const send = wet * (pos ? 0.2 * Math.sqrt(fall(def, d)) * (1 + Math.min(d / 25, 1.5)) : 0.1);
+      const send = wet * (pos ? 0.2 * Math.sqrt(fall(def, d)) * (1 + Math.min(d / 25, 1.5)) : own ? 0.05 : 0.1);
       v.hall = ac.createGain();
       v.hall.gain.value = send;
       amp.connect(v.hall).connect(verb.hall.input);
@@ -303,7 +345,7 @@ export function createVoices(mixer, bank, env = {}) {
     }
   }
 
-  return { play, listen, update, voices, stats, release, };
+  return { play, listen, update, voices, stats, release };
 }
 
 export { SR, db, toDb, clamp };

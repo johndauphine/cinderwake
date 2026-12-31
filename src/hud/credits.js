@@ -61,13 +61,15 @@ const list = async (path) => entries(JSON.parse((await get(path)) || '{}'));
 
 /** @returns {{ groups: { title, items: {name, author, license, licenseUrl, source, note, text?}[] }[], missing: string[] }} */
 export async function loadCredits() {
-  const [motion, textures, models, licence] = await Promise.allSettled([
+  const [motion, textures, models, licence, audio] = await Promise.allSettled([
     list('motion/manifest.json'), list('textures/manifest.json'), list('models/manifest.json'), get(LICENCE_FILE),
+    list('audio/manifest.json'),
   ]);
   const missing = [];
   if (motion.status === 'rejected') missing.push('motion list');
   if (textures.status === 'rejected') missing.push('surface scan list');
   if (models.status === 'rejected') missing.push('model list');
+  if (audio.status === 'rejected') missing.push('sound list');
 
   const moves = motion.value || REQUIRED.map((r) => clean(r));
   const required = REQUIRED.flatMap((r) => {
@@ -83,6 +85,7 @@ export async function loadCredits() {
       { title: 'Models', items: models.value || [] },
       { title: 'Motion capture', items: required },
       { title: 'Animation', items: others },
+      { title: 'Sound recordings', items: audio.value || [] },
       { title: 'Surface scans from Poly Haven', items: scans },
       { title: 'Engine', items: [ENGINE] },
     ].filter((g) => g.items.length),

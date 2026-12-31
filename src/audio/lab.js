@@ -6,22 +6,25 @@
  *        score    eight bars of every music state through the real mixer
  *        mix      a scripted fight, a quiet minute and a worst case through the real mixer
  *        table    all measurements
+ *        gun      the Tidebreaker as the player hears it, single, automatic and in a fight, against the raw recording
+ *        duck     the score alone, with and without the player firing
  * Click a cell to hear it. window.__AUDIO holds the full report, window.__AUDIO_DONE is set when it is drawn.
  */
 import { SR, createMixer, createVoices, renderImpulses, toDb } from './engine.js';
 import { loudness } from './kit.js';
 import { createScore, STATES } from './music.js';
+import { createLibrary } from './samples.js';
 import { createRng } from '../core/context.js';
 
 const INK = '#d9d6c8', DIM = '#8fa09f', PANEL = '#141b1e', LINE = '#2a3438', WAVE = '#9fb8a6', BAD = '#ff7a5c';
 
 const GROUPS = {
-  weapons: ['tidebreaker', 'hullgate', 'longshore', 'potter_shot', 'bellows_gout', 'dry_click', 'vent_open', 'vent_steam', 'vent_clean', 'vent_scald', 'weapon_swap', 'splitter', 'flask_throw', 'flask_bounce', 'explosion'],
-  distant: ['tidebreaker_far', 'hullgate_far', 'longshore_far', 'potter_shot_far', 'explosion_far', 'thunder'],
+  weapons: ['tidebreaker', 'hullgate', 'deepline', 'potter_shot', 'heavy_shot', 'bellows_gout', 'dry_click', 'vent_open', 'vent_steam', 'vent_close', 'vent_clean', 'vent_scald', 'weapon_swap', 'splitter', 'flask_throw', 'flask_bounce', 'explosion'],
+  distant: ['tidebreaker_far', 'hullgate_far', 'deepline_far', 'potter_shot_far', 'heavy_shot_far', 'explosion_far', 'thunder', 'tidebreaker_tail', 'hullgate_tail', 'deepline_tail', 'near_miss', 'shell'],
   impacts: ['impact_stone', 'impact_metal', 'impact_ceramic', 'impact_water', 'impact_wood', 'impact_suit', 'ceramic_crack_s', 'ceramic_crack_m', 'ceramic_crack_l', 'ceramic_shatter_s', 'ceramic_shatter_m', 'ceramic_shatter_l'],
   voices: ['shard_voice', 'shard_hurt', 'shard_death', 'potter_voice', 'potter_hurt', 'potter_death', 'bellows_voice', 'bellows_hurt', 'bellows_death', 'lantern_voice', 'lantern_hurt', 'lantern_death'],
   saint: ['lantern_veil', 'saint_voice', 'saint_hurt', 'saint_death', 'saint_slam', 'saint_pour'],
-  foley: ['step_stone', 'step_metal', 'step_grate', 'step_water', 'cover_slam', 'roll', 'vault', 'hurt', 'heartbeat', 'down'],
+  foley: ['step_stone', 'step_metal', 'step_grate', 'step_water', 'step_wood', 'step_ceramic', 'cover_slam', 'roll', 'vault', 'hurt', 'heartbeat', 'down'],
   ui: ['ui_confirm', 'ui_deny', 'ui_hover', 'ui_build', 'ui_purchase', 'wave_start', 'wave_clear'],
   place: ['rain_loop', 'rain_iron_loop', 'sea_loop', 'furnace_loop', 'drip', 'creak'],
 };
@@ -138,7 +141,7 @@ function difference(a, b) {
 
 /** Pairs that must keep this order in the finished mix, louder first. */
 const ORDER = [
-  ['explosion', 'hullgate'], ['hullgate', 'tidebreaker'], ['longshore', 'tidebreaker'], ['tidebreaker', 'potter_shot'],
+  ['hullgate', 'tidebreaker'], ['deepline', 'tidebreaker'], ['tidebreaker', 'explosion'], ['tidebreaker', 'potter_shot'], ['explosion', 'heavy_shot'],
   ['tidebreaker', 'ceramic_crack_m'], ['ceramic_shatter_l', 'ceramic_shatter_m'], ['ceramic_shatter_m', 'ceramic_shatter_s'],
   ['ceramic_shatter_s', 'impact_stone'], ['vent_clean', 'vent_steam'], ['cover_slam', 'step_stone'], ['impact_stone', 'step_metal'],
   ['step_stone', 'rain_loop'], ['potter_voice', 'step_stone'], ['saint_voice', 'bellows_voice'], ['bellows_voice', 'shard_voice'],
@@ -191,6 +194,30 @@ function sonogram(g, x, X, Y, W, H) {
 
 const f1 = (v) => v.toFixed(1);
 
+/** Punch figures from the onset (5% of peak): crest, attack, level against time and energy by band. */
+function punch(x, span = 0.4) {
+  let at = 0;
+  for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > Math.abs(x[at])) at = i;
+  const peak = Math.abs(x[at]);
+  let on = Math.max(0, at - 720);
+  while (on < at && Math.abs(x[on]) < peak * 0.05) on++;
+  const rms = (a, b) => { let s = 0; const i0 = on + Math.floor(a * SR), i1 = Math.min(x.length, on + Math.floor(b * SR)); for (let i = i0; i < i1; i++) s += x[i] ** 2; return 10 * Math.log10(s / Math.max(1, i1 - i0) + 1e-12); };
+  let half = on;
+  while (Math.abs(x[half]) < peak * 0.5) half++;
+  const N = 32768, re = new Float64Array(N), im = new Float64Array(N);
+  for (let i = 0; i < N; i++) re[i] = i < span * SR ? x[on + i] || 0 : 0;
+  fft(re, im);
+  const edges = [0, 120, 500, 2000, 6000, 24000], e = [0, 0, 0, 0, 0];
+  for (let i = 1; i < N / 2; i++) { const f = (i * SR) / N; e[edges.findIndex((v) => v > f) - 1] += re[i] ** 2 + im[i] ** 2; }
+  const all = e.reduce((s, v) => s + v, 0), r1 = (v) => +v.toFixed(1);
+  return {
+    peak: r1(toDb(peak)), crest: r1(toDb(peak) - rms(0, span)), crest50: r1(toDb(peak) - rms(0, 0.05)),
+    half: +(((half - on) / SR) * 1000).toFixed(2), attack: +(((at - on) / SR) * 1000).toFixed(2),
+    decay: [0, 0.02, 0.05, 0.1, 0.2, 0.28].map((t) => r1(rms(t, t + 0.02) - toDb(peak))),
+    bands: e.map((v) => r1(10 * Math.log10(v / all))),
+  };
+}
+
 export async function lab(ctx, api) {
   ctx.controls.enabled = false;
   const W = innerWidth, H = innerHeight, cv = document.createElement('canvas');
@@ -204,7 +231,7 @@ export async function lab(ctx, api) {
 
   await api.ready;
   const view = ctx.params.get('view') || 'weapons', all = { ...api.bank, ...api.instruments };
-  const report = { loadMs: api.loadMs, sounds: {}, fails: [], order: [], seconds: 0, megabytes: 0 };
+  const report = { loadMs: api.loadMs, missing: api.missing, sounds: {}, fails: [], order: [], seconds: 0, megabytes: 0 };
   for (const [name, e] of Object.entries(all)) {
     const rows = e.takes.map((t) => analyse(t.buffer, e.def, t));
     for (const t of e.takes) { report.seconds += t.buffer.duration; report.megabytes += (t.buffer.length * t.buffer.numberOfChannels * 4) / 1048576; }
@@ -264,9 +291,10 @@ export async function lab(ctx, api) {
   };
 
   // The finished mix, measured offline through the same mixer and voices as the game.
-  async function through(seconds, script) {
+  async function through(seconds, script, master = 1) {
     const ac = new OfflineAudioContext(2, seconds * SR, SR);
     const mixer = createMixer(ac, irs);
+    mixer.master.gain.value = master;
     const voices = createVoices(mixer, api.bank);
     script({ ac, mixer, voices, score: createScore(ac, api.instruments, mixer.buses.music.input, createRng(7)) });
     const b = await ac.startRendering();
@@ -284,7 +312,7 @@ export async function lab(ctx, api) {
     v.play('furnace_loop', { at: 0, pos: { x: 0, y: 1.4, z: -8 } });
   };
   let irs = null;
-  if (view === 'score' || view === 'mix') irs = await renderImpulses();
+  if (['score', 'mix', 'gun', 'duck'].includes(view)) irs = await renderImpulses();
 
   if (GROUPS[view] || view === 'instruments') {
     const names = GROUPS[view] || Object.keys(api.instruments);
@@ -317,7 +345,7 @@ export async function lab(ctx, api) {
     grid(items, 2);
   } else if (view === 'mix') {
     const gun = { x: 0.5, y: 1.5, z: -2 };
-    const shots = (v, name, t0, n, gap, pos) => { for (let i = 0; i < n; i++) v.play(name, { at: t0 + i * gap, pos }); };
+    const shots = (v, name, t0, n, gap, pos) => { for (let i = 0; i < n; i++) v.play(name, { at: t0 + i * gap, pos, own: pos === gun }); };
     const quiet = await through(12, ({ voices, score }) => {
       beds(voices); score.set('build'); score.schedule(12);
       for (let i = 0; i < 16; i++) voices.play('step_stone', { at: 1 + i * 0.52, pos: { x: 0, y: 0, z: -2.4 } });
@@ -364,6 +392,74 @@ export async function lab(ctx, api) {
     report.playMicros = Math.round(((performance.now() - t0) / 200) * 1000);
     header('mix');
     grid([['quiet: build phase, walking', mono(quiet[0]), say(quiet[1])], ['fight: carbine, vent, shotgun, flask', mono(fight[0]), say(fight[1])], ['worst case: 120 loud requests a second', mono(worst[0]), say(worst[1])]], 1);
+  } else if (view === 'gun') {
+    const MASTER = 0.81; // the game's default master volume
+    const lib = createLibrary();
+    if (!await lib.ready(['shot.carbine'])) throw new Error('recordings missing');
+    const raws = [0, 1, 2, 3, 4].map((i) => {
+      const c = lib.get('shot.carbine', i), from = Math.floor(c.at * SR);
+      return mono(c.buffer).slice(from, from + Math.floor(c.len * SR));
+    });
+    const cut = (b, t, len = 0.42) => mono(b).slice(Math.floor((t - 0.005) * SR), Math.floor((t + len) * SR));
+    const average = (list) => {
+      const o = {};
+      for (const k of Object.keys(list[0])) {
+        const mean = (f) => +(list.reduce((s, r) => s + f(r), 0) / list.length).toFixed(2);
+        o[k] = Array.isArray(list[0][k]) ? list[0][k].map((_, i) => mean((r) => r[k][i])) : mean((r) => r[k]);
+      }
+      return o;
+    };
+    const one = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => 0.5 + i * 2.6), rapid = Array.from({ length: 30 }, (_, i) => 0.5 + i * 0.1);
+    const fire = (times) => ({ voices }) => times.forEach((at) => voices.play('tidebreaker', { at, own: true }));
+    const [single, sr] = await through(21.5, fire(one), MASTER), [auto, ar] = await through(6, fire(rapid), MASTER);
+    // Voices expect their events in time order, as in play.
+    const war = (mine) => ({ voices, score }) => {
+      beds(voices); score.set('combat'); score.schedule(21);
+      const list = mine.map((at) => ['tidebreaker', { at, own: true }]);
+      for (let i = 0; i < 60; i++) list.push(['potter_shot', { at: 0.4 + i * 0.33, pos: { x: Math.sin(i * 2.1) * 12, y: 1.4, z: -12 - (i % 5) * 5 } }]);
+      for (let i = 0; i < 6; i++) list.push(['potter_voice', { at: 1 + i * 3, pos: { x: 4 - i, y: 1.4, z: -14 } }]);
+      list.sort((a, b) => a[1].at - b[1].at).forEach(([name, o]) => voices.play(name, o));
+    };
+    const [rest] = await through(21.5, war([]), MASTER);
+    const [fight, fr] = await through(21.5, war(one), MASTER);
+    const loud = (b, a, z) => { const x = mono(b), i0 = Math.floor(a * SR), i1 = Math.floor(z * SR); let q = 0; for (let i = i0; i < i1; i++) q += x[i] ** 2; return 10 * Math.log10(q / (i1 - i0) + 1e-12); };
+    const peaks = rapid.map((t) => punch(cut(auto, t, 0.09), 0.08).peak);
+    const l = single.getChannelData(0), r = single.getChannelData(1), folded = new AudioBuffer({ length: l.length, numberOfChannels: 2, sampleRate: SR });
+    folded.copyToChannel(mono(single), 0); folded.copyToChannel(mono(single), 1);
+    report.gun = {
+      raw: average(raws.map((x) => punch(x))), take: average(all.tidebreaker.takes.map((t) => punch(mono(t.buffer)))),
+      single: average(one.map((t) => punch(cut(single, t)))), fight: average(one.map((t) => punch(cut(fight, t)))),
+      overFight: +average(one.map((t) => ({ d: loud(fight, t, t + 0.1) - loud(rest, t, t + 0.1) }))).d.toFixed(1),
+      auto: { peakSpread: +(Math.max(...peaks) - Math.min(...peaks)).toFixed(1), gapFirst: +loud(auto, 0.67, 0.695).toFixed(1), gapMid: +loud(auto, 1.97, 1.995).toFixed(1), gapLast: +loud(auto, 3.27, 3.295).toFixed(1) },
+      mono: +(loudness(folded) - loudness(single)).toFixed(1), peaks: [sr.peak, ar.peak, fr.peak],
+    };
+    header('gun');
+    const tell = (p) => `peak ${p.peak}  crest ${p.crest} / ${p.crest50} (50 ms)  attack ${p.half} ms to half, ${p.attack} ms to peak  decay ${p.decay.map((v) => Math.round(v)).join(' ')}  bands ${p.bands.map((v) => Math.round(v)).join(' ')}`;
+    grid([
+      ['raw shot.carbine', raws[0], tell(report.gun.raw)], ['Tidebreaker in the finished mix', cut(single, one[0]), tell(report.gun.single)],
+      ['raw shot.carbine, first 30 ms', raws[0].slice(0, 1440), 'one recording'], ['Tidebreaker, first 30 ms', cut(single, one[0], 0.025), 'one shot'],
+      ['30 rounds at 600 rpm', mono(auto), `peaks within ${report.gun.auto.peakSpread} dB, level between shots ${report.gun.auto.gapFirst}, ${report.gun.auto.gapMid}, ${report.gun.auto.gapLast} dB`],
+      ['same gun in a fight', mono(fight), `${tell(report.gun.fight)}`],
+    ], 2);
+  } else if (view === 'duck') {
+    // The score alone, then the same bars with 12 rounds' worth of side-dip. Outside the dip they must be the same samples.
+    const first = 4, last = 5.1, bars = (dip) => through(12, ({ mixer, score }) => {
+      // Instruments remember their last take; both renders have to start from the same memory.
+      for (const e of Object.values(api.instruments)) e.last = -1;
+      score.set('combat'); score.schedule(12);
+      if (dip) for (let i = 0; i < 12; i++) mixer.yieldToGun(first + i * 0.1);
+    });
+    const [plain] = await bars(false), [dipped] = await bars(true), a = mono(plain), b = mono(dipped);
+    const ratio = (t) => { let x = 0, y = 0; for (let i = Math.floor(t * SR); i < (t + 0.02) * SR; i++) { x += a[i] ** 2; y += b[i] ** 2; } return 10 * Math.log10((y + 1e-14) / (x + 1e-14)); };
+    let before = 0, deepest = 0, back = null;
+    for (let i = 0; i < first * SR; i++) before = Math.max(before, Math.abs(a[i] - b[i]));
+    for (let t = first; t < 11; t += 0.02) { const d = ratio(t); deepest = Math.min(deepest, d); if (Math.abs(d) > 0.1) back = t + 0.02 - last; }
+    let after = 0;
+    for (let i = Math.floor(8 * SR); i < b.length; i++) after = Math.max(after, Math.abs(a[i] - b[i]));
+    report.duck = { before, deepest: +deepest.toFixed(1), backWithin: +back.toFixed(2), after };
+    if (before > 1e-6 || after > 1e-5) report.fails.push('score changed outside the dip');
+    header('duck');
+    grid([['score alone', a, 'combat'], ['score under 12 rounds', b, `deepest ${f1(deepest)} dB, within 0.1 dB of normal ${back.toFixed(2)} s after the last round`]], 1);
   } else {
     header('table');
     const names = Object.keys(report.sounds), per = Math.ceil(names.length / 2);

@@ -44,7 +44,7 @@ function hullgate(k) {
   k.burst({ noise: 'pink', lp: 1900, lpTo: 240, sweep: 0.6, a: 0.03, d: 0.95, gain: 0.24 });
 }
 
-function longshore(k) {
+function deepline(k) {
   const v = k.vary, m = k.bus({ drive: 2.2 });
   // The rail lets go: hard snap, falling zing, then a long steel ring.
   k.burst({ hp: 2800, a: 0.0002, d: 0.05, gain: 1.8, to: m });
@@ -596,8 +596,8 @@ export const SOUNDS = {
   tidebreaker_far: { ...W, ref: 8, n: 3, dur: 1.5, level: -17, pri: 6, max: 5, make: distant(150, 58, 1500, 0.2, [[0.12, 0.4, 1200], [0.27, 0.26, 800], [0.46, 0.14, 600]]) },
   hullgate: { ...W, n: 4, dur: 1.3, dense: 1.4, level: -9.5, far: 'hullgate_far', max: 4, make: hullgate },
   hullgate_far: { ...W, ref: 8, n: 2, dur: 2.2, level: -14, pri: 6, max: 3, make: distant(112, 38, 1100, 0.36, [[0.16, 0.45, 900], [0.35, 0.3, 650], [0.6, 0.18, 480]]) },
-  longshore: { ...W, n: 4, dur: 1.9, level: -10, far: 'longshore_far', max: 3, make: longshore },
-  longshore_far: { ...W, ref: 8, n: 2, dur: 2.4, level: -14.5, pri: 6, max: 3, make: distant(96, 34, 1700, 0.42, [[0.14, 0.42, 1300], [0.33, 0.3, 900], [0.62, 0.2, 600]]) },
+  deepline: { ...W, n: 4, dur: 1.9, level: -10, far: 'deepline_far', max: 3, make: deepline },
+  deepline_far: { ...W, ref: 8, n: 2, dur: 2.4, level: -14.5, pri: 6, max: 3, make: distant(96, 34, 1700, 0.42, [[0.14, 0.42, 1300], [0.33, 0.3, 900], [0.62, 0.2, 600]]) },
   potter_shot: { ...W, n: 5, dur: 0.5, level: -16, pri: 6, far: 'potter_shot_far', max: 7, make: potterShot },
   potter_shot_far: { ...W, ref: 8, n: 3, dur: 1.4, level: -20, pri: 5, max: 5, make: distant(190, 84, 1300, 0.18, [[0.13, 0.4, 1000], [0.3, 0.25, 700]]) },
   bellows_gout: { ...W, n: 2, dur: 1.9, level: -15, pri: 7, max: 3, make: gout },
@@ -641,7 +641,7 @@ export const SOUNDS = {
   lantern_veil: { ...V, n: 2, dur: 1.6, level: -21, max: 2, make: lanternVeil },
   saint_voice: { ...V, n: 3, dur: 4, level: -13, pri: 9, ref: 8, max: 2, make: saintVoice },
   saint_hurt: { ...V, n: 2, dur: 1.9, level: -13, pri: 8, ref: 8, max: 2, make: saintHurt },
-  saint_death: { ...V, n: 1, dur: 5.4, dense: 2.6, level: -9, pri: 10, ref: 8, max: 1, make: saintDeath },
+  saint_death: { ...V, n: 1, dur: 5.4, dense: 2.6, level: -11, pri: 10, ref: 8, max: 1, make: saintDeath },
   saint_slam: { ...V, n: 3, dur: 1.6, dense: 1.6, level: -9.5, pri: 9, ref: 6, max: 4, make: saintSlam },
   saint_pour: { ...V, n: 2, dur: 3, level: -15, pri: 8, ref: 6, max: 2, make: saintPour },
 
@@ -675,7 +675,7 @@ export const SOUNDS = {
 
 /** Other spellings that callers may reach for. */
 export const ALIASES = {
-  shot: 'tidebreaker', shoot: 'tidebreaker', dry: 'dry_click', overheat: 'dry_click', vent: 'vent_open',
+  shot: 'tidebreaker', shoot: 'tidebreaker', longshore: 'deepline', longshore_far: 'deepline_far', dry: 'dry_click', overheat: 'dry_click', vent: 'vent_open',
   swap: 'weapon_swap', melee: 'splitter', throw: 'flask_throw', bounce: 'flask_bounce', explode: 'explosion',
   impact: 'impact_stone', crack: 'ceramic_crack_m', shatter: 'ceramic_shatter_m',
   step: 'step_stone', footstep: 'step_stone', cover: 'cover_slam', slam: 'saint_slam', pour: 'saint_pour', gout: 'bellows_gout',

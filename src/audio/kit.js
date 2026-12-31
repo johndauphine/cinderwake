@@ -99,7 +99,8 @@ function strike(out, at, o, r) {
 // ---------------------------------------------------------------- the kit
 
 export class Kit {
-  constructor({ dur, ch = 1, seed = 1 }) {
+  constructor({ dur, ch = 1, seed = 1, lib = null }) {
+    this.lib = lib;
     this.dur = dur;
     this.ch = ch;
     this.r = createRng(seed);
@@ -260,6 +261,31 @@ export class Kit {
     s.buffer = b;
     s.connect(this.strip({ a: 0.0002, h: samples.length / SR, d: 0.02, ...o }, o.t ?? 0));
     s.start(o.t ?? 0);
+  }
+
+  /**
+   * A recording from the library, scaled so that gain 1 means a peak of 1. i picks the take (random if left out),
+   * skip and len trim it in seconds; the other options are those of a strip.
+   */
+  clip(group, o = {}) {
+    const c = this.lib.get(group, o.i ?? Math.floor(this.r() * this.lib.count(group)));
+    const t = o.t ?? 0, rate = o.rate ?? 1, skip = o.skip ?? 0, used = Math.min(o.len ?? 99, c.len - skip), span = used / rate;
+    const a = o.a ?? 0.0003, d = o.d ?? Math.min(0.08, span * 0.3), h = o.h ?? Math.max(0, span - a - d);
+    const s = this.ac.createBufferSource();
+    s.buffer = c.buffer;
+    s.playbackRate.value = rate;
+    s.connect(this.strip({ ...o, a, h, d, gain: (o.gain ?? 1) / c.peak }, t));
+    s.start(t, c.at + skip, used);
+  }
+
+  /** Runs another recipe at a lower level beneath this one. */
+  under(make, i, level) {
+    const g = this.ac.createGain(), out = this.out;
+    g.gain.value = level;
+    g.connect(out);
+    this.out = g;
+    make(this, i);
+    this.out = out;
   }
 
   /** One struck object. mat, f (lowest partial), d (decay to -60 dB), bright (level ratio between partials). */

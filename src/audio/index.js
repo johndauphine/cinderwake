@@ -1,25 +1,29 @@
 /**
- * CINDERWAKE audio. Everything is synthesised at load (kit.js, sounds.js, music.js) and mixed live (engine.js).
+ * CINDERWAKE audio. Guns, impacts, blasts and steps are mixed at load from CC0 recordings (samples.js, recorded.js) with
+ * layers of our own; the rest, the score included, is synthesised (kit.js, sounds.js, music.js). engine.js mixes it live.
+ * If a recording does not load, the synthesised version of the sound is used. Nothing here holds up boot.
  *
  * API
- *   play(name, { pos, gain = 1, rate = 1, follow, fade }) -> handle { playing, stop(fade), level(g) } or null.
+ *   play(name, { pos, gain = 1, rate = 1, follow, fade, delay, own }) -> handle { playing, stop(fade), level(g) } or null.
  *       pos is copied. follow is a Vector3 that is read every frame. No pos means "at the listener".
- *       Names are the keys of SOUNDS in sounds.js; common short spellings are in ALIASES.
+ *       own marks the player's own gun: heard unplaced and uncompressed, with a tail, while the rest steps back.
+ *       Names are the keys of SOUNDS in sounds.js and RECORDED in recorded.js; common short spellings are in ALIASES.
  *   music('menu'|'build'|'combat'|'intense'|'boss'|'clear'|'down')   changes on the next beat
  *   duck(n, dur)      n up to 1 is the share of level removed, above 1 is decibels; dur in seconds
- *   footstep(surface, pos, gain)   surface is stone, metal, grate, water; anything else sounds as stone
+ *   footstep(surface, pos, gain)   surface is stone, metal, grate, water, wood, ceramic; anything else sounds as stone
  *   setVolume(bus, v) bus is master, music, ui, weapons, impacts, enemies, foley or ambience
  *   ready             promise, resolved when every sound is rendered. Sounds become playable one by one before that.
  *
  * Events handled here. Do NOT also call play() for these:
- *   shot            weapon report, near and far, chosen from payload.weapon or the enemy type in payload.source
+ *   shot            weapon report, near and far, chosen from payload.weapon or the enemy type in payload.source.
+ *                   Also a spent rivet for the player, and a near miss when an enemy slug passes the listener
  *   explosion       explosion, plus a duck scaled by distance
  *   hit             impact on payload.surface if given, otherwise ceramic impact or crack by damage; enemy hurt voice
  *   kill            shatter sized by enemy type, and its death voice
  *   melee           splitter
  *   player:damage   hurt                     player:down    down, music 'down', muffled world
  *   vent:start      vent_open, vent_steam    vent:clean     stops the steam, vent_clean
- *   vent:miss       vent_scald               vent:end       fades the steam
+ *   vent:miss       vent_scald               vent:end       fades the steam, vent_close
  *   cover:enter     cover_slam
  *   wave:start      wave_start, music 'combat' or 'boss'     wave:clear   wave_clear, music 'clear'
  *   phase           music, from the phase name               fort:built   ui_build
@@ -31,7 +35,7 @@
  */
 import { SR, clamp, db, createMixer, createVoices, renderSounds, renderImpulses } from './engine.js';
 import { createScore, renderInstruments, STATES } from './music.js';
-import { SOUNDS } from './sounds.js';
+import { createLibrary } from './samples.js';
 
 const KIND = {
   shard: { size: 's', gap: [2.2, 5] }, potter: { size: 'm', gap: [3, 7] }, bellows: { size: 'l', gap: [3.5, 6] },
@@ -91,6 +95,7 @@ export async function create(ctx) {
   };
   const ready = (async () => {
     const t0 = performance.now();
+    const lib = createLibrary();
     const irs = await renderImpulses();
     if (disposed) return;
     mixer = createMixer(ac, irs);
@@ -98,10 +103,12 @@ export async function create(ctx) {
     api.mixer = mixer;
     api.voices = voices;
     applyVolumes();
-    const sounds = renderSounds(bank);
+    const sounds = renderSounds(bank, lib);
     score = createScore(ac, instruments, mixer.buses.music.input);
     api.score = score;
     await Promise.all([sounds, renderInstruments(instruments)]);
+    lib.release();
+    api.missing = lib.failed;
     api.loadMs = Math.round(performance.now() - t0);
   })();
   ready.catch((e) => console.error('audio render:', e));
@@ -111,10 +118,9 @@ export async function create(ctx) {
   const volume = { master: 0.9, music: 1, ui: 1, weapons: 1, impacts: 1, enemies: 1, foley: 1, ambience: 1 };
   function applyVolumes() {
     if (!mixer) return;
-    for (const [k, v] of Object.entries(volume)) {
-      const p = k === 'master' ? mixer.master.gain : mixer.buses[k].volume.gain;
-      p.setTargetAtTime(v * v, ac.currentTime, 0.03);
-    }
+    const set = (node, v) => node.gain.setTargetAtTime(v * v, ac.currentTime, 0.03);
+    for (const [k, v] of Object.entries(volume)) set(k === 'master' ? mixer.master : mixer.buses[k].volume, v);
+    set(mixer.buses.gun.volume, volume.weapons);
   }
 
   function play(name, o) {
@@ -147,20 +153,39 @@ export async function create(ctx) {
     mixer.muffle.frequency.setTargetAtTime(on ? 620 : 20000, ac.currentTime, on ? 0.25 : 0.5);
   }
 
-  const footstep = (surface, pos, gain = 1) => play(SOUNDS[`step_${surface}`] ? `step_${surface}` : 'step_stone', { pos, gain });
+  const footstep = (surface, pos, gain = 1) => play(bank[`step_${surface}`] ? `step_${surface}` : 'step_stone', { pos, gain });
 
   // ------------------------------------------------------------ events
 
   const earDistance = (p) => (p ? eye.distanceTo(p) : 0);
   const crackBy = (dmg) => (dmg >= 160 ? 'ceramic_crack_l' : dmg >= 70 ? 'ceramic_crack_m' : dmg >= 34 ? 'ceramic_crack_s' : 'impact_ceramic');
 
+  const SLUG = 70; // m/s, the usual speed of an enemy slug
+  /** An enemy slug that will pass within 1.6 m of the ear is heard going by. */
+  function passBy(from, dir) {
+    if (!from || !isPoint(dir)) return;
+    const along = (eye.x - from.x) * dir.x + (eye.y - from.y) * dir.y + (eye.z - from.z) * dir.z;
+    if (along < 4 || along > 60) return;
+    const at = { x: from.x + dir.x * along, y: from.y + dir.y * along, z: from.z + dir.z * along };
+    if (eye.distanceTo(at) < 1.6 && !env.raycast(at, from, along)) play('near_miss', { pos: at, delay: along / SLUG });
+  }
+
   const on = {
     shot(p) {
       const foe = kindOf(p?.enemy ?? p?.source ?? p?.owner), pos = pointOf(p);
       const w = String(p?.weapon?.name ?? p?.weapon?.id ?? p?.weapon ?? p?.name ?? '').toLowerCase();
-      if (foe === 'bellows') play('bellows_gout', { pos });
-      else if (foe || w.includes('potter') || p?.source === 'enemy') play('potter_shot', { pos });
-      else play(w.includes('hull') ? 'hullgate' : w.includes('long') ? 'longshore' : 'tidebreaker', { pos });
+      if (foe || w.includes('potter') || p?.source === 'enemy') {
+        play(foe === 'bellows' || foe === 'saint' ? 'heavy_shot' : 'potter_shot', { pos });
+        passBy(pos, p?.dir);
+        return;
+      }
+      const own = p?.source === 'player' || p?.source === ctx.systems.player;
+      play(w.includes('hull') ? 'hullgate' : /deep|long/.test(w) ? 'deepline' : 'tidebreaker', { pos, own });
+      // The Tidebreaker throws its spent rivets clear; some are heard landing.
+      if (own && pos && w.includes('tide') && Math.random() < 0.45) {
+        const at = { x: pos.x + Math.random() - 0.5, y: pos.y - 1.3, z: pos.z + Math.random() - 0.5 };
+        play('shell', { pos: at, delay: 0.38 + Math.random() * 0.2 });
+      }
     },
     explosion(p) {
       const pos = pointOf(p);
@@ -172,7 +197,7 @@ export async function create(ctx) {
       const pos = pointOf(p), surface = typeof p?.surface === 'string' ? p.surface : null;
       const target = p?.enemy ?? p?.target;
       if (target === ctx.systems.player || target === 'player' || surface === 'suit') return;
-      if (surface && surface !== 'ceramic') { play(SOUNDS[`impact_${surface}`] ? `impact_${surface}` : 'impact_stone', { pos }); return; }
+      if (surface && surface !== 'ceramic') { play(bank[`impact_${surface}`] ? `impact_${surface}` : 'impact_stone', { pos }); return; }
       play(crackBy(p?.damage ?? 20), { pos });
       const kind = kindOf(target);
       if (!kind || typeof target !== 'object') return;
@@ -197,7 +222,7 @@ export async function create(ctx) {
       steam = play('vent_steam', { pos, fade: 0.08 });
     },
     'vent:clean'(p) { steam?.stop(0.12); steam = null; play('vent_clean', { pos: pointOf(p) }); },
-    'vent:end'() { steam?.stop(0.5); steam = null; },
+    'vent:end'(p) { steam?.stop(0.5); steam = null; play('vent_close', { pos: pointOf(p) }); },
     'vent:miss': (p) => play('vent_scald', { pos: pointOf(p) }),
     'cover:enter': (p) => play('cover_slam', { pos: pointOf(p) }),
     'wave:start'(p) {

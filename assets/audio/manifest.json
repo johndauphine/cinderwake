@@ -1,0 +1,27 @@
+{
+ "bank.json": {
+  "what": "Gun shots, tails, handling, impacts, blasts and steps, from the user's own Iron Tide project, which mixed them from the recordings below. Every recording is CC0 1.0. Low thumps and some edge layers are generated.",
+  "sources": [
+   { "use": "gun shots, tails and distant reports", "name": "The Free Firearm Sound Library", "author": "Ben Jaszczak, Brian Nelson, Kevin Heras, Matthew Nanney", "license": "CC0-1.0", "source": "https://opengameart.org/content/the-free-firearm-sound-library" },
+   { "use": "weapon handling", "name": "Freesound 589848, 589845", "author": "NoonerBear", "license": "CC0-1.0", "source": "https://freesound.org/s/589848/" },
+   { "use": "weapon handling", "name": "Freesound 755495", "author": "TotallyPhilip", "license": "CC0-1.0", "source": "https://freesound.org/s/755495/" },
+   { "use": "weapon handling", "name": "Freesound 370345", "author": "Zott820", "license": "CC0-1.0", "source": "https://freesound.org/s/370345/" },
+   { "use": "weapon handling", "name": "Freesound 442560", "author": "nikkolaus", "license": "CC0-1.0", "source": "https://freesound.org/s/442560/" },
+   { "use": "weapon handling", "name": "Freesound 725402", "author": "serøutōnin--deprivəd", "license": "CC0-1.0", "source": "https://freesound.org/s/725402/" },
+   { "use": "weapon handling", "name": "Freesound 263513", "author": "wadaltmon", "license": "CC0-1.0", "source": "https://freesound.org/s/263513/" },
+   { "use": "impacts, blasts, steps", "name": "100 CC0 SFX #2; 25 CC0 bang / firework SFX; 75 CC0 breaking / falling / hit sfx", "author": "rubberduck", "license": "CC0-1.0", "source": "https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx" },
+   { "use": "impacts and steps", "name": "Impact; wooden cracks; wet towel; snow and gravel footsteps", "author": "qubodup", "license": "CC0-1.0", "source": "https://opengameart.org/content/impact" },
+   { "use": "metal impacts", "name": "27 Metal Audio Samples", "author": "blacklodgegames", "license": "CC0-1.0", "source": "https://opengameart.org/content/27-metal-audio-samples-sfx" },
+   { "use": "metal impacts", "name": "33 metal clang sounds from cast iron pans", "author": "bart", "license": "CC0-1.0", "source": "https://opengameart.org/content/33-metal-clang-sounds-cast-iron-pans" },
+   { "use": "blasts", "name": "Chunky Explosion", "author": "Joth", "license": "CC0-1.0", "source": "https://opengameart.org/content/chunky-explosion" },
+   { "use": "blasts", "name": "Explosions", "author": "EZduzziteh", "license": "CC0-1.0", "source": "https://opengameart.org/content/explosions-4" },
+   { "use": "blasts", "name": "Muffled Distant Explosion", "author": "NenadSimic", "license": "CC0-1.0", "source": "https://opengameart.org/content/muffled-distant-explosion" },
+   { "use": "steps", "name": "Fantozzi's Footsteps", "author": "Fantozzi", "license": "CC0-1.0", "source": "https://opengameart.org/content/fantozzis-footsteps-grasssand-stone" },
+   { "use": "steps", "name": "Metal footsteps on concrete", "author": "Thimras", "license": "CC0-1.0", "source": "https://opengameart.org/content/metal-footsteps-on-concrete" },
+   { "use": "water", "name": "Water Splash and sand footsteps", "author": "Peludo", "license": "CC0-1.0", "source": "https://opengameart.org/content/water-splash-and-sand-footsteps" },
+   { "use": "movement", "name": "Battle Sound Effects", "author": "Ogrebane", "license": "CC0-1.0", "source": "https://opengameart.org/content/battle-sound-effects" },
+   { "use": "movement", "name": "Fabric Rustling", "author": "Iochi Glaucus", "license": "CC0-1.0", "source": "https://opengameart.org/content/fabric-rustling" },
+   { "use": "movement", "name": "Scrapes", "author": "AntumDeluge", "license": "CC0-1.0", "source": "https://opengameart.org/content/scrapes" }
+  ]
+ }
+}
