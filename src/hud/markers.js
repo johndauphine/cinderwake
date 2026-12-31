@@ -24,7 +24,7 @@ export function createMarkers(ctx, parent, size = 20) {
     return { h, arrow, sh, lb, kind: '', x: -1, y: -1, used: false };
   });
   const custom = new Map();
-  let n = 0, W = 1, H = 1, inset = 60, unit = 16, base = 0;
+  let n = 0, W = 1, H = 1, inset = 60;
 
   function put(pos, kind, label, alpha = 1, edgeOnly = false) {
     if (n >= pool.length || !pos) return;
@@ -56,7 +56,8 @@ export function createMarkers(ctx, parent, size = 20) {
   }
 
   return {
-    begin(w, h, em) { W = w; H = h; unit = em; inset = 3.4 * unit; n = 0; base = ctx.camera.position.y; },
+    /** Call first each frame with the window size and the interface scale in pixels per em. */
+    begin(w, h, em) { W = w; H = h; inset = 3.4 * em; n = 0; },
     put,
     /** Contract: hud.marker({ pos, kind, label, ttl, id }) returns { remove() }. `pos` is read live. */
     add(o) {
@@ -72,6 +73,5 @@ export function createMarkers(ctx, parent, size = 20) {
       for (let i = n; i < pool.length; i++) setOpacity(pool[i].h, 0);
     },
     clear() { custom.clear(); },
-    get floor() { return base; },
   };
 }

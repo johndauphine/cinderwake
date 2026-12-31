@@ -23,7 +23,8 @@ export const U = {
   cwProj: { value: new THREE.Matrix4() },
   cwInvProj: { value: new THREE.Matrix4() },
   cwInvView: { value: new THREE.Matrix4() },
-  cwPrevVP: { value: new THREE.Matrix4() },
+  cwPrevVP: { value: new THREE.Matrix4() }, // last frame, without jitter
+  cwJitter: { value: new THREE.Vector2() }, // add times w to clip xy to remove this frame's jitter
   cwFog: { value: new THREE.Vector4(0.012, 0.16, 0, 70) }, // density, height falloff, base height, march range
   cwFogCol: { value: new THREE.Color() },
   cwTime: { value: 0 },
@@ -101,11 +102,10 @@ vec3 cwApplyFog(vec3 color, vec3 wp, float alpha, float additive) {
 const lit = /* glsl */`
 #if defined( STANDARD ) || defined( LAMBERT ) || defined( PHONG ) || defined( TOON )
 float cwSunVisibility(vec3 vp) {
-  if (cwOn > 0.5) {
-    vec4 s = texelFetch(cwScreen, ivec2(gl_FragCoord.xy), 0);
-    if (abs(s.b + vp.z) < 0.03 + 0.012 * s.b) return s.g;
-  }
-  return cwSunAt(transpose(mat3(viewMatrix)) * (vp - viewMatrix[3].xyz));
+  vec4 s = texelFetch(cwScreen, ivec2(gl_FragCoord.xy), 0);
+  float lit = s.g;
+  if (cwOn < 0.5 || abs(s.b + vp.z) >= 0.03 + 0.012 * s.b) lit = cwSunAt(transpose(mat3(viewMatrix)) * (vp - viewMatrix[3].xyz));
+  return lit;
 }
 float cwAmbient(vec3 vp) {
   if (cwOn < 0.5) return 1.0;

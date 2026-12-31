@@ -61,6 +61,7 @@ const NOISE_FRAG = {
 };
 
 const RECIPE_LIB = /* glsl */`
+${PERIODIC}
 uniform sampler2D nA, nB, nC;
 float n1(vec2 p, vec2 k) { return texture(nA, p * k).r; }
 float n1(vec2 p, float k) { return texture(nA, p * k).r; }

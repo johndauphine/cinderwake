@@ -1,8 +1,8 @@
 /** Fires every Kilnborn once at load: sculpts each level of detail, bakes occlusion, and sets up its crowd. */
 import * as THREE from 'three';
 import { Sculpt, bakeAO } from './kit.js';
-import { Pose } from './pose.js';
 import { Crowd } from './crowd.js';
+import { Being } from './being.js';
 
 const LODS = [0.6, 0.38, 0.22];
 
@@ -13,16 +13,24 @@ function matrices(pose) {
   return out;
 }
 
-export async function fire(ctx, surfaces, species, max) {
+/** Bounds of the vertices that belong to each breakable plate, for its rigid body. */
+function plateBoxes(geo, rig) {
+  const p = geo.attributes.position, b = geo.attributes.aBone, boxes = rig.bones.map(() => new THREE.Box3()), v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) boxes[Math.round(b.getX(i))].expandByPoint(v.fromBufferAttribute(p, i));
+  rig.bones.forEach((x, i) => { if (x.plate) x.plate.box = { center: boxes[i].getCenter(new THREE.Vector3()), half: boxes[i].getSize(new THREE.Vector3()).multiplyScalar(0.44) }; });
+}
+
+export async function fire(ctx, surfaces, species, env) {
   const out = {};
   for (const [type, spec] of Object.entries(species)) {
-    const pose = new Pose(spec.rig);
-    pose.begin();
-    spec.stand(pose);
-    pose.finish();
-    const rest = matrices(pose);
+    // Occlusion is baked in the standing pose, so let the figure settle into it first.
+    const model = new Being(type, spec), flat = { ...env, ground: () => 0, step: null };
+    model.reset(new THREE.Vector3(), 0, {}, () => 0.5, flat.ground);
+    for (let i = 0; i < 40; i++) model.animate(1 / 30, flat);
+    const rest = matrices(model.pose);
     const lods = LODS.map((d) => { const s = new Sculpt(d); spec.sculpt(s); const g = s.build(); bakeAO(g, rest, d === LODS[0] ? 84 : 56); return g; });
-    out[type] = new Crowd(ctx, surfaces, lods, spec.rig.bones.length, max[type]);
+    plateBoxes(lods[2], spec.rig);
+    out[type] = new Crowd(ctx, surfaces, lods, spec.rig.bones.length, spec.max);
     ctx.scene.add(out[type].group);
     // Let the page breathe between species.
     await new Promise((r) => setTimeout(r));

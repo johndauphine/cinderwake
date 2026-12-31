@@ -85,6 +85,7 @@ export function createCharacters(grid, THREE) {
 
   function slide(b, mx, my, mz, walking) {
     const pos = b.pos;
+    const wx0 = mx, wy0 = my, wz0 = mz;
     let planes = 0, landed = false;
     for (let it = 0; it < 4; it++) {
       const len = Math.hypot(mx, my, mz);
@@ -124,6 +125,8 @@ export function createCharacters(grid, THREE) {
         }
         break;
       }
+      // Never let a wall turn the move back on itself: that is how a body rattles in an open corner.
+      if (mx * wx0 + my * wy0 + mz * wz0 <= 0) break;
       px[planes * 3] = nx; px[planes * 3 + 1] = ny; px[planes * 3 + 2] = nz;
       planes++;
     }

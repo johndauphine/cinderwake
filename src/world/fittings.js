@@ -8,8 +8,8 @@ import { M, PAINT, along, facing } from './kit.js';
 export const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = v3(0, 1, 0);
 
-export const IRON = [0.92, 0.95, 1], RUST = [1, 0.74, 0.56], SOOT = [0.5, 0.5, 0.52], OCHRE = [1, 0.78, 0.42], TEAL = [0.62, 0.86, 0.86], PALE = [1, 0.98, 0.94], RED = [1, 0.5, 0.38];
-PAINT.set(OCHRE, '#a87428').set(TEAL, '#4d7f7c').set(RUST, '#7a4230').set(PALE, '#8b918d').set(RED, '#8a3526');
+export const IRON = [0.92, 0.95, 1], RUST = [1, 0.74, 0.56], SOOT = [0.5, 0.5, 0.52], OCHRE = [1, 0.78, 0.42], TEAL = [0.62, 0.86, 0.86], PALE = [1, 0.98, 0.94], RED = [1, 0.5, 0.38], WORN = [0.7, 0.62, 0.45];
+PAINT.set(OCHRE, '#a87428').set(TEAL, '#4d7f7c').set(RUST, '#7a4230').set(PALE, '#8b918d').set(RED, '#8a3526').set(WORN, '#6b5836');
 
 export function createFittings(kit) {
   const { rng } = kit;
@@ -20,7 +20,7 @@ export function createFittings(kit) {
   const f = {
     /** A hewn block from a small pool, so hundreds of blocks stay cheap to generate. */
     block(w, h, d, o = {}) {
-      const q = (x) => Math.max(0.15, Math.round(x / 0.15) * 0.15), id = `${q(w).toFixed(2)},${q(h).toFixed(2)},${q(d).toFixed(2)},${o.amp || 0},${o.chip ?? 0},${o.slant ? 1 : 0}`;
+      const q = (x) => Math.max(0.15, Math.round(x / 0.15) * 0.15), id = `${q(w).toFixed(2)},${q(h).toFixed(2)},${q(d).toFixed(2)},${o.amp || 0},${o.chip ?? 0},${o.slant ? 1 : 0}${o.joint ? 1 : 0}`;
       if (!hewn.has(id)) hewn.set(id, []);
       const pool = hewn.get(id);
       if (pool.length < 4) { pool.push(hewnBlock(q(w), q(h), q(d), rng, o)); return { g: pool[pool.length - 1], s: [w / q(w), h / q(h), d / q(d)] }; }

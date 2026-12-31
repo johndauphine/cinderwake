@@ -56,7 +56,7 @@ export async function lab(ctx, hud) {
   const weapons = { current: 'tidebreaker', hud: { id: 'tidebreaker', heat: 0.22, spread: 0.028, vent: null, flasks: 3 } }, enemies = { list: [] };
   Object.assign(ctx.systems, { horde, player, weapons, enemies });
   const input = ctx.systems.input;
-  let every = null, clock = 0;
+  let every = null;
 
   const prompt = (kind, title, options, sel = 0, hold = 0) => ({ kind, title, options: options.map((o) => ({ ok: true, afford: true, ...o })), sel, hold, rev: Math.random() });
   const spots = [
@@ -132,12 +132,9 @@ export async function lab(ctx, hud) {
       return out;
     },
   });
-  // Animations started here would run in real time while the page warms up, so repeat the view once it is ready.
-  const first = ctx.params.get('view') || 'combat';
-  TEST.view(first);
+  TEST.view(ctx.params.get('view') || 'combat');
   return {
     update(dt) {
-      clock += dt;
       if (every && (every.t -= dt) <= 0) { every.t = every.s; every.fn(); }
     },
   };

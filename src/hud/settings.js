@@ -39,17 +39,20 @@ export function createSettings(ctx) {
   if (ctx.params.has('q')) s.quality = ctx.q.tier;
   ctx.settings = s;
 
+  // Render and input have no control for these yet, so scale the one call and flip the one axis from outside.
+  const { render: R, input: I } = ctx.systems;
+  if (R?.addShake && !R.stub) { const shake = R.addShake; R.addShake = (amp = 0.5, dur) => { if (s.shake > 0) shake.call(R, amp * s.shake, dur); }; }
+  if (I?.update) { const step = I.update; I.update = (dt) => { step.call(I, dt); if (s.invertY) I.look.y = -I.look.y; }; }
+
   function apply(key) {
-    const { input, audio, render, player } = ctx.systems, all = key === undefined;
+    const { input, audio, player } = ctx.systems, all = key === undefined;
     if (input && (all || key === 'sensitivity')) input.sensitivity = BASE_SENSITIVITY * s.sensitivity;
-    if (input && (all || key === 'invertY')) input.invertY = s.invertY;
     if (player && !player.stub && (all || key === 'fov')) player.fov = s.fov;
     if (audio?.setVolume) {
       if (all || key === 'master') audio.setVolume('master', s.master);
       if (all || key === 'music') audio.setVolume('music', s.music);
       if (all || key === 'effects') for (const bus of ['ui', 'weapons', 'impacts', 'enemies', 'foley', 'ambience']) audio.setVolume(bus, s.effects);
     }
-    if (render && !render.stub && (all || key === 'shake')) render.shakeScale = s.shake;
     if (key === 'quality') { ctx.q.pixelRatio = PIXEL_RATIO[s.quality]; dispatchEvent(new Event('resize')); }
     document.documentElement.classList.toggle('cw-safe', s.safeMarkers);
     document.documentElement.classList.toggle('cw-calm', s.reducedFlash);

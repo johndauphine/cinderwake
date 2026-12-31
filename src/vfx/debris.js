@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Solid debris: glazed ceramic shards, stone chunks, wood splinters, metal scraps. Real lit geometry, instanced, with
  * closed-form tumbling flight in the vertex shader. The spin angle is measured back from the moment of rest, so every
  * piece lands flat instead of freezing at a random angle.
@@ -71,13 +71,13 @@ function patch(material, uniforms) {
         float grit = vn(vObj * 160.0) * 0.6 + vn(vObj * 420.0) * 0.4, blot = vn(vObj * 34.0);
         float net = vSurf.x > 0.5 ? crackle(vObj.xz * 62.0) : 1.0;
         vec3 biscuit = vec3(0.42, 0.29, 0.20) * (0.65 + 0.6 * grit);
-        vec3 glaze = vHot.rgb * (0.80 + 0.28 * blot) * mix(0.45, 1.0, net);
+        vec3 glaze = vHot.rgb * (0.80 + 0.28 * blot) * mix(0.62, 1.0, net);
         // Glaze flag 0 = bare broken body, 0.25 = plain stone, wood or metal using the tint directly.
         diffuseColor.rgb = vSurf.x > 0.5 ? glaze : vSurf.x > 0.1 ? vHot.rgb * (0.5 + 0.75 * grit) * (0.75 + 0.5 * blot) : biscuit;`)
       .replace('#include <roughnessmap_fragment>', /* glsl */`
         float roughnessFactor = vSurf.x > 0.5 ? 0.14 + 0.16 * blot + 0.4 * (1.0 - net) : roughness * (0.72 + 0.4 * grit);`)
       .replace('#include <emissivemap_fragment>', /* glsl */`
-        totalEmissiveRadiance += heatColor(vHot.w * (vSurf.x > 0.5 ? (1.0 - net) * 1.1 : 0.55 + 0.7 * blot)) * step(0.01, vHot.w);`);
+        totalEmissiveRadiance += heatColor(vHot.w * (vSurf.x > 0.5 ? (1.0 - net) * 0.85 : vSurf.x > 0.1 ? 0.35 + 0.9 * blot : mix(0.10 + 0.35 * blot * blot, 1.15, vSurf.y))) * step(0.01, vHot.w);`);
   };
   material.customProgramCacheKey = () => 'vfx-debris';
   return material;

@@ -31,16 +31,21 @@ export function facing(p, n, s = 1) {
 const SECTOR = 34, GREY = '#6c7472';
 /** Tints that mean a coat of paint when used on paintedSteel. */
 export const PAINT = new Map();
+/** Library options for this scale of building: broad patina on pipes, large slow plates on the slag. */
+const TUNE = {
+  verdigrisCopper: { scale: 1.8, wear: 0.22 }, moltenSlag: { scale: 2.2, heat: 0.8 }, blackIron: { wear: 0.4 },
+};
 
 export function createKit(ctx, group) {
   const batches = new Map(), instances = new Map(), stack = [new THREE.Matrix4()], tinted = new Map();
   const rng = ctx.rng.fork(11);
-  let stats = { tris: 0, meshes: 0 };
+  const stats = { tris: 0, meshes: 0 }, loose = new Map();
+  let moving = false;
 
   /** The shared material with vertex colours switched on. 'paintedSteel:#8a3526' asks for a paint colour. */
   function material(name) {
     if (!tinted.has(name)) {
-      const [base, paint] = name.split(':'), m = ctx.systems.materials.get(base, paint ? { tint: paint } : {}).clone();
+      const [base, paint] = name.split(':'), m = ctx.systems.materials.get(base, paint ? { tint: paint } : TUNE[base] || {}).clone();
       m.vertexColors = true;
       m.name = `world:${name}`;
       tinted.set(name, m);
@@ -84,6 +89,12 @@ export function createKit(ctx, group) {
 
     /** One instance of a small shared shape. `make` is only called the first time. */
     inst(name, make, mat, m, tint = 1, shadow = false) {
+      if (moving) {
+        // Instances cannot follow a swinging group, so they merge into it instead.
+        if (!loose.has(name)) loose.set(name, make());
+        kit.add(mat, loose.get(name), m, { grime: 0 });
+        return;
+      }
       const world = kit.top.clone().multiply(m), key = `${name}|${mat}`;
       if (!instances.has(key)) instances.set(key, { name, make, mat, shadow, list: [] });
       instances.get(key).list.push({ m: world, c: tint * (0.78 + rng() * 0.22) });
@@ -123,7 +134,9 @@ export function createKit(ctx, group) {
       const saved = [...batches.entries()], at = new THREE.Group();
       batches.clear();
       stack.push(new THREE.Matrix4());
+      moving = true;
       fn();
+      moving = false;
       stack.pop();
       const byMat = new Map();
       for (const b of batches.values()) { if (!byMat.has(b.mat)) byMat.set(b.mat, []); byMat.get(b.mat).push(...b.parts); }

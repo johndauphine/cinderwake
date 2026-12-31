@@ -136,6 +136,9 @@ float kRough, kMetal, kH, kAO, kBare; vec3 kEm;
 const FRAG_MAIN = /* glsl */`
 kEm = vec3(0.0); kH = 0.0; kRough = roughness; kMetal = metalness; kBare = 0.0;
 kAO = vKPaint.y;
+#ifdef MT_MAP
+  kRough = mtRough; kMetal = mtMetal;
+#endif
 vec3 kw = pow(abs(normalize(vKNor)), vec3(6.0)); kw /= kw.x + kw.y + kw.z;
 vec3 kp = vKPos + vec3(vKPaint.z * 7.3, vKPaint.z * 3.1, vKPaint.z * 5.7);
 float kPix = length(fwidth(vKPos));
@@ -288,9 +291,10 @@ export function createSurfaces(ctx) {
 
   function material(slot, tBones) {
     const f = FALLBACK[slot];
-    const base = lib && !lib.stub ? lib.get(f.name) : null;
+    // The core animates its own heat, so the library's glow is switched off here.
+    const base = lib && !lib.stub ? lib.get(f.name, slot === 'molten' ? { heat: 0 } : {}) : null;
     const m = base ? base.clone() : new THREE.MeshStandardMaterial({ color: f.color, roughness: f.roughness, metalness: f.metalness });
-    const chain = base && Object.hasOwn(base, 'onBeforeCompile') ? base.onBeforeCompile : null;
+    const chain = base ? base.onBeforeCompile : null;
     const key = base ? base.customProgramCacheKey() : 'plain';
     m.name = `kiln_${slot}`;
     m.userData.kiln = true;

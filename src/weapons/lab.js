@@ -1,22 +1,23 @@
 /**
- * Weapons bench: lab.html?sys=weapons
+ * Weapons bench: lab.html?sys=weapons   (add &with=physics,vfx for the range)
  *
  * ?view=   right | left | shoulder | macro | rear | front | top | under | lineup | range
  * ?gun=    tidebreaker (default) | hullgate | longshore | flask | harpoon
- * ?heat=   0..1 holds the heat glow at a level
- * ?phase=  0..1 holds the vent animation at a point (louvres, pulse)
+ * ?heat=   0..1 holds the heat glow at a level (1 is glowing hot)
+ * ?phase=  0..1 holds the vent animation at a point (louvres, flare; 0.6 is the bright pulse)
  * ?wedge=  0..1 extends the splitter wedge
  * ?spin=1  slow turntable
  *
- * `range` equips the gun behind the aim camera with targets in front; drive it from the console with
- * __cw.systems.weapons.fire() and vent().
+ * `range` puts the gun in a stand-in shooter's hands behind the aim camera, facing a wall and a row of targets. Drive
+ * it with __cw.systems.weapons (fire, vent, equip, throwHold, throwRelease) or hold __bench.trigger = true.
+ * __bench.hits collects what was struck.
  */
 import * as THREE from 'three';
 
 // Camera position and target relative to the gun, and field of view.
 const VIEWS = {
-  right: { from: [-1.25, 0.32, 0.12], to: [0, 0.06, 0.15], fov: 42 },
-  left: { from: [1.25, 0.32, 0.12], to: [0, 0.06, 0.15], fov: 42 },
+  right: { from: [-1.02, 0.26, 0.12], to: [0, 0.07, 0.15], fov: 42 },
+  left: { from: [1.02, 0.26, 0.12], to: [0, 0.07, 0.15], fov: 42 },
   // The aim camera sits 1.25 m behind the player's right shoulder; the gun is about 0.85 m from the lens.
   shoulder: { from: [-0.34, 0.33, -0.72], to: [-0.06, 0.12, 0.6], fov: 42 },
   macro: { from: [-0.27, 0.23, -0.06], to: [0, 0.115, 0.09], fov: 42 },
@@ -33,13 +34,16 @@ export async function lab(ctx, api) {
   ctx.scene.add(stand);
   const cam = ctx.camera;
   cam.near = 0.02;
+  // The bench has nothing behind the gun to aim at, so aim focus would blur the subject.
+  ctx.systems.render.setGrade({ dof: 0 });
 
   const bench = {
-    guns: [], heat: num('heat'), phase: num('phase'), wedge: num('wedge'), spin: p.has('spin'),
+    guns: [], hits: [], trigger: false, heat: num('heat'), phase: num('phase'), wedge: num('wedge'), spin: p.has('spin'),
     /** Swaps the gun and camera without reloading: __bench.show('left', 'hullgate'). */
     show(view, name) {
       stand.clear();
       bench.guns = [];
+      if (view === 'range') { range(name); return; }
       const add = (n, x, y, z) => { const g = api.build(n); g.position.set(x, y, z); stand.add(g); bench.guns.push(g); };
       let v = VIEWS[view] || VIEWS.right;
       const small = name === 'flask' ? 0.34 : 1;
@@ -52,17 +56,54 @@ export async function lab(ctx, api) {
       cam.fov = v.fov;
       cam.updateProjectionMatrix();
       ctx.controls.update();
-      bench.stats = api.stats();
     },
+    get stats() { return api.stats(); },
     update(dt) {
+      if (bench.trigger) api.fire();
       for (const g of bench.guns) {
-        if (bench.heat !== null) g.userData.heat.x = bench.heat;
         if (bench.phase !== null) api.poseVent(g, bench.phase);
+        if (bench.heat !== null) g.userData.heat.x = bench.heat;
         if (bench.wedge !== null) api.poseWedge(g, bench.wedge);
         if (bench.spin) g.rotation.y += dt * 0.5;
       }
     },
   };
+
+  let ready = false;
+  /** A shooter at the origin facing +Z, crates to shoot at and past, and dummies that take damage. */
+  function range(name) {
+    if (!ready) {
+      ready = true;
+      const S = ctx.systems, wall = S.materials.get('basalt'), boxes = [];
+      const box = (x, y, z, w, h, d) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wall);
+        m.position.set(x, y, z); m.castShadow = m.receiveShadow = true;
+        ctx.scene.add(m);
+        const c = { center: m.position.clone(), half: new THREE.Vector3(w / 2, h / 2, d / 2), yaw: 0, surface: 'stone' };
+        boxes.push(c); S.physics?.addStatic?.(c);
+      };
+      box(0, 2, 16, 14, 4, 0.6); box(-2.6, 0.6, 5, 1.6, 1.2, 0.5); box(2.4, 0.6, 7, 1.6, 1.2, 0.5);
+      const dummies = [[-1, 8], [0.6, 11], [0.6, 12.5]].map(([x, z]) => {
+        const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 1.1, 6, 18), S.materials.get('ceramic'));
+        mesh.position.set(x, 0.95, z); mesh.castShadow = true;
+        ctx.scene.add(mesh);
+        return { type: 'potter', pos: new THREE.Vector3(x, 0, z), hp: 160, mesh };
+      });
+      if (!S.world) S.world = { colliders: boxes };
+      if (!S.enemies) S.enemies = { list: dummies, damage(e, hit) { e.hp -= hit.damage; if (e.hp <= 0) e.mesh.rotation.x = 1.2; } };
+      if (!S.player) S.player = { pos: new THREE.Vector3(), hp: 100, aiming: true, recoil() {}, damage(n) { this.hp -= n; } };
+      ctx.events.on('hit', (h) => bench.hits.push({ weapon: h.weapon, damage: Math.round(h.damage), hp: Math.round(h.enemy.hp) }));
+      ctx.controls.enabled = false;
+    }
+    stand.position.set(-0.2, 1.38, 0.25);
+    api.equip(name);
+    api.attach(stand);
+    cam.position.set(-0.62, 1.72, -1.05);
+    cam.fov = 42;
+    cam.lookAt(0, 1.2, 12);
+    cam.updateProjectionMatrix();
+  }
+
   window.__bench = bench;
   bench.show(p.get('view') || 'right', p.get('gun') || 'tidebreaker');
   return bench;

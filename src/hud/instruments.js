@@ -26,7 +26,7 @@ const A0 = -2.36, A1 = 2.36, angle = (v) => A0 + (A1 - A0) * v;
  */
 export function createDial(parent) {
   const root = el('div', 'dial', parent), c = canvas(root, '', 5.6);
-  const needle = el('div', 'needle', root, '<i></i>'), flash = el('div', 'flash', root), key = el('div', 'key', root);
+  const needle = el('div', 'needle', root, '<i></i>'), flash = el('div', 'flash', root), key = el('div', 'cue', root);
   let px = 0, shown = '';
   return {
     root,

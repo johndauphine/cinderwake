@@ -3,7 +3,7 @@
  * Local frame: base centre at the origin, length along X, depth along Z.
  */
 import * as THREE from 'three';
-import { bendPath, cBeam, chamferBox, drum, extrude, lathe, noise3, tube } from './geo.js';
+import { bendPath, cBeam, chamferBox, drum, extrude, lathe, tearArc, tube } from './geo.js';
 import { M, along } from './kit.js';
 import { IRON, OCHRE, PALE, RUST, SOOT, TEAL, v3 } from './fittings.js';
 
@@ -363,19 +363,16 @@ export function createProps(kit, f) {
     kit.in(M(0, 1.35, 0, 0, -0.1, 0.05), () => {
       // Shell with real wall thickness; the crack is a missing wedge.
       const arc = Math.PI * 2 - 0.3, prof = [[0, -0.05], [1.3, 0], [2, 0.3], [2.42, 0.85], [2.62, 1.6], [2.72, 2.6], [2.8, 3.5], [2.95, 3.56], [2.97, 3.78], [2.92, 3.84], [2.62, 3.84], [2.52, 3.6], [2.44, 2.6], [2.36, 1.7]];
-      kit.add('blackIron', lathe(prof, 64, { arc, wobble: 0.035, seed: 4 }), M(0, 0, 0, 1.42), { tint: [0.9, 0.86, 0.84], streak: 1 });
+      kit.add('blackIron', tearArc(lathe(prof, 96, { arc, wobble: 0.035, seed: 4 }), arc, 3), M(0, 0, 0, 1.42), { tint: [0.9, 0.86, 0.84], streak: 1 });
       kit.add('moltenSlag', lathe([[2.44, 1.5], [2.2, 2.35], [0, 2.4]], 40, { wobble: 0.04 }), null, { grime: 0, streak: 0, vary: 0, shadow: false });
       for (let i = 0; i < 46; i++) { const a = rng() * 6.283, q = Math.sqrt(rng()) * 2.1; kit.add('basaltFloor', f.rock(), M(Math.cos(a) * q, 2.4, Math.sin(a) * q, a, 0, 0, rng.range(0.2, 0.46), 0.09, rng.range(0.18, 0.4)), { tint: SOOT, shadow: false }); }
+      // The bands parted with the shell, a little short of the crack.
       for (const [y, r] of [[1.15, 2.56], [2.35, 2.74], [3.25, 2.82]]) {
-        kit.add('rivetPlate', lathe([[r - 0.08, y - 0.13], [r + 0.03, y - 0.12], [r + 0.03, y + 0.12], [r - 0.08, y + 0.13]], 64, { arc }), M(0, 0, 0, 1.42), { tint: RUST });
-        for (let i = 0; i < 44; i++) { const a = -1.42 + ((i + 0.5) / 44) * arc, d = v3(Math.cos(a), 0, Math.sin(a)); f.rivets(d.clone().multiplyScalar(r + 0.028).setY(y), v3(), 1, d, 0.036); }
+        kit.add('rivetPlate', lathe([[r - 0.08, y - 0.13], [r + 0.03, y - 0.12], [r + 0.03, y + 0.12], [r - 0.08, y + 0.13]], 64, { arc: arc - 0.24 }), M(0, 0, 0, 1.3), { tint: RUST });
+        for (let i = 0; i < 44; i++) { const a = -1.3 + ((i + 0.5) / 44) * (arc - 0.24), d = v3(Math.cos(a), 0, Math.sin(a)); f.rivets(d.clone().multiplyScalar(r + 0.028).setY(y), v3(), 1, d, 0.036); }
       }
-      // Hot core behind the crack, jagged shell fragments on both lips.
-      kit.add('moltenSlag', lathe([[1.7, 0.35], [2.2, 0.9], [2.42, 1.7], [2.46, 2.4]], 8, { arc: 0.5 }), M(0, 0, 0, 1.52), { grime: 0, streak: 0, vary: 0, shadow: false });
-      for (let i = 0; i < 26; i++) {
-        const y = 0.35 + (i / 26) * 3.3, s = i % 2 ? 1 : -1, a = -1.42 - 0.15 + s * (0.13 - noise3(i * 0.7, 2, 5) * 0.12), r = Math.min(2.72, 2 + y * 0.62 - Math.max(0, y - 1.1) * 0.5);
-        kit.add('blackIron', f.rock(), M(Math.cos(a) * r, y, Math.sin(a) * r, -a, 0, rng.range(-0.4, 0.4), 0.13, 0.19, 0.12), { tint: SOOT });
-      }
+      // Hot core behind the crack, from the floor of the bowl up to the melt.
+      kit.add('moltenSlag', lathe([[0.4, 0.06], [1.3, 0.12], [1.9, 0.42], [2.28, 0.95], [2.42, 1.6], [2.45, 2.42]], 14, { arc: 1.1, wobble: 0.05 }), M(0, 0, 0, Math.PI / 2 + 0.55), { grime: 0, streak: 0, vary: 0, shadow: false });
       for (const s of [-1, 1]) {
         kit.add('blackIron', drum(0.42, 0.7, 26, 0.04), M(s * 3.02, 2.35, 0.2, 0, 0, Math.PI / 2));
         f.boltRing(v3(s * 3.36, 2.35, 0.2), v3(s, 0, 0), 0.3, 8, 0.045);

@@ -86,6 +86,8 @@ export const HUMANOID = {
 const SUB = 4, ITER = 2;
 const TONE = 0.13;          // seconds for muscle tension to fade: a body buckles, it does not switch off
 const CALM_V = 0.11, CALM_T = 0.2, MAX_V = 16;
+const EASE_OUT = 0.3 / (60 * SUB);      // metres per substep that a contact may leave behind as outward motion
+const FADE = 0.45;                      // seconds for a body that is down and slow to come to a complete rest
 
 /** One particle per bone, a rod to each parent, loose ties between neighbours, and a cone round the starting pose. */
 function fromHierarchy(bones) {
@@ -180,6 +182,8 @@ export function createRagdolls(grid, THREE, gravity) {
       const n = (this.n = ids.length), known = (...a) => a.every((k) => at[k] !== undefined);
       this.ids = ids;
       this.X = new Float64Array(n * 3); this.Y = new Float64Array(n * 3); this.V = new Float64Array(n * 3);
+      this.S = new Float64Array(n * 3);      // positions when the step began
+      this.Z = new Float64Array(n * 3);      // positions before the internal constraints of an iteration
       this.R = new Float64Array(n); this.M = new Float64Array(n); this.touch = new Uint8Array(n);
       const X = this.X;
       const root = Object.values(bones)[0];
@@ -309,7 +313,7 @@ export function createRagdolls(grid, THREE, gravity) {
 
       this.near = new Array(64).fill(null);
       this.nNear = 0;
-      this.age = 0; this.calm = 0; this.frozen = false; this.drawn = false; this.alive = true; this.contact = 0;
+      this.age = 0; this.calm = 0; this.fade = 1; this.frozen = false; this.drawn = false; this.alive = true; this.contact = 0;
     }
 
     dist(a, b) { const X = this.X; a *= 3; b *= 3; return Math.hypot(X[a] - X[b], X[a + 1] - X[b + 1], X[a + 2] - X[b + 2]); }
@@ -339,7 +343,7 @@ export function createRagdolls(grid, THREE, gravity) {
 
     wake() {
       if (!this.frozen) return;
-      this.frozen = false; this.drawn = false; this.age = 0.6; this.calm = 0;
+      this.frozen = false; this.drawn = false; this.age = 0.6; this.calm = 0; this.fade = 1;
       this.Y.set(this.X); this.V.fill(0);
     }
 
@@ -377,6 +381,7 @@ export function createRagdolls(grid, THREE, gravity) {
       if (this.frozen) return;
       const { n, X, Y, V, R, M, LI, LD, AI, AD, MI, MR, TI, TD, FB } = this, h = dt / SUB;
       this.age += dt;
+      this.S.set(X);
       this.QP.set(this.QW);
       this.px = X[this.anchor * 3]; this.py = X[this.anchor * 3 + 1]; this.pz = X[this.anchor * 3 + 2];
 
@@ -413,11 +418,13 @@ export function createRagdolls(grid, THREE, gravity) {
         }
         this.basis();
         for (let it = 0; it < ITER; it++) {
+          this.Z.set(X);
           for (let c = 0; c < TI.length && tone > 0.004; c += 2) this.span(TI[c], TI[c + 1], TD[c / 2], TD[c / 2], tone);
           for (let c = 0; c < this.cones.length; c++) this.cone(this.cones[c], FB);
           for (let c = 0; c < this.hinges.length; c++) this.hinge(this.hinges[c]);
           for (let c = 0; c < AI.length; c += 2) this.span(AI[c], AI[c + 1], AD[c / 2], Infinity, 0.5);
           for (let c = 0; c < LI.length; c += 2) this.span(LI[c], LI[c + 1], LD[c], LD[c + 1], 1);
+          this.balance();
           // Contacts last, so nothing ends a step inside the ground.
           for (let c = 0; c < MI.length; c += 2) {
             const a = MI[c] * 3, b = MI[c + 1] * 3;
@@ -438,23 +445,60 @@ export function createRagdolls(grid, THREE, gravity) {
         for (let p = 0; p < n * 3; p++) V[p] = (X[p] - Y[p]) / h;
       }
 
-      let fast = 0;
+      let fast = 0, mean = 0;
       for (let i = 0; i < n; i++) {
         const p = i * 3, sp = V[p] * V[p] + V[p + 1] * V[p + 1] + V[p + 2] * V[p + 2];
         if (sp > fast) fast = sp;
+        mean += Math.sqrt(sp) / n;
         touching += this.touch[i];
       }
       this.contact = touching / n;
+      // Down and nearly still: let time run out for it, so the last small movements die away instead of being cut off.
+      if (this.contact > 0.3 && this.age > 0.8 && mean < 0.4) this.fade -= dt / FADE;
+      else if (mean > 0.7) this.fade = 1;
+      if (this.fade < 1) {
+        const f = Math.max(0, this.fade), S = this.S;
+        for (let p = 0; p < n * 3; p++) { X[p] = S[p] + (X[p] - S[p]) * f; V[p] *= 0.5 + 0.5 * f; }
+      }
       this.turn();
       this.calm = this.contact > 0.15 && fast < CALM_V * CALM_V ? this.calm + dt : 0;
-      if (this.calm > CALM_T || X[1] < -40) this.frozen = true;
+      if (this.calm > CALM_T || this.fade <= 0 || X[1] < -40) this.frozen = true;
+    }
+
+    /**
+     * Joint limits turn a limb without turning the torso back, which on its own would let a body spin itself up in
+     * mid-air. This finds the rotation the internal constraints have added since Z was stored and takes it out.
+     */
+    balance() {
+      const { X, Z, M, n } = this;
+      let m = 0, cx = 0, cy = 0, cz = 0;
+      for (let i = 0; i < n; i++) { const w = 1 / M[i], p = i * 3; m += w; cx += Z[p] * w; cy += Z[p + 1] * w; cz += Z[p + 2] * w; }
+      cx /= m; cy /= m; cz /= m;
+      let lx = 0, ly = 0, lz = 0, xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0;
+      for (let i = 0; i < n; i++) {
+        const w = 1 / M[i], p = i * 3, x = Z[p] - cx, y = Z[p + 1] - cy, z = Z[p + 2] - cz;
+        const dx = X[p] - Z[p], dy = X[p + 1] - Z[p + 1], dz = X[p + 2] - Z[p + 2];
+        lx += w * (y * dz - z * dy); ly += w * (z * dx - x * dz); lz += w * (x * dy - y * dx);
+        xx += w * (y * y + z * z); yy += w * (x * x + z * z); zz += w * (x * x + y * y);
+        xy -= w * x * y; xz -= w * x * z; yz -= w * y * z;
+      }
+      const a = yy * zz - yz * yz, b = xz * yz - xy * zz, c = xy * yz - xz * yy, det = xx * a + xy * b + xz * c;
+      if (det < 1e-9) return;
+      const tx = (a * lx + b * ly + c * lz) / det, ty = (b * lx + (xx * zz - xz * xz) * ly + (xy * xz - xx * yz) * lz) / det;
+      const tz = (c * lx + (xy * xz - xx * yz) * ly + (xx * yy - xy * xy) * lz) / det;
+      for (let p = 0; p < n * 3; p += 3) {
+        const x = Z[p] - cx, y = Z[p + 1] - cy, z = Z[p + 2] - cz;
+        X[p] -= ty * z - tz * y; X[p + 1] -= tz * x - tx * z; X[p + 2] -= tx * y - ty * x;
+      }
     }
 
     /** Coulomb friction on the particle at offset p for a push of depth d. */
     grip(p, d) {
       const X = this.X, Y = this.Y, { cx, cy, cz } = this;
       let x = X[p] - Y[p], y = X[p + 1] - Y[p + 1], z = X[p + 2] - Y[p + 2];
-      const vn = x * cx + y * cy + z * cz;
+      const vn = x * cx + y * cy + z * cz, out = vn - EASE_OUT;
+      // Being pushed out of a surface must not become speed, or a pose that starts with a foot in the floor takes off.
+      if (out > 0) { Y[p] += cx * out; Y[p + 1] += cy * out; Y[p + 2] += cz * out; }
       x -= cx * vn; y -= cy * vn; z -= cz * vn;
       const l = Math.sqrt(x * x + y * y + z * z);
       if (l < 1e-9) return;

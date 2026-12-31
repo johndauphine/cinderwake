@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Particle core. Spawn data is written once; the vertex shader evaluates motion (drag, gravity, bounces, curl drift)
  * from age. Every frame the CPU depth-sorts the live records with a counting sort and uploads them compacted, so
  * smoke, fire, sparks and water share ONE premultiplied draw call and still layer correctly.
@@ -122,7 +122,7 @@ void main(){
 
   // Three taps through the puff give a soft shadow edge instead of a switch.
   float shade = iMisc.w;
-  if (shade > 0.0 && iCol.a > 0.0) shade *= (sunAt(centre) + sunAt(centre + uSunDir * size * 0.7 + R * size * 0.5) + sunAt(centre + uSunDir * size * 0.4 - R * size * 0.5)) / 3.0;
+  if (shade > 0.0 && iCol.a > 0.0) shade *= (sunAt(centre) + sunAt(centre + R * size * 0.55) + sunAt(centre - R * size * 0.55)) / 3.0;
   vFog = fogAt(centre);
 
   // Light gathered per sprite axis; the fragment shader weights it with the six baked responses.
@@ -180,7 +180,7 @@ void main(){
 const DEFAULTS = {
   x: 0, y: 0, z: 0, delay: 0, vx: 0, vy: 0, vz: 0, life: 1,
   s0: 0.1, s1: 0.1, grow: 0, rot: 0, drag: 0, grav: 0, turb: 0, bounce: 0,
-  r: 1, g: 1, b: 1, op: 1, sprite: SPRITE.billow, variant: -1, cycles: 1, stretch: 1,
+  r: 1, g: 1, b: 1, op: 1, sprite: SPRITE.billow, first: 0, variant: -1, cycles: 1, stretch: 1,
   heat: 0, mode: FACE, floor: -1000, sun: 1, fin: 0, fout: 1, soft: 0.3, erode: 0, spin: 0, cool: 0, gain: 1,
 };
 const KEYS = Object.keys(DEFAULTS);
@@ -248,7 +248,7 @@ export class ParticleCore {
     let o = i * STRIDE;
     let base = sp.base, n = sp.count;
     // Flat shapes with several layers are variants, not frames.
-    if (P.variant >= 0) { base += P.variant % n; n = 1; }
+    if (P.variant >= 0) { base += P.variant % n; n = 1; } else { base += P.first; n -= P.first; }
     d[o++] = P.x; d[o++] = P.y; d[o++] = P.z; d[o++] = this.now + P.delay;
     d[o++] = P.vx; d[o++] = P.vy; d[o++] = P.vz; d[o++] = P.life;
     d[o++] = P.s0; d[o++] = P.s1; d[o++] = P.grow; d[o++] = P.rot;

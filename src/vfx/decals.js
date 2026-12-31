@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Decals as "2x modulate": the framebuffer is multiplied by 0..2, so a mark can darken or brighten and keeps the
  * lighting, shadows and wetness already on the surface. Relief comes from comparing the sun on the dented normal with
  * the sun on the flat one. With scene depth they are true box projections; without it, flat quads.
@@ -96,8 +96,12 @@ export class DecalPool {
   }
 
   add(x, y, z, nx, ny, nz, kind, size, life = 25, strength = 1, depth = 0.12) {
-    const spec = DECAL[kind] || DECAL.stone, a = this.buf.array, i = this.head, R = this.rng;
-    this.head = (i + 1) % this.cap;
+    const spec = DECAL[kind] || DECAL.stone, a = this.buf.array, R = this.rng;
+    // A caller may report the hit and ask for its mark separately; the second request replaces the first.
+    const prev = ((this.head + this.cap - 1) % this.cap) * STRIDE;
+    const again = a[prev + 8] === Math.fround(this.now) && Math.abs(a[prev] - x) + Math.abs(a[prev + 1] - y) + Math.abs(a[prev + 2] - z) < 0.02;
+    const i = again ? prev / STRIDE : this.head;
+    if (!again) this.head = (i + 1) % this.cap;
     let o = i * STRIDE;
     a[o++] = x; a[o++] = y; a[o++] = z; a[o++] = size;
     a[o++] = nx; a[o++] = ny; a[o++] = nz; a[o++] = depth;

@@ -23,8 +23,6 @@ export async function create(ctx) {
   kit.build();
   createSigns(ctx, group);
   const fx = createFx(ctx, group, kit, fittings, props, out);
-  // Moving props add instanced rivets of their own only through merged parts, but flush whatever is left.
-  kit.build();
   const sea = createSea(ctx, group);
   group.updateMatrixWorld(true);
 

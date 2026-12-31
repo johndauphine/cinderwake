@@ -1,4 +1,4 @@
-﻿/** Shared GLSL snippets. */
+/** Shared GLSL snippets. */
 import * as THREE from 'three';
 
 /** Integer-hash noise that tiles with period `per` (in cells). */
@@ -39,11 +39,11 @@ float lumps(vec3 p, int per, uint s){
 }
 `;
 
-/** Furnace-range emission. t = 0.3 is a dull orange, 1 is amber, 2 and up is white hot. */
+/** Furnace-range emission: dull orange near 0.3, amber at 1, white hot past 2. Below 0.1 it is simply dark, not red. */
 export const RAMP = /* glsl */`
 vec3 heatColor(float t){
-  t = max(t, 0.0);
-  return vec3(3.2 * pow(t, 1.2), 1.35 * pow(t, 2.2), 0.42 * pow(t, 3.6));
+  t = max(t - 0.09, 0.0);
+  return vec3(2.9 * pow(t, 1.45), 1.06 * pow(t, 1.95), 0.15 * pow(t, 3.1));
 }
 `;
 
@@ -60,7 +60,10 @@ export function sceneBridge() {
       #include <cw_scene>
       #undef gl_FragCoord
       // cwSunAt() uses textureLod on a shadow sampler, which D3D cannot compile in a vertex shader; texture() works.
+      // The shadow map stores faces turned away from the sun, so step back from it: a puff touching a shaded wall
+      // must not test as if it were inside the wall.
       float sunAt(vec3 p){
+        p -= cwSunDir * 0.09;
         for (int c = 0; c < 2; c++) {
           vec3 s = (cwSunMat[c] * vec4(p, 1.0)).xyz; float x0 = float(c) * 0.5;
           if (s.x > x0 + 0.002 && s.x < x0 + 0.498 && s.y > 0.004 && s.y < 0.996 && s.z < 1.0) return texture(cwSunAtlas, vec3(s.xy, s.z - 0.0004));

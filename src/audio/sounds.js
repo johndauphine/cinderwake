@@ -472,13 +472,14 @@ const heartbeat = (k) => {
   for (const [t, g, f] of [[0, 1, 60], [0.17, 0.72, 52]]) {
     k.tone({ t, f, fTo: f * 0.62, glide: 0.09, a: 0.008, d: 0.17, gain: g, drive: 2 });
     k.burst({ t, noise: 'brown', lp: 170, a: 0.006, d: 0.09, gain: 0.5 * g });
+    k.burst({ t, noise: 'pink', bp: 420, q: 1.2, a: 0.006, d: 0.07, gain: 1.1 * g }); // the part a laptop can play
   }
 };
 const down = (k) => {
   const m = k.bus({ drive: 1.8 });
-  k.tone({ f: 110, fTo: 27, glide: 0.5, d: 1.4, gain: 1.3, to: m });
-  k.burst({ noise: 'pink', lp: 2200, lpTo: 160, sweep: 0.5, d: 0.6, gain: 1, to: m });
-  k.modes({ mat: 'plate', f: 172, d: 1.2, bright: 0.7, gain: 0.35 });
+  k.tone({ f: 110, fTo: 27, glide: 0.5, d: 1.4, gain: 0.85, to: m });
+  k.burst({ noise: 'pink', lp: 3000, lpTo: 220, sweep: 0.5, d: 0.6, gain: 2, to: m });
+  k.modes({ mat: 'plate', f: 172, d: 1.4, bright: 0.82, gain: 0.75 });
   k.tone({ t: 0.12, f: 233, fTo: 98, glide: 1.4, det: [-18, 0, 15], type: 'triangle', lp: 1400, a: 0.2, d: 1.8, gain: 0.7 });
   k.burst({ t: 0.35, hp: 2400, lp: 6500, a: 0.2, d: 1.4, gain: 0.12, am: { f: 6, depth: 0.7 } });
 };

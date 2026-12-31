@@ -121,10 +121,10 @@ function contour(input, { round, segs, closed = true, hole = false, fade = FADE 
     // A large sweep is a curved face, not an edge, so it should not wear like one.
     const wear = convex ? Math.min(1, 0.003 / Math.max(r, 1e-5)) : 0;
     const cav = convex ? 0 : Math.min(1, 0.003 / Math.max(r, 1e-5));
-    const steps = Math.max(1, Math.ceil((Math.abs(turn) / (Math.PI / 2)) * (r > 0.008 ? segs * 2.5 : r < 0.0013 ? 1 : segs) - 0.05));
+    const steps = Math.max(1, Math.ceil((Math.abs(turn) / (Math.PI / 2)) * (r > 0.008 ? segs * 2.5 : r < 0.003 ? 1 : segs) - 0.05));
     const a1 = Math.atan2(n1[1], n1[0]);
     // Fade points on the straight run before and after the corner.
-    if (fade && d1[2] - t > 3 * fade) push(p1[0] - d1[0] * fade, p1[1] - d1[1] * fade, n1[0], n1[1], 0, 0);
+    if (fade && d1[2] - t > 5 * fade) push(p1[0] - d1[0] * fade, p1[1] - d1[1] * fade, n1[0], n1[1], 0, 0);
     for (let j = 0; j <= steps; j++) {
       const a = a1 + (turn * j) / steps, nx = Math.cos(a), ny = Math.sin(a);
       push(cx + nx * r * s, cy + ny * r * s, nx, ny, wear, cav, (d) => {
@@ -132,7 +132,7 @@ function contour(input, { round, segs, closed = true, hole = false, fade = FADE 
         return r > d ? [cx + nx * (r - d), cy + ny * (r - d)] : [cur[0] - mx * d, cur[1] - my * d];
       });
     }
-    if (fade && d2[2] - t > 3 * fade) push(cur[0] + d2[0] * (t + fade), cur[1] + d2[1] * (t + fade), n2[0], n2[1], 0, 0);
+    if (fade && d2[2] - t > 5 * fade) push(cur[0] + d2[0] * (t + fade), cur[1] + d2[1] * (t + fade), n2[0], n2[1], 0, 0);
   }
   return measure(out, closed);
 }
@@ -149,30 +149,32 @@ function measure(out, closed) {
 /**
  * Bevelled extrusion. profile and holes are [[a, b, cornerRadius?], ...] in the plane named by `plane`.
  * mark: { cell, a, b, w, h, side } prints an atlas cell on a cap, centred at (a, b) in profile coordinates.
- * seat: true drops the hidden back face of parts that sit on another surface. Small parts and lo ones use fewer
- * segments, because nobody can see a second bevel ring on a 4 mm rib.
+ * seat: true drops the hidden back face of parts that sit on another surface. One bevel ring is enough for most
+ * edges, because its normals already turn smoothly from face to face; ask for more on the broad round-overs.
  */
 export function plate(profile, depth, o = {}) {
   const { plane = 'side', holes = [], mark, seat = false } = o;
   const xs = profile.map((p) => p[0]), ys = profile.map((p) => p[1]);
-  const lo = o.lo ?? Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 0.022;
-  const bevelSegs = lo ? 1 : o.bevelSegs ?? 2, segs = lo ? 1 : o.segs ?? 2, fade = lo ? 0 : FADE;
+  const lo = o.lo ?? Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 0.03;
+  const bevelSegs = lo ? 1 : o.bevelSegs ?? 1, segs = lo ? 1 : o.segs ?? 2, fade = lo ? 0 : FADE;
   let b = Math.min(o.bevel ?? 0.0014, depth * 0.45);
   const round = o.round ?? Math.max(b, 0.0012);
   const buf = new Buf(), h = depth / 2;
   const loops = [contour(profile, { round, segs, fade }), ...holes.map((q) => contour(q, { round: Math.min(round, 0.002), segs, hole: true, fade }))];
   b = safeInset(loops, 0, b);
   const rim = lo ? 0 : safeInset(loops, b, o.rim ?? FADE);
+  // A broad round-over is a curved face, not an edge, so only its tightest part may chip.
+  const chip = Math.min(1, 0.0032 / Math.max(b, 1e-5));
   const caps = [[], []];
   // Cross-section of the wall, back to front: [inset, z, wallNormal, depthNormal, wear]
   const rows = [];
   for (let k = 0; k <= bevelSegs; k++) {
     const a = (k / bevelSegs) * Math.PI / 2;
-    rows.push([b * (1 - Math.sin(a)), -h + b * (1 - Math.cos(a)), Math.sin(a), -Math.cos(a), 1]);
+    rows.push([b * (1 - Math.sin(a)), -h + b * (1 - Math.cos(a)), Math.sin(a), -Math.cos(a), chip]);
   }
-  const front = rows.map((r) => [r[0], -r[1], r[2], -r[3], 1]).reverse();
+  const front = rows.map((r) => [r[0], -r[1], r[2], -r[3], chip]).reverse();
   if (seat) rows.splice(0, rows.length, [0, -h, 1, 0, 0.3]);
-  if (!lo && depth - 2 * b > 3 * FADE) rows.push(...(seat ? [] : [[0, -h + b + FADE, 1, 0, 0]]), [0, h - b - FADE, 1, 0, 0]);
+  if (!lo && depth - 2 * b > 5 * FADE) rows.push(...(seat ? [] : [[0, -h + b + FADE, 1, 0, 0]]), [0, h - b - FADE, 1, 0, 0]);
   rows.push(...front);
 
   for (const loop of loops) {
@@ -198,7 +200,7 @@ export function plate(profile, depth, o = {}) {
         caps[side].push(ring);
         return;
       }
-      for (const [inset, wear] of [[b, 1], [b + rim, 0]]) {
+      for (const [inset, wear] of [[b, chip], [b + rim, 0]]) {
         for (let i = 0; i < n; i++) { const [x, y] = loop[i].at(inset); buf.v(x, y, s * h, 0, 0, s, x, y, wear); }
       }
       for (let i = 0; i < n; i++) { const j = (i + 1) % n; buf.quad(ring + i, ring + j, ring + n + j, ring + n + i); }
@@ -237,8 +239,8 @@ export function plate(profile, depth, o = {}) {
 }
 
 /**
- * Largest extra inset, up to want, at which no point of any loop comes too close to another wall. Thin walls would
- * otherwise turn inside out and swallow their own openings.
+ * Largest extra inset, up to want, at which no two walls meet. Both sides of a thin wall move inwards, so an opposite
+ * wall needs twice the room; without that the rings cross and the triangulator fills the opening.
  */
 function safeInset(loops, from, want) {
   const clear = (d) => {
@@ -247,7 +249,8 @@ function safeInset(loops, from, want) {
       for (const other of loops) for (let i = 0; i < other.length; i++) {
         const a = other[i], c = other[(i + 1) % other.length], ex = c.x - a.x, ey = c.y - a.y;
         const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (y - a.y) * ey) / (ex * ex + ey * ey || 1)));
-        if (Math.hypot(x - a.x - ex * t, y - a.y - ey * t) < d * 0.8) return false;
+        const opposite = other !== loop || p.nx * ey - p.ny * ex < -0.3 * Math.hypot(ex, ey);
+        if (Math.hypot(x - a.x - ex * t, y - a.y - ey * t) < d * (opposite ? 1.12 : 0.8)) return false;
       }
     }
     return true;
@@ -500,8 +503,73 @@ export class Kit {
     g.computeBoundingBox();
     g.computeBoundingSphere();
     const density = voxelDensity(g);
+    cullHidden(g);
     return { geometry: g, mats, bones: this.bones, nodes: this.nodes, density, tris: g.index.count / 3 };
   }
+}
+
+/**
+ * Drops triangles that no outside view can reach: buried ends, the insides of stacked plates, backs of seated parts.
+ * Views the still parts from all round into small depth buffers. Moving parts never hide anything and are always kept,
+ * so opening a louvre cannot reveal a hole.
+ */
+function cullHidden(g) {
+  const P = g.attributes.position.array, B = g.attributes.skinIndex.array, I = g.index.array, tris = I.length / 3, verts = P.length / 3;
+  const VIEWS = 56, CELL = 0.002, BIAS = 0.003;
+  const keep = new Uint8Array(tris), sx = new Float32Array(verts), sy = new Float32Array(verts), sz = new Float32Array(verts);
+  for (let t = 0; t < tris; t++) if (B[I[t * 3] * 4]) keep[t] = 1;
+  const f = new THREE.Vector3(), r = new THREE.Vector3(), u = new THREE.Vector3(), up = new THREE.Vector3(0.13, 1, 0.07).normalize();
+  let depth = new Float32Array(0);
+  for (let k = 0; k < VIEWS; k++) {
+    const y = 1 - (2 * k + 1) / VIEWS, a = k * 2.399963, q = Math.sqrt(1 - y * y);
+    f.set(Math.cos(a) * q, y, Math.sin(a) * q); r.crossVectors(up, f).normalize(); u.crossVectors(f, r);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < verts; i++) {
+      const x = P[i * 3], Y = P[i * 3 + 1], z = P[i * 3 + 2];
+      sx[i] = (x * r.x + Y * r.y + z * r.z) / CELL; sy[i] = (x * u.x + Y * u.y + z * u.z) / CELL; sz[i] = x * f.x + Y * f.y + z * f.z;
+      x0 = Math.min(x0, sx[i]); x1 = Math.max(x1, sx[i]); y0 = Math.min(y0, sy[i]); y1 = Math.max(y1, sy[i]);
+    }
+    x0 = Math.floor(x0) - 1; y0 = Math.floor(y0) - 1;
+    const w = Math.ceil(x1) - x0 + 2, h = Math.ceil(y1) - y0 + 2;
+    if (depth.length < w * h) depth = new Float32Array(w * h);
+    depth.fill(-Infinity);
+    // Pass 0 writes the depth of the still parts, pass 1 asks which triangles can be seen.
+    for (let pass = 0; pass < 2; pass++) for (let t = 0; t < tris; t++) {
+      const i = I[t * 3], j = I[t * 3 + 1], l = I[t * 3 + 2];
+      if (pass ? keep[t] : B[i * 4]) continue;
+      const ax = sx[i] - x0, ay = sy[i] - y0, bx = sx[j] - x0, by = sy[j] - y0, cx = sx[l] - x0, cy = sy[l] - y0;
+      const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+      if (area <= 0) continue;
+      const X1 = Math.floor(Math.max(ax, bx, cx) - 0.5), Y1 = Math.floor(Math.max(ay, by, cy) - 0.5);
+      for (let Y = Math.ceil(Math.min(ay, by, cy) - 0.5); Y <= Y1 && !(pass && keep[t]); Y++) for (let X = Math.ceil(Math.min(ax, bx, cx) - 0.5); X <= X1; X++) {
+        const px = X + 0.5, py = Y + 0.5;
+        const e1 = ((bx - px) * (cy - py) - (cx - px) * (by - py)) / area, e2 = ((cx - px) * (ay - py) - (ax - px) * (cy - py)) / area, e3 = 1 - e1 - e2;
+        if (e1 < 0 || e2 < 0 || e3 < 0) continue;
+        const z = sz[i] * e1 + sz[j] * e2 + sz[l] * e3, c = Y * w + X;
+        if (!pass) { if (z > depth[c]) depth[c] = z; } else if (z >= depth[c] - BIAS) { keep[t] = 1; break; }
+      }
+      // Slivers can miss every pixel centre, so test their middle as well.
+      if (pass && !keep[t] && (sz[i] + sz[j] + sz[l]) / 3 >= depth[Math.floor((ay + by + cy) / 3) * w + Math.floor((ax + bx + cx) / 3)] - BIAS) keep[t] = 1;
+    }
+  }
+
+  // Rebuild the index and drop the vertices nothing uses any more.
+  const map = new Int32Array(verts).fill(-1), order = [], out = [], groups = g.groups.map((q) => ({ ...q }));
+  g.clearGroups();
+  for (const q of groups) {
+    const start = out.length;
+    for (let t = q.start / 3; t < (q.start + q.count) / 3; t++) {
+      if (!keep[t]) continue;
+      for (let c = 0; c < 3; c++) { const v = I[t * 3 + c]; if (map[v] < 0) { map[v] = order.length; order.push(v); } out.push(map[v]); }
+    }
+    g.addGroup(start, out.length - start, q.materialIndex);
+  }
+  for (const [name, attr] of Object.entries(g.attributes)) {
+    const n = attr.itemSize, src = attr.array, dst = new src.constructor(order.length * n);
+    order.forEach((v, i) => { for (let c = 0; c < n; c++) dst[i * n + c] = src[v * n + c]; });
+    g.setAttribute(name, new THREE.BufferAttribute(dst, n));
+  }
+  g.setIndex(new THREE.BufferAttribute(new Uint32Array(out), 1));
 }
 
 /**

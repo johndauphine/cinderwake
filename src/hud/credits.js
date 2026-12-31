@@ -1,7 +1,7 @@
 /**
  * Credits data. Sources come from the asset manifests at run time, so an asset added there is credited here without a
- * code change. The two sources whose licences require credit are also written down below, so they are shown even if a
- * manifest cannot be read.
+ * code change. A manifest that is absent or empty is skipped. The two motion sources whose licences require credit are
+ * also written down below, so they are still shown if the motion manifest is there but fails to load.
  */
 const ROOT = new URL('../../assets/', import.meta.url);
 const LICENCE_FILE = 'motion/LICENSE-Rocketbox-MIT.md';
@@ -18,8 +18,9 @@ const REQUIRED = [
 ];
 const ENGINE = { name: 'three.js', author: 'three.js authors', license: 'MIT', source: 'https://threejs.org' };
 
+const LICENCE_URLS = { 'CC-BY-4.0': 'https://creativecommons.org/licenses/by/4.0/' };
 const LICENCES = {
-  'CC-BY-4.0': 'Creative Commons Attribution 4.0 (creativecommons.org/licenses/by/4.0)',
+  'CC-BY-4.0': 'Creative Commons Attribution 4.0 (CC BY 4.0)',
   'CC0-1.0': 'CC0 1.0, public domain',
   MIT: 'MIT licence',
 };
@@ -29,10 +30,14 @@ const title = (key) => {
   const s = key.replace(/\.\w+$/, '').replace(/_/g, ' ');
   return s[0].toUpperCase() + s.slice(1);
 };
-const clean = (o, name) => ({
-  name: o.name || name, author: o.author || (o.authors || []).join(', ') || 'Unknown', license: o.license || o.licence || '',
-  source: /^https?:\/\//.test(o.source || '') ? o.source : '',
-});
+const web = (u) => (/^https?:\/\//.test(u || '') ? u : '');
+const clean = (o, name) => {
+  const license = o.license || o.licence || '';
+  return {
+    name: o.title || o.name || name, author: o.author || (o.authors || []).join(', ') || 'Unknown', license,
+    licenseUrl: web(o.licenseUrl) || LICENCE_URLS[license] || '', source: web(o.source), note: o.changes ? `Changes made: ${o.changes}.` : '',
+  };
+};
 
 /** Flattens a manifest: entries either describe a source themselves or list several under `sources`. */
 function entries(manifest) {
@@ -45,31 +50,37 @@ function entries(manifest) {
   return out;
 }
 
-async function get(path, kind) {
+/** The file's text, or '' if there is no such file. */
+async function get(path) {
   const r = await fetch(new URL(path, ROOT));
+  if (r.status === 404) return '';
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
-  return r[kind]();
+  return (await r.text()).trim();
 }
+const list = async (path) => entries(JSON.parse((await get(path)) || '{}'));
 
-/** @returns {{ groups: { title, items: {name, author, license, source, note?, text?}[] }[], missing: string[] }} */
+/** @returns {{ groups: { title, items: {name, author, license, licenseUrl, source, note, text?}[] }[], missing: string[] }} */
 export async function loadCredits() {
-  const [motion, textures, licence] = await Promise.allSettled([
-    get('motion/manifest.json', 'json'), get('textures/manifest.json', 'json'), get(LICENCE_FILE, 'text'),
+  const [motion, textures, models, licence] = await Promise.allSettled([
+    list('motion/manifest.json'), list('textures/manifest.json'), list('models/manifest.json'), get(LICENCE_FILE),
   ]);
   const missing = [];
   if (motion.status === 'rejected') missing.push('motion list');
   if (textures.status === 'rejected') missing.push('surface scan list');
-  if (licence.status === 'rejected') missing.push('Rocketbox licence text');
+  if (models.status === 'rejected') missing.push('model list');
 
-  const moves = entries(motion.value), required = REQUIRED.map((r) => {
+  const moves = motion.value || REQUIRED.map((r) => clean(r));
+  const required = REQUIRED.flatMap((r) => {
     const found = moves.find((m) => r.match.test(m.name));
-    return { ...r, ...(found || {}), note: r.note, text: r.text ? licence.value || '' : '' };
+    return found ? [{ ...found, note: r.note, text: r.text ? licence.value : '' }] : [];
   });
+  if (required.some((r) => r.text === undefined || (/^MIT/.test(r.license) && !r.text))) missing.push('Rocketbox licence text');
   const others = moves.filter((m) => !REQUIRED.some((r) => r.match.test(m.name)));
-  const scans = entries(textures.value).sort((a, b) => a.author.localeCompare(b.author) || a.name.localeCompare(b.name));
+  const scans = (textures.value || []).sort((a, b) => a.author.localeCompare(b.author) || a.name.localeCompare(b.name));
   return {
     missing,
     groups: [
+      { title: 'Models', items: models.value || [] },
       { title: 'Motion capture', items: required },
       { title: 'Animation', items: others },
       { title: 'Surface scans from Poly Haven', items: scans },

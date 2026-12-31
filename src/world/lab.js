@@ -5,6 +5,7 @@
  *   channel    flooded lane from the bridge                      quay       east quay and kiln
  *   terrace    along the raised deck                             kiln       north kiln mouth
  *   breach     sea wall and skyline                              back       south wall and doors, from the crucible
+ *   sluice     close on the west gate and its water
  *   roof       looking up at trusses and crane                   floor      grazing view of the paving
  *   props      knee-high look along the cover                    overhead   high corner
  *   nav        debug: walkable grid, colliders, covers, spawns, forts (also ?nav=1 on any view)
@@ -15,9 +16,9 @@ import * as THREE from 'three';
 const VIEWS = {
   start: [[1.9, 1.95, 19], [0.6, 2.2, 0], 62], vista: [[3, 2.6, 21], [-2, 3.2, -24], 58], crucible: [[9, 1.7, 9], [0, 2.2, 0], 50],
   sluiceW: [[-17, 1.8, 2], [-29, 3, -9], 55], channel: [[23.4, 1.7, 0.4], [24.4, -0.6, -24], 62], quay: [[21, 1.8, 11], [31, 2, 0], 60],
-  terrace: [[-26.2, 4.2, 15.6], [-28.6, 3.2, -6], 62], kiln: [[-15.4, 1.7, -15.6], [-20.6, 2.4, -24], 55], breach: [[-3, 1.9, -11], [6, 3.4, -40], 60],
+  terrace: [[-26.2, 4.2, 15.6], [-28.6, 3.2, -6], 62], kiln: [[-17.6, 1.7, -14.6], [-20.8, 2.5, -24], 58], breach: [[-3, 1.9, -11], [6, 3.4, -40], 60],
   back: [[-5.4, 1.8, 4.6], [1, 3.4, 24], 62], roof: [[4, 1.6, 12], [-6, 10.5, -10], 66], floor: [[-3.6, 0.5, 9.6], [6, 0.1, 15], 50],
-  props: [[7.4, 1.15, 15.4], [2.6, 0.6, 12.6], 50], overhead: [[26, 15, 21], [-3, 0, -3], 55], nav: [[0, 62, 0.1], [0, 0, 0], 50],
+  props: [[7.4, 1.15, 15.4], [2.6, 0.6, 12.6], 50], sluice: [[-23.6, 1.7, -14.4], [-32, 1.9, -10.4], 58], overhead: [[26, 15, 21], [-3, 0, -3], 55], nav: [[0, 62, 0.1], [0, 0, 0], 50],
 };
 
 function overlay(ctx, api) {

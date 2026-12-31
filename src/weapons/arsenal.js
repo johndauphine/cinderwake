@@ -6,11 +6,12 @@ import { tidebreaker } from './models/tidebreaker.js';
 import { hullgate } from './models/hullgate.js';
 import { longshore, harpoon } from './models/longshore.js';
 import { flask } from './models/flask.js';
+import { collar, casing } from './models/spent.js';
 
-const MODELS = { tidebreaker, hullgate, longshore, flask, harpoon };
+const MODELS = { tidebreaker, hullgate, longshore, flask, harpoon, collar, casing };
 
-/** Yard colours, linear RGB, so a gun can be told apart at a glance: weathered oxide red and faded ochre. */
-const PAINT = { hullgate: [0.115, 0.034, 0.022], longshore: [0.25, 0.135, 0.032] };
+/** Yard colours, so a gun can be told apart at a glance: harbour teal, oxide red and faded ochre. */
+const PAINT = { tidebreaker: '#44706e', hullgate: '#70382b', longshore: '#8f7443' };
 
 export function createArsenal(ctx) {
   const finisher = createFinisher(ctx), baked = new Map();
@@ -30,6 +31,7 @@ export function createArsenal(ctx) {
    * Returns an Object3D whose origin is the firing grip, +Z forward. Children: `muzzle`, `grip`, `support`, `eject`,
    * `sight`, `vent` and one bone per moving part, all reachable with getObjectByName.
    * own: true gives the instance its own heat glow; otherwise it shares cold materials with its siblings.
+   * lod: 1 leaves out bolts, ribs and other parts too small to see past a few metres.
    */
   function build(name, { lod = 0, own = true } = {}) {
     const b = bake(name, lod);
@@ -65,9 +67,19 @@ export function createArsenal(ctx) {
     }
     const parts = {};
     bones.forEach((o) => { parts[o.name] = o; o.userData.rest = o.position.clone(); });
-    root.userData = { weapon: name, parts, heat: heat.value, tris: b.tris, draws: mats.length, mesh, ownMaterials: own ? mats : null };
+    root.userData = { weapon: name, parts, heat: heat.value, tris: b.tris, draws: mats.length, mesh };
     return root;
   }
 
-  return { build, stats: () => [...baked].map(([k, b]) => ({ name: k, tris: b.tris, draws: b.mats.length })), dispose() { baked.forEach((b) => { b.geometry.dispose(); b.density.tex.dispose(); }); finisher.dispose(); } };
+  /** Geometry and materials for instanced use, such as spent rivet collars. */
+  function raw(name) {
+    const b = bake(name, 0), cold = { value: new THREE.Vector4() };
+    return { geometry: b.geometry, materials: b.mats.map((m) => finisher.material(m, b.density, cold)) };
+  }
+
+  return {
+    build, raw,
+    stats: () => [...baked].map(([name, b]) => ({ name, tris: b.tris, draws: b.mats.length })),
+    dispose() { baked.forEach((b) => { b.geometry.dispose(); b.density.tex.dispose(); }); finisher.dispose(); },
+  };
 }

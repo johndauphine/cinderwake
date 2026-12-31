@@ -9,6 +9,7 @@ position:absolute;inset:0;overflow:hidden;color:var(--ink);font-family:"Bahnschr
 .cw *{box-sizing:border-box}
 .cw .g{width:1.5em;height:1.5em;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;display:block;flex:none}
 .cw-play{position:absolute;inset:0;text-shadow:0 0 .35em rgba(5,8,9,.95),0 .06em .12em rgba(5,8,9,.9)}
+.cw.menu .cw-play{visibility:hidden}
 .cw-safearea{position:absolute;top:2.1em;bottom:2.1em;left:50%;width:min(100vw - 4.6em,116em);transform:translateX(-50%)}
 .cw canvas{display:block}
 .abs{position:absolute}
@@ -40,7 +41,7 @@ position:absolute;inset:0;overflow:hidden;color:var(--ink);font-family:"Bahnschr
 
 .arms{position:absolute;right:0;bottom:0;display:flex;align-items:flex-end;gap:1.5em}
 .arms .gun{text-align:right}
-.arms .gun .g{width:5.4em;height:5.4em;margin:-1.5em 0 -1.35em auto;stroke-width:.62;color:var(--ink)}
+.arms .gun .g{width:5.4em;height:5.4em;margin:-1.5em 0 -.7em auto;stroke-width:.62;color:var(--ink)}
 .arms .gun b{font-weight:600;font-size:1.06em}
 .arms .fl{display:flex;align-items:center;gap:.3em;font-size:1.45em;font-weight:600}
 .arms .fl .g{width:1.15em;height:1.15em;color:var(--brass)}
@@ -76,7 +77,7 @@ position:absolute;inset:0;overflow:hidden;color:var(--ink);font-family:"Bahnschr
 .dial .needle{position:absolute;left:2.8em;top:2.8em;width:0;height:0}
 .dial .needle i{position:absolute;left:-.06em;top:-2.05em;width:.12em;height:1.5em;background:var(--ink);box-shadow:0 0 .2em rgba(5,8,9,.9)}
 .dial .flash{position:absolute;inset:.1em;border-radius:50%;border:.2em solid var(--hot);opacity:0}
-.dial .key{position:absolute;left:0;right:0;top:2.05em;text-align:center;font-weight:600;font-size:1.05em;opacity:0}
+.dial .cue{position:absolute;left:0;right:0;top:3.75em;text-align:center;font-weight:600;font-size:1.05em;opacity:0}
 .dmg{position:absolute;left:0;top:0;opacity:0}
 .dmg svg{position:absolute;left:-15em;top:-15em;width:30em;height:30em;overflow:visible}
 .dmg path{fill:var(--foe);stroke:rgba(6,9,10,.55);stroke-width:.5}
@@ -104,7 +105,7 @@ position:absolute;inset:0;overflow:hidden;color:var(--ink);font-family:"Bahnschr
 .key{display:inline-grid;place-content:center;min-width:1.55em;height:1.55em;padding:0 .4em;border:.09em solid currentColor;border-radius:.22em;font-weight:600;font-size:.92em;margin-right:.45em;line-height:1}
 .key.pad{border-radius:1em}
 
-.downed{position:absolute;left:50%;top:62%;width:26em;margin-left:-13em;text-align:center;opacity:0}
+.downed{position:absolute;left:50%;top:70%;width:26em;margin-left:-13em;text-align:center;opacity:0}
 .downed b{display:block;font-size:1.75em;font-weight:600}
 .downed .bar{height:.3em;margin-top:.8em;background:rgba(233,229,214,.2)}
 .downed .bar i{display:block;height:100%;background:var(--ember);transform-origin:50% 50%}
@@ -161,11 +162,11 @@ position:absolute;inset:0;overflow:hidden;color:var(--ink);font-family:"Bahnschr
 .ctl>*{padding:.36em 0;border-bottom:.06em solid rgba(233,229,214,.14)}
 .ctl .h{color:var(--brass);font-weight:600}
 
-.cred{display:block;width:100%;padding:.7em .8em!important;border-bottom:.06em solid rgba(233,229,214,.14)!important}
-.cred.cur{background:rgba(233,229,214,.1)!important}
+.cred{padding:.7em .8em;border-bottom:.06em solid rgba(233,229,214,.14)}
 .cred b{display:block;font-size:1.15em;font-weight:600}
 .cred span{display:block;color:var(--dim)}
-.cred .ln{color:var(--brass);overflow-wrap:anywhere}
+.cred .ln{display:block;width:fit-content;max-width:100%;margin:.12em -.4em 0;padding:.1em .4em!important;color:var(--brass)!important;overflow-wrap:anywhere}
+.cred .ln.cur{background:rgba(233,229,214,.14)!important;box-shadow:inset .16em 0 0 var(--ember)}
 .lic{white-space:pre-wrap;color:var(--dim);font-size:.96em;line-height:1.5;padding:.9em .8em;margin:0;font-family:inherit;max-width:52em}
 
 .perks{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:66em;max-width:94vw}

@@ -29,7 +29,7 @@ export const RECIPES = {
       tool *= sat(n2(p, 5.0) + 0.45) * step(0.45, b.y);
       float rock = n1(p, 2.0) * 0.16 + (rdg(p, 3.0) - 0.5) * 0.2 + n2(p, 9.0) * 0.06;
       float crack = fissure(p, 1.0, 0.02) * step(0.7, h1(floor(b.y * 97.0))) * face;
-      float pit = smoothstep(0.24, 0.05, wo(p, 5.0).w) * 0.07;
+      float pit = smoothstep(0.2, 0.05, wo(p, 5.0).w) * 0.07 * smoothstep(0.0, 0.35, n2(p, 4.0));
       float tilt = (b.z - 0.5) * (h1(b.y * 31.0) - 0.5) * 0.1 + (b.w - 0.5) * (h1(b.y * 57.0) - 0.5) * 0.1;
       float hf = 0.66 + (b.y - 0.5) * 0.2 + rock * 0.55 - tool * 0.04 - pit - crack * 0.25 + tilt;
       float mort = 0.4 + n1(p, 13.0) * 0.07 + n2(p, 3.0) * 0.12;
@@ -41,10 +41,10 @@ export const RECIPES = {
       vec2 off = vec2(h1(id * 71.0), h1(id * 37.0));
       vec3 rk = scanCol0(p * 2.0, off), ar = scanArm0(p * 2.0, off), mk = scanCol1(p * 3.0, vec2(0.0));
       g += scanSlope0(p * 2.0, off) * 0.85 * face + scanSlope1(p * 3.0, vec2(0.0)) * 0.5 * (1.0 - face);
-      vec3 stone = mix(${C('#33393b')}, ${C('#5b6365')}, sat(0.42 + n1(p, 4.0) * 0.5 + (h - 0.6) * 0.8));
-      stone = mix(stone, ${C('#4d4a45')}, sat(n2(p, 3.0) * 0.9) * 0.55) * toned(rk, 0.6, 0.3);
-      stone = mix(stone, ${C('#79807e')} * toned(rk, 0.35, 0.2), chip * 0.5 + edge * 0.35);
-      vec3 mortar = mix(${C('#5c5850')}, ${C('#7d7a70')}, sat(0.5 + n1(p, 15.0))) * 0.75 * toned(mk, 0.9, 0.3);
+      vec3 stone = mix(${C('#2b3235')}, ${C('#4d585c')}, sat(0.42 + n1(p, 4.0) * 0.5 + (h - 0.6) * 0.8));
+      stone = mix(stone, ${C('#454542')}, sat(n2(p, 3.0) * 0.9) * 0.5) * toned(rk, 0.6, 0.3);
+      stone = mix(stone, ${C('#6d7779')} * toned(rk, 0.35, 0.2), chip * 0.5 + edge * 0.35);
+      vec3 mortar = mix(${C('#4a4c4a')}, ${C('#696b67')}, sat(0.5 + n1(p, 15.0))) * 0.75 * toned(mk, 0.9, 0.3);
       s.col = mix(mortar, stone, face);
       // Salt weeps out of the joints and runs down the face below.
       float run = sat(n1(p, vec2(17.0, 1.0)) * 1.1 + n2(p, vec2(41.0, 2.0)) * 0.5 - 0.12);
@@ -73,7 +73,7 @@ export const RECIPES = {
       vec2 c = vec2(b.z, b.w) - 0.5;
       float dish = -(0.25 - dot(c, c)) * 0.26 * sat(0.6 + n1(p, 1.0));
       float hf = 0.74 + (b.y - 0.5) * 0.16 + dish + n1(p, 3.0) * 0.07 + (rdg(p, 5.0) - 0.5) * 0.08
-        + n2(p, 13.0) * 0.03 - smoothstep(0.22, 0.05, wo(p, 5.0).w) * 0.08 - crack * 0.3;
+        + n2(p, 13.0) * 0.03 - smoothstep(0.2, 0.05, wo(p, 5.0).w) * 0.07 * smoothstep(0.0, 0.35, n2(p, 4.0)) - crack * 0.3;
       float gap = 0.36 + n1(p, 11.0) * 0.1;
       return vec4(mix(gap, hf, face), b.y, face, max(crack, sat(chip * 24.0) * smoothstep(0.07, 0.01, b.x)));
     }`,
@@ -118,8 +118,8 @@ export const RECIPES = {
     shade: /* glsl */`${SH} {
       vec3 cw = scanCol0(p, vec2(0.0)), db = scanCol1(p * 2.0, vec2(0.0)), ar = scanArm0(p, vec2(0.0));
       g += scanSlope0(p, vec2(0.0)) * 0.7 * (1.0 - m.x) + scanSlope1(p * 2.0, vec2(0.0)) * mix(0.18, 0.8, m.x);
-      vec3 c = mix(${C('#5a5f5d')}, ${C('#858782')}, sat(0.5 + n1(p, 3.0) * 0.5 + (h - 0.65) * 0.5));
-      c = mix(c, ${C('#766f63')}, sat(n2(p, 2.0) + 0.1) * 0.5) * toned(cw, 0.55, 0.25);
+      vec3 c = mix(${C('#4b5251')}, ${C('#717775')}, sat(0.5 + n1(p, 3.0) * 0.5 + (h - 0.65) * 0.5));
+      c = mix(c, ${C('#65625b')}, sat(n2(p, 2.0) + 0.1) * 0.5) * toned(cw, 0.55, 0.25);
       c = mix(c, ${C('#5e5d58')} * toned(db, 1.1, 0.4), m.x * 0.8);
       float stain = sat(n1(p, vec2(11.0, 1.0)) * 0.9 + n2(p, vec2(37.0, 2.0)) * 0.5);
       c *= 1.0 - 0.5 * stain;
@@ -127,7 +127,7 @@ export const RECIPES = {
       vec2 u = p * vec2(4.0, 2.0) + vec2(0.5, 0.28), t = fract(u) - 0.5;
       float weep = smoothstep(0.05, 0.0, abs(t.x + 0.012 * n1(p, 9.0))) * smoothstep(-0.42, 0.0, t.y) * step(t.y, 0.01)
         * step(0.45, h2(mod(floor(u), vec2(4.0, 2.0)) + 3.0));
-      c = mix(c, ${C('#6d4023')}, weep * 0.6);
+      c = mix(c, ${C('#54392a')}, weep * 0.55);
       float moss = sat(n2(p, 1.0) * 1.3 - 0.1) * sat(cav * 2.0 + 0.25);
       c = mix(c, ${C('#3d463a')}, moss * 0.5);
       s.col = c * (1.0 - 0.55 * cav) * (1.0 - 0.45 * m.y);
@@ -159,26 +159,24 @@ export const RECIPES = {
   },
 
   blackIron: {
+    // Rust itself is laid on at runtime; the mask says where it starts.
     size: 2.2, res: 2048, depth: 0.004, scans: ['rust_coarse_01', 'rusty_metal_02'],
     height: /* glsl */`vec4 height(vec2 p) {
       float peel = n1(p, 21.0) * 0.12 + n2(p, 47.0) * 0.08 + n1(p, 5.0) * 0.1;
-      vec4 w = wo(p, 4.0); float pit = smoothstep(0.2, 0.04, wo(p, 5.0).w);
-      float big = smoothstep(0.24, 0.06, w.x) * step(0.78, w.z);
-      float bloom = smoothstep(0.12, 0.46, n1(p, 3.0) + 0.35 * n2(p, 13.0) + pit * 0.2);
-      return vec4(0.6 + peel - pit * 0.22 - big * 0.32 + (rdg(p, 17.0) - 0.4) * 0.3 * bloom, bloom, max(pit, big), 0.0);
+      vec4 w = wo(p, 4.0); float pit = smoothstep(0.2, 0.04, wo(p, 5.0).w) * smoothstep(-0.1, 0.3, n2(p, 5.0));
+      float big = smoothstep(0.24, 0.06, w.x) * step(0.86, w.z);
+      return vec4(0.6 + peel - pit * 0.22 - big * 0.3 + (rdg(p, 17.0) - 0.4) * 0.12, max(pit, big), 0.0, 0.0);
     }`,
     shade: /* glsl */`${SH} {
       vec3 rc = scanCol0(p, vec2(0.0)), ra = scanArm0(p, vec2(0.0)), mc = scanCol1(p * 2.0, vec2(0.0));
-      float bloom = sat(m.x * (0.6 + 0.7 * sat(n2(p, 23.0) + 0.4)) + m.y * 0.3 + (lum(rc) - 1.0) * 0.35 * m.x);
-      g += scanSlope0(p, vec2(0.0)) * bloom * 0.9 + scanSlope1(p * 2.0, vec2(0.0)) * 0.25 * (1.0 - bloom);
-      vec3 iron = mix(${C('#2b2d2e')}, ${C('#4b4e4f')}, sat(0.45 + n1(p, 15.0) * 0.5 + edge * 0.6)) * toned(mc, 0.22, 0.12);
-      vec3 rust = mix(${C('#3c2015')}, ${C('#8a4a22')}, sat(0.4 + n2(p, 17.0) * 0.6 + (h - 0.6))) * toned(rc, 0.9, 0.5);
-      s.col = mix(iron, rust, bloom * 0.85) * (1.0 - 0.45 * cav);
-      s.metal = mix(0.86, 0.1, bloom);
-      s.ao *= mix(1.0, ra.r, bloom);
-      s.rough = clamp(mix(0.5 + 0.14 * n1(p, 11.0) - edge * 0.1 + (lum(mc) - 1.0) * -0.08, 0.86 + ra.g * 0.5, bloom), 0.28, 0.97);
-      s.wear = sat(0.35 + edge * 0.6 + n1(p, 9.0) * 0.25) * (1.0 - bloom * 0.6);
-      s.keep = bloom;
+      g += scanSlope0(p, vec2(0.0)) * 0.4 + scanSlope1(p * 2.0, vec2(0.0)) * 0.2;
+      vec3 iron = mix(${C('#292c2e')}, ${C('#474b4d')}, sat(0.45 + n1(p, 15.0) * 0.5 + edge * 0.6)) * toned(mc, 0.2, 0.05);
+      s.col = iron * toned(rc, 0.25, 0.1) * (1.0 - 0.45 * cav);
+      s.metal = 0.86;
+      s.ao *= mix(1.0, ra.r, 0.5);
+      s.rough = clamp(0.5 + 0.14 * n1(p, 11.0) - edge * 0.1 - (lum(mc) - 1.0) * 0.08 + ra.g * 0.3, 0.28, 0.9);
+      s.wear = sat(0.35 + edge * 0.6 + n1(p, 9.0) * 0.25);
+      s.mask = sat(0.42 + n2(p, 13.0) * 0.3 + n1(p, 29.0) * 0.2 + m.x * 0.3 + cav * 0.3 + (lum(rc) - 1.0) * 0.4);
     }`,
   },
 
@@ -214,8 +212,9 @@ export const RECIPES = {
       float rusty = sat(m.z * 0.55 * sat(0.5 + n2(p, 9.0)) + cav * 0.9 + streak * 0.75 + flake * 0.35 * sat(n1(p, 2.0) + 0.3));
       g += scanSlope0(p, vec2(0.0)) * 0.8 + scanSlope1(p, vec2(0.3)) * 0.6 * rusty;
       vec3 paint = mix(${C('#2c3436')}, ${C('#465154')}, sat(0.5 + n1(p, 4.0) * 0.5)) * toned(pc, 0.7, 0.15);
-      vec3 rust = mix(${C('#35190f')}, ${C('#87461f')}, sat(0.45 + n2(p, 13.0) * 0.6)) * toned(rc, 0.8, 0.5);
-      s.col = mix(paint, rust, rusty * 0.85) * (1.0 - 0.35 * cav);
+      vec3 rust = mix(${C('#2a1d18')}, ${C('#5e4230')}, sat(0.45 + n2(p, 13.0) * 0.6)) * toned(rc, 0.8, 0.3);
+      s.mask = sat(rusty * 0.7 + 0.2 + n1(p, 21.0) * 0.2);
+      s.col = mix(paint, rust, rusty * 0.6) * (1.0 - 0.35 * cav);
       s.metal = mix(0.7, 0.08, rusty);
       s.rough = clamp(mix(0.46 + 0.13 * n1(p, 6.0) + pa.g * 0.5, 0.86, rusty) - m.y * 0.06, 0.25, 0.96);
       s.wear = sat(edge * 0.75 + m.y * 0.3 + 0.18 + flake * 0.2 + n1(p, 8.0) * 0.25) * (1.0 - 0.5 * rusty);
@@ -224,6 +223,7 @@ export const RECIPES = {
   },
 
   verdigrisCopper: {
+    // The green is laid on at runtime; the mask says where it takes hold.
     size: 1.6, res: 2048, depth: 0.007, scans: ['green_metal_rust', 'rust_coarse_01'],
     height: /* glsl */`vec4 height(vec2 p) {
       vec2 q = p + 0.0015 * vec2(sm(p, 3.0), sm(p, 4.0));
@@ -232,28 +232,19 @@ export const RECIPES = {
       float crease = smoothstep(0.004, 0.0, abs(seam - 0.0155)) * 0.12;
       // Planished by hand: shallow overlapping hammer facets.
       vec4 w = wo(warp(p, 3.0, 0.01), 2.0);
-      float ham = w.x * w.x * 0.17;
-      float crust = smoothstep(-0.12, 0.38, n1(p, 4.0) + 0.4 * n2(p, 13.0) - seam * 0.5 + 0.1);
-      float grit = (0.45 - wo(p, 4.0).w) * 0.11 + n2(p, 19.0) * 0.04;
-      return vec4(0.42 + roll - crease + ham + n1(p, 2.0) * 0.07 + crust * (0.07 + grit), crust, seam, y);
+      return vec4(0.42 + roll - crease + w.x * w.x * 0.15 + n1(p, 2.0) * 0.07 + (0.45 - wo(p, 4.0).w) * 0.05 + n2(p, 19.0) * 0.03, seam, y, 0.0);
     }`,
     shade: /* glsl */`${SH} {
       vec3 gc = scanCol0(p * 2.0, vec2(0.0)), rc = scanCol1(p, vec2(0.0)), ra = scanArm1(p, vec2(0.0));
-      float drop = mod(0.4 - m.z + 0.8, 0.8); // metres below the seam above
-      float run = sat(n1(p, vec2(13.0, 1.0)) * 1.2 + n2(p, vec2(37.0, 1.0)) * 0.6 + 0.42 - drop * 0.75);
-      float pat = sat(m.x * 0.75 + run * 0.75 + cav * 0.8 - edge * 0.5 - 0.1);
-      pat = smoothstep(0.18, 0.72, pat + 0.1 * n2(p, 15.0) + (lum(rc) - 1.0) * 0.22);
-      g += scanSlope0(p * 2.0, vec2(0.0)) * 0.6 * (1.0 - pat) + scanSlope1(p, vec2(0.0)) * 0.7 * pat;
-      vec3 cop = mix(${C('#5a3222')}, ${C('#a8663f')}, sat(0.45 + n1(p, 6.0) * 0.6 + edge * 0.6)) * toned(gc, 0.5, 0.2);
-      vec3 green = mix(${C('#2f5e55')}, ${C('#7fb3a2')}, sat(0.42 + n2(p, 7.0) * 0.6 + run * 0.25 - cav * 0.3)) * toned(rc, 0.55, 0.1);
-      green = mix(green, ${C('#a9c8b8')}, sat(n1(p, vec2(29.0, 1.0)) - 0.15) * run * 0.7);
-      vec3 brown = ${C('#38281f')};
-      s.col = mix(mix(cop, brown, sat(pat * 2.0) * 0.6), green, smoothstep(0.35, 0.8, pat)) * (1.0 - 0.45 * cav);
-      s.metal = mix(0.95, 0.04, smoothstep(0.25, 0.7, pat));
-      s.ao *= mix(1.0, ra.r, pat);
-      s.rough = clamp(mix(0.36 + 0.14 * n1(p, 9.0), 0.82 + ra.g * 0.5, pat), 0.22, 0.96);
-      s.wear = sat(edge * 0.8 + 0.12 + n1(p, 7.0) * 0.2) * (1.0 - pat * 0.35);
-      s.keep = pat * 0.5;
+      float drop = mod(0.4 - m.y + 0.8, 0.8); // metres below the seam above
+      g += scanSlope0(p * 2.0, vec2(0.0)) * 0.4 + scanSlope1(p, vec2(0.0)) * 0.35;
+      vec3 cop = mix(${C('#3a312b')}, ${C('#6e5646')}, sat(0.45 + n1(p, 6.0) * 0.5 + edge * 0.6)) * toned(gc, 0.4, 0.1);
+      s.col = mix(cop, ${C('#2f2724')}, sat(cav * 1.5 + n2(p, 4.0) * 0.6) * 0.6) * toned(rc, 0.25, 0.1);
+      s.metal = 0.9;
+      s.ao *= mix(1.0, ra.r, 0.5);
+      s.rough = clamp(0.4 + 0.14 * n1(p, 9.0) + ra.g * 0.3, 0.22, 0.9);
+      s.wear = sat(edge * 0.8 + 0.12 + n1(p, 7.0) * 0.2);
+      s.mask = sat(0.34 + exp(-drop * 7.0) * 0.2 + cav * 0.4 - edge * 0.2 + n2(p, 9.0) * 0.18 + n1(p, 27.0) * 0.16 + (lum(rc) - 1.0) * 0.45);
     }`,
   },
 
@@ -263,12 +254,13 @@ export const RECIPES = {
       float brush = n1(p, vec2(2.0, 47.0)) * 0.12 + n2(p, vec2(3.0, 90.0)) * 0.08;
       float ding = smoothstep(0.16, 0.0, wo(p, 2.0).x) * step(0.7, wo(p, 2.0).z);
       float scr = 1.0 - smoothstep(0.0, 0.035, abs(n1(p + 0.2, vec2(3.0, 9.0))));
-      float tarn = smoothstep(0.12, 0.62, n2(p, 2.0) + 0.35 * n1(p, 9.0));
+      float tarn = smoothstep(-0.1, 0.9, n2(p, 2.0) + 0.16 * n1(p, 9.0));
       return vec4(0.6 + brush + n1(p, 3.0) * 0.16 - ding * 0.3 - scr * 0.07 + tarn * n2(p, 21.0) * 0.12, tarn, ding, scr);
     }`,
     shade: /* glsl */`${SH} {
-      float tarn = sat(m.x * 0.8 + cav * 0.8 - edge * 0.4 + m.y * 0.4);
-      vec3 b = mix(${C('#8d6530')}, ${C('#c79d55')}, sat(0.5 + n1(p, 5.0) * 0.5));
+      float tarn = sat(m.x * 0.3 + cav * 0.8 - edge * 0.4 + m.y * 0.4);
+      s.mask = sat(0.4 + n1(p, 9.0) * 0.14 + n2(p, 27.0) * 0.12 + cav * 0.4 + m.y * 0.2);
+      vec3 b = mix(${C('#8b7442')}, ${C('#bfa566')}, sat(0.5 + n1(p, 5.0) * 0.5));
       vec3 t = mix(${C('#33261a')}, ${C('#5e4a2a')}, sat(0.5 + n2(p, 8.0)));
       s.col = mix(b, t, tarn * 0.75);
       s.col = mix(s.col, ${C('#4d7f70')}, sat(cav * 1.4 + m.y * 0.5 - 0.35) * 0.4);
@@ -294,7 +286,7 @@ export const RECIPES = {
     shade: /* glsl */`${SH} {
       float rust = smoothstep(0.0, 0.5, n1(p, 3.0) + 0.3 * n2(p, 9.0) + m.z * 0.3 - (h - 0.7) * 1.4);
       vec3 iron = mix(${C('#33383a')}, ${C('#5f6566')}, sat(0.5 + n1(p, 7.0) * 0.5));
-      s.col = mix(iron, mix(${C('#3a1f13')}, ${C('#80451f')}, sat(0.5 + n2(p, 7.0))), rust * 0.8);
+      s.col = mix(iron, mix(${C('#2a1d18')}, ${C('#5e4230')}, sat(0.5 + n2(p, 7.0))), rust * 0.8);
       s.metal = mix(0.85, 0.12, rust);
       s.rough = clamp(mix(0.42 + 0.12 * n2(p, 5.0), 0.86, rust), 0.24, 0.95);
       s.wear = sat(0.2 + rm(h, 0.72, 0.9) * 0.6);
@@ -315,47 +307,46 @@ export const RECIPES = {
       vec3 c = scanCol0(p, vec2(0.0)), a = scanArm0(p, vec2(0.0)), r = scanCol1(p, vec2(0.0));
       g += scanSlope0(p, vec2(0.0)) + scanSlope1(p, vec2(0.0)) * 0.5 * m.x;
       vec3 zinc = mix(${C('#454d4f')}, ${C('#737b7b')}, sat(0.5 + n1(p, 3.0) * 0.6)) * toned(c, 0.8, 0.3);
-      vec3 rust = mix(${C('#3c2015')}, ${C('#84451f')}, sat(0.45 + n2(p, 9.0) * 0.8)) * toned(r, 0.8, 0.5);
-      s.col = mix(zinc, rust, m.x * 0.85);
+      vec3 rust = mix(${C('#2a1d18')}, ${C('#5e4230')}, sat(0.45 + n2(p, 9.0) * 0.8)) * toned(r, 0.8, 0.3);
+      s.mask = sat(0.35 + m.x * 0.35 + (lum(r) - 1.0) * 0.4);
+      s.col = mix(zinc, rust, m.x * 0.3);
       s.ao *= a.r;
-      s.metal = mix(0.75, 0.08, m.x);
-      s.rough = clamp(mix(0.5 + 0.1 * n1(p, 6.0), 0.86, m.x) + a.g * 0.6, 0.28, 0.97);
+      s.metal = 0.75 - 0.2 * m.x;
+      s.rough = clamp(mix(0.5 + 0.1 * n1(p, 6.0), 0.66, m.x) + a.g * 0.6, 0.28, 0.97);
       s.wear = sat(0.3 + n1(p, 7.0) * 0.3) * (1.0 - m.x * 0.6);
       s.keep = m.x;
     }`,
   },
 
   paintedSteel: {
-    size: 2.2, res: 2048, depth: 0.0035, scans: ['rusty_painted_metal', 'blue_metal_plate'],
+    size: 2.5, res: 2048, depth: 0.0035, scans: ['blue_metal_plate', 'rust_coarse_01'],
     height: /* glsl */`vec4 height(vec2 p) {
-      float f = n1(p, 4.0) * 0.55 + n2(p, 13.0) * 0.4 + n1(p, 33.0) * 0.22;
-      float chip = smoothstep(0.34, 0.37, f);
-      float blister = smoothstep(0.2, 0.34, f) * (1.0 - chip);
-      float sag = n1(p, vec2(9.0, 3.0)) * 0.05;
-      float scr = 1.0 - smoothstep(0.0, 0.016, abs(n2(p + 0.1, vec2(3.0, 7.0)) + 0.03));
+      float f = n1(p, 3.0) * 0.6 + n2(p, 13.0) * 0.3 + n1(p, 33.0) * 0.24;
+      float chip = smoothstep(0.56, 0.58, f);
+      float blister = smoothstep(0.34, 0.56, f) * (1.0 - chip);
+      float scr = (1.0 - smoothstep(0.0, 0.016, abs(n2(p + 0.1, vec2(3.0, 7.0)) + 0.03))) * step(0.0, sm(p, 3.0));
       float steel = 0.36 + n2(p, 19.0) * 0.07 + (rdg(p, 13.0) - 0.45) * 0.12;
-      float paint = 0.6 + sag + n1(p, 27.0) * 0.022 + blister * 0.13 - scr * 0.06;
+      float paint = 0.6 + n1(p, vec2(9.0, 3.0)) * 0.05 + n1(p, 37.0) * 0.03 + blister * 0.12 - scr * 0.05;
       return vec4(mix(paint, steel, chip), chip, blister, scr);
     }`,
     shade: /* glsl */`${SH} {
       // Paint stays near white: the runtime tint is the paint colour.
-      vec3 rp = scanCol0(p, vec2(0.0)), ra = scanArm0(p, vec2(0.0)), bp = scanCol1(p, vec2(0.0));
-      float bareScan = smoothstep(0.62, 0.38, lum(rp)); // dark flaked strips in the scan
-      float bare = max(m.x, bareScan);
-      g += scanSlope0(p, vec2(0.0)) * 0.8 + scanSlope1(p, vec2(0.0)) * 0.3;
-      float chalk = sat(0.5 + n1(p, 3.0) * 0.7);
-      vec3 paint = vec3(0.6 + 0.2 * chalk) * vec3(lum(toned(bp, 0.45, 0.0))) * mix(1.0, min(lum(rp), 1.25), 0.5);
-      float run = sat(n1(p, vec2(19.0, 1.0)) * 1.1 + n2(p, vec2(59.0, 3.0)) * 0.4 - 0.05);
-      paint *= 1.0 - run * 0.4 - cav * 0.4;
-      vec3 rust = mix(${C('#2c1710')}, ${C('#7d421f')}, sat(0.45 + n2(p, 15.0) * 0.9));
-      vec3 steel = mix(rust, ${C('#6c6f6e')}, sat(edge + n1(p, 9.0) * 0.7) * 0.5) * mix(1.0, sat(lum(rp) * 2.0) + 0.3, bareScan);
-      float halo = sat(m.y * 0.55 + run * m.y);
-      s.col = mix(mix(paint, rust, halo), steel, bare);
-      s.metal = bare * 0.4;
-      s.ao *= ra.r;
-      s.rough = clamp(mix(0.44 + 0.2 * chalk + 0.08 * n2(p, 7.0), 0.82, max(bare, halo)) + ra.g * 0.4, 0.25, 0.96);
-      s.wear = sat(0.3 + m.y * 0.35 + m.z * 0.3 + n1(p, 9.0) * 0.3) * (1.0 - bare);
-      s.keep = max(bare, halo);
+      vec3 bp = scanCol0(p, vec2(0.0)), ba = scanArm0(p, vec2(0.0)), rc = scanCol1(p, vec2(0.0));
+      g += scanSlope0(p, vec2(0.0)) * 0.7 + scanSlope1(p, vec2(0.0)) * 0.6 * m.x;
+      float chalk = sat(0.5 + n1(p, 3.0) * 0.5);
+      vec3 paint = vec3(0.6 + 0.16 * chalk) * vec3(clamp(lum(toned(bp, 0.5, 0.0)), 0.55, 1.35));
+      float run = sat(n1(p, vec2(19.0, 1.0)) * 1.0 + n2(p, vec2(59.0, 3.0)) * 0.4 - 0.08);
+      paint *= 1.0 - run * 0.32 - cav * 0.4;
+      vec3 rust = mix(${C('#241a16')}, ${C('#634632')}, sat(0.45 + n2(p, 15.0) * 0.8)) * toned(rc, 0.6, 0.3);
+      vec3 steel = mix(rust, ${C('#666a69')}, sat(edge + n1(p, 9.0) * 0.7) * 0.4);
+      float halo = sat(m.y * m.y * 0.6 + run * m.y * 0.6);
+      s.col = mix(mix(paint, rust, halo), steel, m.x);
+      s.metal = m.x * 0.4;
+      s.ao *= ba.r;
+      s.rough = clamp(mix(0.42 + 0.18 * chalk + 0.08 * n2(p, 7.0) + ba.g * 0.6, 0.82, max(m.x, halo)), 0.25, 0.96);
+      s.wear = sat(0.26 + m.y * 0.3 + m.z * 0.25 + n1(p, 9.0) * 0.3) * (1.0 - m.x);
+      s.keep = max(m.x, halo);
+      s.mask = sat(0.36 + n1(p, 17.0) * 0.28 + n2(p, 43.0) * 0.2 + m.y * 0.2 + cav * 0.3 + m.z * 0.1);
     }`,
   },
 
@@ -374,7 +365,7 @@ export const RECIPES = {
       vec3 c = mix(${C('#1d2022')}, ${C('#363b3d')}, sat(0.45 + n1(p, 4.0) * 0.6)) * toned(mc, 0.25, 0.05);
       c = mix(c, ${C('#2b3140')}, sat(n2(p, 2.0)) * 0.35);
       float dust = sat(n2(p, 3.0) * 0.9 + cav * 0.9 - 0.12);
-      c = mix(c, ${C('#58544b')}, dust * 0.35);
+      c = mix(c, ${C('#4c4a45')}, dust * 0.2);
       s.col = mix(c, ${C('#74797a')}, m.x * 0.45 + m.y * 0.3);
       s.metal = mix(0.62, 0.9, max(m.x, m.y)) * (1.0 - dust * 0.4);
       s.rough = clamp(0.43 + 0.13 * n1(p, 6.0) + (1.0 - lum(mc)) * 0.12 + dust * 0.26 - m.x * 0.08, 0.24, 0.85);
@@ -408,8 +399,8 @@ export const RECIPES = {
     }`,
   },
 
-  gloves: { size: 0.4, res: 1024, depth: 0.003, scans: ['brown_leather'], ...leather('#2b2621', '#4d4338', 0.62) },
-  straps: { size: 0.4, res: 1024, depth: 0.002, scans: ['brown_leather'], ...leather('#352a1f', '#664c33', 0.52) },
+  gloves: { size: 0.4, res: 1024, depth: 0.003, scans: ['brown_leather'], ...leather('#25221f', '#423c35', 0.62) },
+  straps: { size: 0.4, res: 1024, depth: 0.002, scans: ['brown_leather'], ...leather('#2e2620', '#54453a', 0.52) },
 
   rubber: {
     size: 0.4, res: 1024, depth: 0.0012, scans: ['rubberized_track'],
@@ -424,7 +415,7 @@ export const RECIPES = {
       g += scanSlope0(p, vec2(0.0)) * 0.28 * (1.0 - m.x * 0.6);
       vec3 c = mix(${C('#1b1d1e')}, ${C('#2f3233')}, sat(0.45 + n1(p, 3.0) * 0.6)) * toned(t, 0.3, 0.0);
       float dust = sat(n2(p, 2.0) * 0.8 + m.x * 0.5 + cav * 0.5 - 0.1);
-      s.col = mix(c, ${C('#5c5a52')}, dust * 0.38) * (1.0 - 0.3 * m.y);
+      s.col = mix(c, ${C('#5c5a52')}, dust * 0.2) * (1.0 - 0.3 * m.y);
       s.ao *= mix(1.0, a.r, 0.5);
       s.rough = clamp(0.62 + 0.12 * n2(p, 7.0) + a.g * 0.4 + dust * 0.2 - m.x * 0.05, 0.42, 0.96);
       s.wear = m.x * 0.5;
@@ -435,26 +426,25 @@ export const RECIPES = {
   visorGlass: {
     size: 0.4, res: 512, depth: 0.0002,
     height: /* glsl */`vec4 height(vec2 p) {
-      float s = (1.0 - smoothstep(0.0, 0.01, abs(n1(p, vec2(2.0, 4.0))))) * step(0.1, sm(p, 5.0));
-      s = max(s, (1.0 - smoothstep(0.0, 0.008, abs(n2(p, vec2(5.0, 1.0))))) * step(0.2, sm(p, 3.0)));
-      return vec4(0.6 - s * 0.3 + n1(p, 1.0) * 0.1, s, smoothstep(0.0, 0.5, n2(p, 3.0)), 0.0);
+      float s = (1.0 - smoothstep(0.0, 0.007, abs(n1(p, vec2(1.0, 2.0))))) * step(0.15, sm(p, 3.0));
+      return vec4(0.6 - s * 0.3, s, smoothstep(0.1, 0.6, n2(p, 1.0)), 0.0);
     }`,
     shade: /* glsl */`${SH} {
-      s.col = mix(${C('#2a1405')}, ${C('#5c2f0d')}, sat(0.5 + n1(p, 1.0) * 0.5));
-      s.col = mix(s.col, ${C('#6b6252')}, m.x * 0.25 + m.y * 0.06);
-      s.rough = clamp(0.07 + m.y * 0.1 + m.x * 0.2, 0.05, 0.5);
+      s.col = mix(${C('#120b06')}, ${C('#22170b')}, sat(0.5 + n1(p, 1.0) * 0.4));
+      s.col = mix(s.col, ${C('#6b6252')}, m.x * 0.2 + m.y * 0.03);
+      s.rough = clamp(0.06 + m.y * 0.06 + m.x * 0.2, 0.05, 0.5);
       s.ao = 1.0;
     }`,
   },
 
-  ceramicWhite: { size: 0.8, res: 1024, depth: 0.0024, ...ceramic('#cfcbbb', '#e9e6da', '#a9a28d', '#6f6757') },
-  ceramicCeladon: { size: 0.8, res: 1024, depth: 0.0024, ...ceramic('#86a490', '#bccdbb', '#5f8071', '#3d5449') },
+  ceramicWhite: { size: 1.2, res: 1024, depth: 0.0024, ...ceramic('#cfcbbb', '#e9e6da', '#a9a28d', '#6f6757') },
+  ceramicCeladon: { size: 1.2, res: 1024, depth: 0.0024, ...ceramic('#6f9a87', '#a4c6b5', '#5f8071', '#3d5449') },
 
   darkArmature: {
     size: 0.6, res: 1024, depth: 0.0016,
     height: /* glsl */`vec4 height(vec2 p) {
       float turn = n1(p, vec2(1.0, 60.0)) * 0.1;
-      float scale = smoothstep(0.05, 0.35, n1(p, 4.0) + 0.4 * n2(p, 12.0));
+      float scale = smoothstep(-0.25, 0.7, n1(p, 3.0) + 0.25 * n2(p, 12.0));
       float pit = smoothstep(0.2, 0.05, wo(p, 3.0).w);
       return vec4(0.55 + turn * (1.0 - scale) + scale * (0.13 + (rdg(p, 13.0) - 0.45) * 0.25) - pit * 0.2, scale, pit, 0.0);
     }`,
@@ -462,13 +452,14 @@ export const RECIPES = {
       vec3 c = mix(${C('#26262a')}, ${C('#4a494b')}, sat(0.45 + n1(p, 7.0) * 0.6 + edge * 0.5));
       // Temper colours left by the firing: straw, then blue.
       float t = sat(0.5 + n2(p, 1.0) * 0.9);
-      vec3 temper = mix(${C('#6d5230')}, ${C('#3a4460')}, smoothstep(0.35, 0.75, t));
-      c = mix(c, temper, 0.38 * (1.0 - m.x) * smoothstep(0.15, 0.4, t));
-      s.col = mix(c, ${C('#1c1a19')}, m.x * 0.7) * (1.0 - 0.4 * cav);
-      s.metal = mix(0.95, 0.4, m.x);
-      s.rough = clamp(mix(0.34 + 0.13 * n1(p, 5.0), 0.74, m.x), 0.2, 0.9);
+      vec3 temper = mix(${C('#574a37')}, ${C('#3a4254')}, smoothstep(0.35, 0.75, t));
+      c = mix(c, temper, 0.2 * smoothstep(0.15, 0.4, t));
+      s.mask = sat(0.4 + n1(p, 11.0) * 0.16 + n2(p, 31.0) * 0.14 + m.y * 0.25 + cav * 0.3);
+      s.col = mix(c, ${C('#1c1a19')}, m.x * 0.3) * (1.0 - 0.4 * cav);
+      s.metal = mix(0.95, 0.6, m.x);
+      s.rough = clamp(mix(0.36 + 0.13 * n1(p, 5.0), 0.62, m.x), 0.2, 0.9);
       s.wear = sat(0.35 + edge * 0.5 + n1(p, 6.0) * 0.25);
-      s.keep = m.x * 0.5;
+      s.keep = m.x * 0.2;
     }`,
   },
 
@@ -491,25 +482,26 @@ export const RECIPES = {
   },
 
   charredWood: {
-    size: 2, res: 1024, depth: 0.014, scans: ['dark_wooden_planks'],
+    size: 2, res: 1024, depth: 0.012, scans: ['dark_wooden_planks'],
     height: /* glsl */`vec4 height(vec2 p) {
-      // Grain runs along v, matching the turned scan. Alligator char: blocky cells split across the grain.
+      // Grain runs along v, matching the turned scan. Char checks across the grain in blocky cells of mixed size.
       vec2 q = vec2(p.x + 0.004 * n1(p, vec2(13.0, 2.0)), p.y);
-      vec4 w = texture(nB, warp(p, 7.0, 0.007) * vec2(3.0, 2.0));
-      float cell = smoothstep(0.0, 0.22, w.y), burnt = smoothstep(-0.25, 0.2, n1(p, 2.0) + 0.05);
-      float grain = n1(q, vec2(58.0, 3.0)) * 0.1 + n2(q, vec2(90.0, 4.0)) * 0.05;
-      return vec4(0.5 + mix(grain, cell * (0.2 + 0.12 * w.z) - 0.1 + grain * 0.5, burnt), burnt, cell, 0.0);
+      float a = texture(nB, warp(p, 9.0, 0.004) * vec2(7.0, 4.0)).y, b = texture(nB, warp(p, 7.0, 0.006) * vec2(4.0, 2.0) + 0.4).y;
+      float burnt = smoothstep(-0.4, 0.15, n1(p, 2.0) + 0.2 * n2(p, 7.0) + 0.12);
+      float cell = min(smoothstep(0.0, 0.3, a) * 0.5 + 0.5, smoothstep(0.0, 0.2, b));
+      float grain = n1(q, vec2(58.0, 3.0)) * 0.12 + n2(q, vec2(90.0, 4.0)) * 0.06;
+      return vec4(0.5 + grain + (cell - 0.6) * 0.18 * burnt, burnt, cell, 0.0);
     }`,
     shade: /* glsl */`${SH} {
       vec2 t = p.yx;
-      vec3 k = scanCol0(t, vec2(0.0)), a = scanArm0(t, vec2(0.0)); vec2 sg = scanSlope0(t, vec2(0.0));
-      g += sg.yx;
-      vec3 wood = mix(${C('#3a2a1d')}, ${C('#6d5338')}, sat(0.5 + n1(p, vec2(58.0, 3.0)) * 0.6)) * toned(k, 0.8, 0.4);
-      vec3 coal = mix(${C('#171616')}, ${C('#322f2e')}, sat(0.35 + n2(p, 13.0) * 0.6 + edge * 0.5)) * toned(k, 0.5, 0.0);
-      float ash = sat(edge * 0.9 + n1(p, 11.0) * 0.9 - 0.2) * m.x;
-      s.col = mix(mix(wood, coal, sat(m.x * 1.1)), ${C('#8a8781')}, ash * 0.45) * (1.0 - 0.6 * cav);
+      vec3 k = scanCol0(t, vec2(0.0)), a = scanArm0(t, vec2(0.0));
+      g += scanSlope0(t, vec2(0.0)).yx;
+      vec3 wood = mix(${C('#2b2521')}, ${C('#50463c')}, sat(0.5 + n1(p, vec2(58.0, 3.0)) * 0.6)) * toned(k, 0.8, 0.25);
+      vec3 coal = mix(${C('#151516')}, ${C('#2d2c2c')}, sat(0.35 + n2(p, 13.0) * 0.6 + edge * 0.5)) * toned(k, 0.5, 0.0);
+      float ash = sat(edge * 0.7 + n1(p, 11.0) * 0.9 - 0.25) * m.x;
+      s.col = mix(mix(wood, coal, sat(m.x * 1.1)), ${C('#75746f')}, ash * 0.35) * (1.0 - 0.6 * cav);
       s.ao *= a.r;
-      s.rough = clamp(mix(0.8 + a.g * 0.6, 0.58, m.x * m.y) + ash * 0.3 + 0.08 * n2(p, 17.0), 0.38, 0.98);
+      s.rough = clamp(mix(0.8 + a.g * 0.6, 0.6, m.x * m.y) + ash * 0.3 + 0.08 * n2(p, 17.0), 0.4, 0.98);
       s.wear = edge * 0.5;
       s.mask = m.x * (1.0 - m.y);
       s.keep = ash * 0.6;
@@ -527,7 +519,7 @@ export const RECIPES = {
     }`,
     shade: /* glsl */`${SH} {
       g += scanSlope0(p, vec2(0.0)) * 0.3;
-      vec3 c = mix(${C('#4b3f2c')}, ${C('#94825c')}, sat(0.3 + (1.0 - m.y) * 0.4 + n1(p, 4.0) * 0.4));
+      vec3 c = mix(${C('#403a2f')}, ${C('#7b7159')}, sat(0.3 + (1.0 - m.y) * 0.4 + n1(p, 4.0) * 0.4));
       s.col = c * toned(scanCol0(p, vec2(0.0)), 0.3, 0.0) * (0.35 + 0.65 * m.x) * (1.0 - 0.3 * sat(n2(p, 2.0)));
       s.rough = clamp(0.9 + 0.08 * n1(p, 5.0), 0.7, 1.0);
       s.ao = 0.3 + 0.7 * m.x;
@@ -553,11 +545,11 @@ export const RECIPES = {
 function ceramic(lo, hi, pool, line) {
   return {
     height: /* glsl */`vec4 height(vec2 p) {
-      vec4 w = texture(nB, warp(p, 5.0, 0.012) + 0.13);
-      // Only some cell borders are open breaks, so seams wander instead of forming a net.
-      float gate = smoothstep(-0.05, 0.22, sm(p, 1.0) + 0.25 * n1(p, 2.0));
-      float br = w.y * 0.057 + (1.0 - gate) * 0.05; // metres from a break
-      float seam = 1.0 - smoothstep(0.0, 0.0042, br), lip = smoothstep(0.012, 0.004, br) * (1.0 - seam);
+      // Broad shards with broken outlines. Some borders never opened, so seams wander instead of forming a net.
+      vec3 w = worley(p + 0.03 * vec2(sm(p, 1.0), sm(p + 0.5, 1.0)) + 0.012 * vec2(n1(p, 3.0), n2(p, 3.0)), 5.0, 4.0);
+      float gate = smoothstep(-0.35, -0.1, sm(p + 0.2, 1.0));
+      float br = w.y * SIZE / 5.0 * 0.5 + (1.0 - gate) * 0.03; // metres from a break
+      float seam = 1.0 - smoothstep(0.0012, 0.0052, br), lip = smoothstep(0.014, 0.005, br) * (1.0 - seam);
       float c1 = 1.0 - smoothstep(0.0, 0.045, wo(warp(p, 7.0, 0.006), 2.0).y);
       float c2 = 1.0 - smoothstep(0.0, 0.07, wo(warp(p, 9.0, 0.004), 5.0).y);
       float crk = max(c1, c2 * 0.55 * smoothstep(-0.2, 0.25, n2(p, 2.0)));
@@ -571,8 +563,8 @@ function ceramic(lo, hi, pool, line) {
       c = mix(c, ${C('#4b3a28')}, speck * 0.65);
       c = mix(c, ${C(line)}, m.x * 0.62);
       // Scorch where the break has breathed heat.
-      float near = exp(-m.y * 4.2);
-      c = mix(c, ${C('#5b4433')}, near * 0.5 * sat(0.6 + n1(p, 6.0)));
+      float near = exp(-m.y * 3.4);
+      c = mix(c, ${C('#5b4433')}, near * 0.35 * sat(0.5 + n1(p, 6.0)));
       s.col = mix(c, ${C('#2b1d14')}, m.z);
       s.rough = clamp(0.24 + 0.1 * n2(p, 5.0) + m.x * 0.1 + near * 0.18 + m.z * 0.35, 0.1, 0.9);
       s.metal = 0.0;
@@ -586,15 +578,15 @@ function ceramic(lo, hi, pool, line) {
 function leather(lo, hi, rough) {
   return {
     height: /* glsl */`vec4 height(vec2 p) {
-      float fold = 1.0 - smoothstep(0.0, 0.1, abs(n1(p, vec2(2.0, 3.0)) + 0.1 * n2(p, 7.0)));
+      float fold = smoothstep(0.1, 0.6, rdg(p, 1.0)) * sat(0.4 + sm(p, 1.0));
       float scuff = smoothstep(0.1, 0.4, n2(p, 3.0) + 0.3 * n1(p, 11.0));
-      return vec4(0.6 + n1(p, 2.0) * 0.15 - fold * 0.2, scuff, fold, 0.0);
+      return vec4(0.6 + sm(p, 1.0) * 0.2 - fold * 0.12, scuff, fold, 0.0);
     }`,
     shade: /* glsl */`${SH} {
       vec3 k = scanCol0(p, vec2(0.0)), a = scanArm0(p, vec2(0.0));
       g += scanSlope0(p, vec2(0.0)) * 0.9;
       vec3 c = mix(${C(lo)}, ${C(hi)}, sat(0.4 + n1(p, 2.0) * 0.5 + m.x * 0.35)) * toned(k, 0.6, 0.2);
-      s.col = c * (1.0 - 0.4 * m.y * 0.8 - 0.3 * cav);
+      s.col = c * (1.0 - 0.2 * m.y - 0.3 * cav);
       s.ao *= a.r;
       s.rough = clamp(${rough.toFixed(2)} + a.g * 0.8 + m.x * 0.16 - 0.1 * sat(n1(p, 1.0)), 0.32, 0.95);
       s.wear = sat(0.3 + m.x * 0.4);

@@ -3,8 +3,8 @@
  *
  * ORDER EACH FRAME
  *   sun shadow atlas -> prepass (depth, normal, motion) -> AO -> screen buffer (AO, sun shadow, depth) -> haze march
- *   -> main scene [opaque -> sky -> haze composite -> transparent] -> temporal AA -> depth of field (aiming)
- *   -> motion blur -> bloom -> meter -> grade, and out to the canvas.
+ *   -> main scene [opaque -> sky -> haze composite -> transparent] -> temporal AA -> bloom -> meter
+ *   -> depth of field (aiming) -> motion blur -> grade, and out to the canvas.
  *
  * WHAT OTHER SYSTEMS NEED TO KNOW
  * Opaque built-in materials (Standard, Physical, Lambert, Phong, Toon) need nothing. They get filtered sun shadow,
@@ -14,7 +14,11 @@
  * Alpha-tested materials work in the prepass through `alphaTest` with `map` or `alphaMap`.
  * Opaque materials that move vertices, and opaque ShaderMaterials, are left out of the prepass unless told otherwise:
  *     material.userData.cwPrepass = true      ShaderMaterial that uses the standard transforms only
- *     material.userData.cwPrepass = material  your own stand-in; write vec4(octNormal.xy, 0., 0.) to gl_FragColor
+ *     material.userData.cwPrepass = material  your own stand-in; write vec4(octNormal.xy, motion.xy) to gl_FragColor.
+ *         motion = 0.5 * (now.xy / now.w - was.xy / was.w), where was = cwPrevVP * last frame's world position and
+ *         now is this frame's clip position without jitter: gl_Position.xy + cwJitter * gl_Position.w. Declare
+ *         `uniform mat4 cwPrevVP; uniform vec2 cwJitter;`, they are filled in for you. Zero motion is acceptable
+ *         for slow things; fast ones will smear.
  *     object.userData.cwNoPrepass = true      keep out; the surface falls back to plain shadows and no AO.
  *                                             Set this when onBeforeCompile displaces vertices.
  *   Something left out is fogged as if it were the surface behind it, so prefer a stand-in for large objects.
@@ -35,7 +39,8 @@
  *   addVolume({ position:Vector3, color, intensity, radius }) -> { position, color, intensity, radius, remove() }
  *       glow in the haze around a furnace; the nearest six are drawn. It does not light surfaces.
  *   setGrade({ exposure, auto, bloom, saturation, contrast, vignette, grain, sharpen, fringe, shadowTint, highTint,
- *       lift, desaturate, fog:{ density, falloff, base, range, color }, dof, shutter }) merges into the current grade.
+ *       lift, desaturate, haze, fog:{ density, falloff, base, range, color }, dof, shutter }) merges into the current grade.
+ *       haze multiplies the fog density and eases in over a few seconds (wave rules use it).
  *       dof: null follows the camera (on when the field of view narrows below 56 degrees), or 0 to 1 to force it.
  *   prewarm(object3D) compiles an object's materials for this pipeline. Call it while loading for anything that
  *       appears later in play; it does not need to be in the scene.
@@ -59,7 +64,7 @@ const TIERS = {
 
 const GRADE = {
   exposure: 1.12, auto: 0.35, bloom: 0.055, saturation: 1.04, contrast: 1.06, vignette: 0.34, grain: 0.016,
-  sharpen: 0.16, fringe: 0.0022, desaturate: 0.7, shutter: 0.32, dof: null,
+  sharpen: 0.16, fringe: 0.0022, desaturate: 0.7, shutter: 0.32, dof: null, haze: 1,
   shadowTint: [0.86, 1.02, 1.09], highTint: [1.045, 1.0, 0.94], lift: [0.0016, 0.0026, 0.0031],
   fog: { density: 0.015, falloff: 0.12, base: 0, range: 70, color: [0.036, 0.066, 0.080] },
 };
@@ -143,7 +148,7 @@ export async function create(ctx) {
   const viewProj = new THREE.Matrix4(), invViewProj = new THREE.Matrix4(), sunView = new THREE.Vector3();
   const keepPos = new THREE.Vector3(), keepQuat = new THREE.Quaternion(), twist = new THREE.Quaternion(), euler = new THREE.Euler();
   const axis = new THREE.Vector3(), size = new THREE.Vector2();
-  let frame = 0, reset = true, flip = 0, clock = 0, aim = 0, width = 0, height = 0;
+  let frame = 0, reset = true, clock = 0, aim = 0, hazeNow = 1, width = 0, height = 0;
 
   function setSize(w, h) {
     renderer.setSize(w, h, false);
@@ -169,7 +174,7 @@ export async function create(ctx) {
     u.uVignette.value = g.vignette; u.uGrain.value = g.grain; u.uDesat.value = g.desaturate;
     u.uSat.value = g.saturation; u.uContrast.value = g.contrast; u.uExposure.value = g.exposure;
     vec(u.uShadow.value, g.shadowTint); vec(u.uHigh.value, g.highTint); vec(u.uLift.value, g.lift);
-    U.cwFog.value.set(g.fog.density, g.fog.falloff, g.fog.base, g.fog.range);
+    U.cwFog.value.set(g.fog.density * hazeNow, g.fog.falloff, g.fog.base, g.fog.range);
     col(U.cwFogCol.value, g.fog.color);
   }
   filmCurve(final.uniforms.uCurve.value);
@@ -232,6 +237,7 @@ export async function create(ctx) {
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     // Perspective divides by -z, so the picture moves opposite to the change in the matrix.
     pre.jitter.set((-2 * jx) / width, (-2 * jy) / height);
+    U.cwJitter.value.set((2 * jx) / width, (2 * jy) / height);
     taa.uniforms.uJit.value.set(jx, jy);
 
     U.cwProj.value.copy(camera.projectionMatrix);
@@ -239,6 +245,9 @@ export async function create(ctx) {
     U.cwInvView.value.copy(camera.matrixWorld);
     U.cwTime.value = ctx.time.t;
     U.cwFrame.value = frame % 64;
+    // Wave rules thicken the haze; it rolls in over a few seconds.
+    hazeNow += (THREE.MathUtils.clamp(grade.haze, 0, 6) - hazeNow) * (1 - Math.exp(-raw * 0.8));
+    U.cwFog.value.x = grade.fog.density * hazeNow;
     syncSun(sun);
     sky.sync(U.cwSunDir.value, ctx.time.t);
     sunView.copy(U.cwSunDir.value).transformDirection(camera.matrixWorldInverse);
@@ -357,12 +366,12 @@ export async function create(ctx) {
     for (const k in pulses) step(pulses[k], raw);
     const wantAim = grade.dof ?? THREE.MathUtils.clamp((56 - camera.fov) / 12, 0, 1);
     aim += (wantAim - aim) * (reset ? 1 : 1 - Math.exp(-raw * 12));
-    flip = 0;
+    let next = 0;
     if (aim > 0.02 && tier.motion) {
       timer.begin('dof');
       dof.uniforms.tSrc.value = image; dof.uniforms.tMeter.value = T.meter[cur].texture; dof.uniforms.uAmount.value = aim;
-      blit(dof, T.post[flip]);
-      image = T.post[flip].texture; flip ^= 1;
+      blit(dof, T.post[0]);
+      image = T.post[0].texture; next = 1;
       timer.end();
     }
     if (tier.motion && !reset) {
@@ -372,8 +381,8 @@ export async function create(ctx) {
       // The shutter is a share of a 60 Hz frame, so blur length does not depend on the frame rate.
       motion.uniforms.uShutter.value = grade.shutter * THREE.MathUtils.clamp(1 / 60 / Math.max(raw, 1e-3), 0.25, 2);
       motion.uniforms.uRadial.value = pulses.explosion.v * 0.10 + pulses.damage.v * 0.02;
-      blit(motion, T.post[flip]);
-      image = T.post[flip].texture;
+      blit(motion, T.post[next]);
+      image = T.post[next].texture;
       timer.end();
     }
 
@@ -431,6 +440,7 @@ export async function create(ctx) {
     scene.remove(g);
     g.traverse((o) => { o.material?.dispose?.(); o.skeleton?.dispose?.(); });
     geo.dispose();
+    timer.clear();
     reset = true;
   }
 
@@ -505,7 +515,7 @@ function filmCurve(out) {
 function createTimer(renderer, on) {
   const gl = renderer.getContext(), ext = on ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
   const ms = {};
-  if (!ext) return { ms, begin() {}, end() {}, poll() {} };
+  if (!ext) return { ms, begin() {}, end() {}, poll() {}, clear() {} };
   const free = [], live = [];
   let open = null;
   return {
@@ -527,9 +537,14 @@ function createTimer(renderer, on) {
       while (live.length && gl.getQueryParameter(live[0].query, gl.QUERY_RESULT_AVAILABLE)) {
         const { name, query } = live.shift();
         const t = gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6;
-        if (!bad) ms[name] = ms[name] === undefined ? t : ms[name] * 0.9 + t * 0.1;
+        if (!bad && name) ms[name] = ms[name] === undefined ? t : ms[name] * 0.9 + t * 0.1;
         free.push(query);
       }
+    },
+    /** Forget everything so far, including results still on their way. */
+    clear() {
+      for (const l of live) l.name = '';
+      for (const k in ms) delete ms[k];
     },
   };
 }

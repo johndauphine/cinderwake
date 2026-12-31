@@ -9,12 +9,12 @@ export const LAYER = { steel: 0, quilt: 1, rubber: 2, web: 3, hide: 4, cast: 5, 
 
 /** tile: metres covered by one repeat of the detail layer. wear: how readily edges chip to bare metal or thread. */
 export const SURF = {
-  plate: { color: 0x3a3f42, rough: 0.5, metal: 0.78, layer: LAYER.steel, tile: 0.34, wear: 0.9 },
+  plate: { color: 0x3d4245, rough: 0.52, metal: 0.72, layer: LAYER.steel, tile: 0.34, wear: 0.9 },
   plateDark: { color: 0x2b2f32, rough: 0.58, metal: 0.72, layer: LAYER.steel, tile: 0.27, wear: 0.75 },
   steel: { color: 0x8b8a86, rough: 0.36, metal: 1, layer: LAYER.turned, tile: 0.16, wear: 0.3 },
   iron: { color: 0x55555a, rough: 0.52, metal: 0.95, layer: LAYER.cast, tile: 0.2, wear: 0.6 },
-  brass: { color: 0xb0853f, rough: 0.34, metal: 1, layer: LAYER.cast, tile: 0.22, wear: 0.65, patina: 0.55 },
-  copper: { color: 0xb8683c, rough: 0.36, metal: 1, layer: LAYER.turned, tile: 0.12, wear: 0.4, patina: 0.8 },
+  brass: { color: 0x9c7a4a, rough: 0.4, metal: 1, layer: LAYER.cast, tile: 0.22, wear: 0.65, patina: 0.55 },
+  copper: { color: 0xa8654a, rough: 0.42, metal: 1, layer: LAYER.turned, tile: 0.12, wear: 0.4, patina: 0.8 },
   quilt: { color: 0x5a564a, rough: 0.9, metal: 0, layer: LAYER.quilt, tile: 0.125, wear: 0.18 },
   canvas: { color: 0x6b6450, rough: 0.88, metal: 0, layer: LAYER.canvas, tile: 0.11, wear: 0.3 },
   rubber: { color: 0x24272a, rough: 0.62, metal: 0, layer: LAYER.rubber, tile: 0.1, wear: 0.2 },
@@ -136,7 +136,7 @@ function buildLayers(N) {
       const pucker = Math.sin(run * Math.PI * 2 * 9) * sstep(0.45, 0.05, ch) * 0.035;
       return [0.18 + puff + stitch * 0.16 + w + pucker + (broad[i] - 0.5) * 0.12, 0.55 + (mid[i] - 0.5) * 0.5 - stitch * 0.2];
     });
-    write(LAYER.quilt, h, r, 7);
+    write(LAYER.quilt, h, r, 10);
   }
   // Moulded rubber: fine grain, scuffs.
   {
@@ -167,7 +167,7 @@ function buildLayers(N) {
       return [0.6 + (fine[i] - 0.5) * 0.2 + (grit[i] - 0.5) * 0.07 - pit * 0.22, 0.45 + (mid[i] - 0.5) * 0.9 + pit * 0.25];
     });
     scratches(h, N, 50, 19, 0.12);
-    write(LAYER.cast, h, r, 2.4);
+    write(LAYER.cast, h, r, 1.25);
   }
   // Machined and drawn metal: fine directional lines.
   {
@@ -254,29 +254,31 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
 
   if (vSurf.y > 0.5) {
     // Edges rub to bright metal with a thin dark halo of old oxide around the break.
-    float w = edge * 0.78 + (n3.y - 0.5) * 0.95 + (n2.x - 0.5) * 0.7 - (1.0 - ao) * 0.35;
-    float bare = smoothstep(0.42, 0.56, w) * vSurf.w * (1.0 - paint * 0.4);
+    // Handled areas go bright; most edges only dull, so wear never reads as an outline.
+    float use = smoothstep(0.42, 0.66, n1.x * 0.55 + n2.x * 0.5);
+    float w = edge * (0.42 + 0.42 * use) + (n3.y - 0.5) * 0.9 + (n2.x - 0.5) * 0.55 - (1.0 - ao) * 0.4;
+    float bare = smoothstep(0.42, 0.62, w) * vSurf.w * (1.0 - paint * 0.4) * (0.35 + 0.65 * use);
     float halo = smoothstep(0.24, 0.42, w) * vSurf.w * (1.0 - bare);
-    vec3 bright = suitAlb.r > suitAlb.b * 1.5 ? min(suitAlb * 1.75, vec3(0.95)) : vec3(0.46, 0.445, 0.42);
+    vec3 bright = suitAlb.r > suitAlb.b * 1.5 ? min(suitAlb * 1.5, vec3(0.8)) : vec3(0.33, 0.32, 0.3);
     suitAlb = mix(suitAlb, vec3(0.075, 0.05, 0.036), halo * 0.42);
     suitAlb = mix(suitAlb, bright, bare * 0.85);
     suitMetal = mix(suitMetal, 1.0, bare);
-    suitRough = mix(suitRough, 0.31 + n3.x * 0.16, bare);
+    suitRough = mix(suitRough, 0.36 + n3.x * 0.18, bare);
     // Rust bleeding down from sheltered seams.
     float rust = smoothstep(0.5, 0.78, n2.z * 0.75 + (1.0 - ao) * 0.62 - 0.1) * (1.0 - bare) * step(vMask.w, 0.01);
     suitAlb = mix(suitAlb, vec3(0.115, 0.05, 0.024) * (0.6 + n3.y), rust * 0.6);
     suitMetal = mix(suitMetal, 0.15, rust * 0.7);
     suitRough = mix(suitRough, 0.86, rust * 0.7);
     // Verdigris in the recesses of brass and copper.
-    float green = vMask.w * smoothstep(0.42, 0.72, (1.0 - ao) * 0.72 + n2.y * 0.5 + n1.y * 0.25 - edge * 0.45);
-    suitAlb = mix(suitAlb, vec3(0.085, 0.235, 0.185) * (0.7 + 0.7 * n3.x), green * 0.85);
+    float green = vMask.w * smoothstep(0.42, 0.72, (1.0 - ao) * 0.85 + n2.x * 0.42 + n1.y * 0.3 - edge * 0.45);
+    suitAlb = mix(suitAlb, vec3(0.07, 0.16, 0.135) * (0.75 + 0.5 * n3.x), green * 0.85);
     suitMetal = mix(suitMetal, 0.08, green * 0.9);
     suitRough = mix(suitRough, 0.84, green * 0.9);
   } else {
     // Cloth and rubber fade and fray where they stand proud.
     float worn = smoothstep(0.55, 0.95, hgt * 0.55 + edge * 0.5 + (n2.y - 0.4) * 0.7) * vSurf.w * 2.0;
     suitAlb = mix(suitAlb, suitAlb * 1.65 + 0.012, clamp(worn, 0.0, 1.0));
-    suitAlb *= cloth ? 0.55 + 0.62 * hgt : 0.8 + 0.3 * hgt;
+    suitAlb *= cloth ? mix(0.26, 1.12, smoothstep(0.12, 0.72, hgt)) : 0.8 + 0.3 * hgt;
     // Salt tide marks left by drying sea water.
     float tide = smoothstep(0.035, 0.0, abs(n1.y - 0.5)) * smoothstep(0.5, 0.62, n2.x);
     suitAlb = mix(suitAlb, vec3(0.34, 0.33, 0.29), tide * 0.28 * float(cloth));
@@ -346,7 +348,7 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
 /** Smoked amber glass: dark at the rim, a warm depth gradient behind it, and a sharp wet reflection. */
 export function visorMaterial() {
   const u = { uFade: { value: 1 }, uGlow: { value: 1 } };
-  const m = new THREE.MeshPhysicalMaterial({ color: 0x140a03, roughness: 0.1, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04, specularIntensity: 1, ior: 1.7 });
+  const m = new THREE.MeshPhysicalMaterial({ color: 0x1a0d04, roughness: 0.08, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04, specularIntensity: 1, ior: 1.7 });
   m.name = 'warden-visor';
   m.userData.uniforms = u;
   m.onBeforeCompile = (s) => {
@@ -361,7 +363,10 @@ export function visorMaterial() {
         float ndv = clamp(dot(normal, vd), 0.0, 1.0);
         float across = 1.0 - pow(abs(vV.x * 2.0 - 1.0), 2.6), up = vV.y + (vd.y - 0.2) * 0.35;
         float g = across * smoothstep(-0.1, 0.35, up) * smoothstep(1.15, 0.5, up) * (0.25 + 0.75 * ndv);
-        totalEmissiveRadiance += (vec3(0.62, 0.2, 0.025) * g + vec3(0.09, 0.03, 0.006)) * uGlow;`)}`;
+        // A faint filament low in the slot that falls off fast: smoked glass, not a light strip.
+        float line = exp(-pow((up - 0.42) * 7.0, 2.0)) * pow(across, 1.6);
+        float hot = exp(-pow((vV.x - 0.5 + vd.x * 0.3) * 4.2, 2.0));
+        totalEmissiveRadiance += (vec3(0.16, 0.05, 0.008) * g + vec3(0.42, 0.13, 0.018) * line * (0.18 + 0.82 * hot)) * uGlow;`)}`;
   };
   m.customProgramCacheKey = () => 'warden-visor-1';
   return m;

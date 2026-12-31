@@ -48,6 +48,10 @@ uniform vec4 mtWearP;  // worn roughness, worn metalness, geometric edge gain, s
 uniform vec4 mtMacro;  // albedo, roughness, warmth, per-block variation
 uniform vec4 mtDet;    // frequency per metre, slope, albedo, roughness
 uniform vec4 mtMisc;   // normal strength, heat, porosity, wetness
+#ifdef MT_PATINA
+  uniform vec4 mtPat;  // colour, amount
+  uniform vec4 mtPatB; // streakiness, softness, roughness, stain
+#endif
 uniform float mtRain, mtTime;
 uniform vec4 mtFlow;   // direction xy, speed, opacity
 #ifdef MT_WET
@@ -159,6 +163,22 @@ void mtSurface( inout vec4 diffuseColor ) {
   mtRough += mi.r * mtMacro.y;
   col *= 1.0 + grain * mtDet.z; mtRough += grain * mtDet.w;
 
+  #ifdef MT_PATINA
+  {
+    // Rust or verdigris. Placement comes from noise in metres, not from the tile, so it never repeats with it.
+    float run = texture2D( mtNoise, vec2( ( vMtP.x + vMtP.z ) * 0.67, vMtP.y * 0.055 ) ).r;
+    float drip = texture2D( mtNoise, vec2( ( vMtP.x + vMtP.z ) * 2.9, vMtP.y * 0.17 ) ).g;
+    float f = s.m.b + lo.g * 0.75 + lo.r * 0.35 + mi.g * 0.32 + ( run + drip * 0.5 ) * mtPatB.x + grain * 0.2 + mtPat.a - 1.0;
+    float stain = smoothstep( 0.28 - mtPatB.y, 0.5, f ), pat = smoothstep( 0.5 - mtPatB.y, 0.5 + mtPatB.y, f );
+    float deep = clamp( ( f - 0.5 ) * 0.9, 0.0, 1.0 );
+    vec3 pc = mtPat.rgb * ( 0.62 + deep * 0.75 + mi.r * 0.3 + drip * 0.35 + grain * 0.7 + ( s.m.b - 0.45 ) * 0.7 );
+    col *= mix( 1.0, 0.6, stain * mtPatB.w );
+    col = mix( col, pc, pat * 0.94 );
+    mtMetal *= 1.0 - max( pat, stain * 0.35 ); mtRough = mix( mix( mtRough, 0.66, stain * 0.6 ), mtPatB.z + grain * 0.12, pat );
+    s.m.g *= 1.0 - 0.55 * pat;
+  }
+  #endif
+
   // Wear: the baked field, bevels found from curvature, and noise, against one threshold.
   float curve = mtCurve( normalize( vNormal ), -vViewPosition );
   float bevel = smoothstep( 18.0, 95.0, curve ) * mtWearP.z;
@@ -172,6 +192,7 @@ void mtSurface( inout vec4 diffuseColor ) {
   float heat = mtMisc.y;
   #ifdef MT_SEAMS
     // Molten joint: a bright thread that widens with heat, with a dull glow bleeding into the glaze.
+    s.m.b *= smoothstep( -0.12, 0.16, lo.a + mi.a * 0.5 ); // some breaks stay closed
     float pulse = 0.88 + 0.12 * sin( mtTime * 2.3 + lo.a * 9.0 + mi.a * 5.0 );
     float core = smoothstep( 1.0 - 0.45 * heat, 1.0, s.m.b ), bleed = s.m.b * s.m.b * s.m.b;
     float t = heat * pulse * ( 0.35 + 0.75 * core );
@@ -181,10 +202,11 @@ void mtSurface( inout vec4 diffuseColor ) {
     col = mix( col, vec3( 0.36, 0.2, 0.075 ), cold * 0.8 ); mtMetal = max( mtMetal, cold * 0.8 ); mtRough = mix( mtRough, 0.36, cold );
   #endif
   #ifdef MT_SLAG
-    float swell = 0.5 + 0.5 * texture2D( mtNoise, mp * 0.21 + mtTime * vec2( 0.006, -0.011 ) ).a;
-    float melt = s.m.b + ( swell - 0.6 ) * 0.55 + ( heat - 0.7 ) * 0.6;
-    float hot = smoothstep( 0.3, 1.0, melt );
-    mtEmis = mtFire( hot * 0.95 ) * ( pow( hot, 2.2 ) * 4.5 + smoothstep( 0.1, 0.45, melt ) * 0.1 ) * smoothstep( 0.0, 0.25, heat );
+    // Slow convection opens some areas to bright melt and lets others skin over to dark crust with a few veins.
+    float swell = texture2D( mtNoise, mp * 0.23 + mtTime * vec2( 0.006, -0.011 ) ).a + 0.5 * texture2D( mtNoise, mp * 0.71 - mtTime * vec2( 0.009, 0.004 ) ).r;
+    float melt = s.m.b * 0.95 + swell * 0.6 + ( heat - 0.7 ) * 0.7 - 0.12;
+    float hot = smoothstep( 0.42, 1.15, melt );
+    mtEmis = mtFire( hot ) * ( hot * hot * 4.2 + smoothstep( 0.2, 0.6, melt ) * 0.05 ) * smoothstep( 0.0, 0.25, heat );
     col *= 1.0 - hot * 0.9; mtRough = mix( mtRough, 0.45, hot ); mtSlope *= 1.0 - hot * 0.75; mtAO = mix( mtAO, 1.0, hot );
   #endif
 
@@ -231,7 +253,7 @@ void mtSurface( inout vec4 diffuseColor ) {
     float puddle = 0.0;
     #ifdef MT_PUDDLE
       float bowl = lo.a * 0.55 + mi.r * 0.28 + ( s.m.b - 0.5 ) * 0.7 + ( 0.62 - h ) * 0.55;
-      float level = mix( 0.95, 0.02, wet );
+      float level = mix( 0.95, -0.16, wet );
       puddle = smoothstep( level - 0.05, level + 0.12, bowl ) * smoothstep( 0.93, 0.985, wn.y ) * step( 0.02, wet );
     #endif
     float soak = max( film, max( puddle, runny * 0.8 ) );

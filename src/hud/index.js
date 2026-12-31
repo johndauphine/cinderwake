@@ -42,7 +42,7 @@ export async function create(ctx) {
   const centre = el('div', 'centre', layer), reticle = createReticle(centre), dial = createDial(centre);
   const area = el('div', 'cw-safearea', layer);
   const plate = createWavePlate(area), pressure = createPressure(area);
-  const top = el('div', 'top', area), clock = createClock(top);
+  const clock = createClock(el('div', 'top', area));
 
   const alloy = el('div', 'alloy', area), av = el('div', 'v', alloy, `${glyph('ingot')}<span></span>`).lastChild, gain = el('div', 'gain', alloy);
   const toasts = el('div', 'toasts', area);
@@ -57,8 +57,9 @@ export async function create(ctx) {
     return { s, f: s.querySelector('.f') };
   });
 
-  const banner = el('div', 'banner', layer), bh = el('h2', '', banner), bi = el('i', '', banner), bp = el('p', '', banner);
-  bi.hidden = false;
+  const banner = el('div', 'banner', layer), bh = el('h2', '', banner);
+  el('i', '', banner);
+  const bp = el('p', '', banner);
 
   const prompt = el('div', 'prompt', layer), phd = el('div', 'hd', prompt), ptitle = el('span', '', phd), pcount = el('span', '', phd);
   const prow = el('div', 'row', prompt), picon = el('div', '', prow), ptext = el('div', '', prow), pname = el('b', '', ptext), pinfo = el('span', '', ptext), pcost = el('div', 'cost', prow);
@@ -96,34 +97,39 @@ export async function create(ctx) {
 
   // ---------------------------------------------------------------- menus and pausing
   const playing = () => !['menu', 'over', undefined].includes(ctx.systems.horde?.phase);
-  let wasLocked = false, shown = true;
+  let wasLocked = false, shown = true, shotT = 0;
   const freeze = (on) => { if (ctx.loop) ctx.loop.paused = on; };
   const lock = () => ctx.systems.input?.lock?.();
+  const resume = () => { menus.closeAll(); freeze(false); lock(); };
 
   const menus = createMenus(ctx, root, settings, {
-    start() { menus.closeAll(); freeze(false); lock(); markers.clear(); toasts.replaceChildren(); ctx.systems.horde.start(); },
-    resume() { menus.closeAll(); freeze(false); lock(); },
+    start() { resume(); markers.clear(); toasts.replaceChildren(); ctx.systems.horde.start(); },
+    resume,
     title() { menus.closeAll(); freeze(false); ctx.systems.horde.toMenu(); openTitle(); },
-    perk(i) { menus.closeAll(); freeze(false); lock(); ctx.systems.horde.choosePerk(i); },
+    perk(i) { resume(); ctx.systems.horde.choosePerk(i); },
   });
   function openTitle() { ctx.systems.input?.unlock?.(); shotT = 0; menus.open('title'); }
   function pause(on) {
-    if (on === (menus.open_ !== null) || (on && !playing())) return;
-    if (on) { menus.open('pause'); ctx.systems.input?.unlock?.(); freeze(true); } else { menus.closeAll(); freeze(false); lock(); }
+    if (on ? menus.open_ || !playing() : !menus.open_) return;
+    if (!on) { resume(); return; }
+    menus.open('pause');
+    ctx.systems.input?.unlock?.();
+    freeze(true);
   }
   const onLock = () => {
     const locked = document.pointerLockElement === ctx.canvas;
     // The browser swallows Escape while the pointer is locked, so losing the lock is the pause key.
-    if (wasLocked && !locked && playing() && !menus.open_) pause(true);
+    if (wasLocked && !locked) pause(true);
     wasLocked = locked;
   };
   const onCanvas = () => { if (playing() && !menus.open_ && !staged) lock(); };
-  const onBlur = () => { if (playing() && !staged && wasLocked) pause(true); };
+  const onBlur = () => { if (wasLocked && !staged) pause(true); };
   document.addEventListener('pointerlockchange', onLock);
   ctx.canvas.addEventListener('mousedown', onCanvas);
   addEventListener('blur', onBlur);
 
   // ---------------------------------------------------------------- events
+  let lowGlow = 0;
   const off = [
     events.on('hit', (p = {}) => {
       if (p.source === 'horde' || p.source === 'enemy') return;
@@ -148,18 +154,17 @@ export async function create(ctx) {
     events.on('horde:deny', () => toast({ title: 'Not enough Alloy', tone: 'bad', ms: 1600 })),
     events.on('wave:start', ({ wave, boss: b, total }) => showBanner(`Wave ${wave}`, b ? 'A Crucible Saint walks out of the kilns' : `${total} Kilnborn`)),
     events.on('wave:clear', ({ wave, pay, goal }) => showBanner(goal ? 'The foundry holds' : `Wave ${wave} held`, goal ? 'Twenty-five waves. Stay as long as you can.' : `${pay} Alloy`)),
-    events.on('perk:offer', () => { if (menus.open_ !== 'perk') { ctx.systems.input?.unlock?.(); menus.open('perk'); freeze(true); } }),
+    events.on('perk:offer', () => { if (menus.open_ !== 'perk') { menus.open('perk'); ctx.systems.input?.unlock?.(); freeze(true); } }),
     events.on('perk:taken', (p) => toast({ title: p.name, text: p.text, ms: 6000 })),
     events.on('game:over', () => { ctx.systems.input?.unlock?.(); setTimeout(() => { if (ctx.systems.horde.phase === 'over') menus.open('over'); }, 900); }),
     events.on('phase', ({ phase }) => { if (phase === 'build' && menus.open_ === 'title') menus.closeAll(); }),
   ];
 
   // ---------------------------------------------------------------- frame
-  const fwd = new THREE.Vector3(), look = new THREE.Vector3();
-  let lowGlow = 0, bossLag = 1, bossOn = false, promptRev = -1, padKeys = null, threatT = 0, shotT = 0, cost = 0, scoresOn = false;
-  const threats = [];
+  const fwd = new THREE.Vector3(), look = new THREE.Vector3(), threats = [];
+  let bossLag = 1, bossOn = false, promptRev = -1, padKeys = null, threatT = 0, cost = 0, scoresOn = false;
 
-  const cap = (k, p, pad) => `<i class="key ${pad ? 'pad' : ''}" style="font-style:normal">${pad ? p : k}</i>`;
+  const cap = (pad) => `<i class="key ${pad ? 'pad' : ''}" style="font-style:normal">${pad ? 'X' : 'E'}</i>`;
 
   function drawPrompt(h, pad) {
     const p = h?.prompt, o = p?.options[p.sel];
@@ -179,10 +184,10 @@ export async function create(ctx) {
     if (pips.children.length !== p.options.length) pips.innerHTML = '<i></i>'.repeat(p.options.length);
     [...pips.children].forEach((e, i) => setClass(e, 'on', i === p.sel));
     pips.hidden = p.options.length < 2;
-    keys.innerHTML = `<span>${cap('E', 'X', pad)}Hold to ${o.cost < 0 ? 'salvage' : o.id === 'repair' ? 'repair' : 'buy'}</span>${p.options.length > 1 ? `<span>${cap('E', 'X', pad)}Tap for the next</span>` : ''}`;
+    keys.innerHTML = `<span>${cap(pad)}Hold to ${o.cost < 0 ? 'salvage' : o.id === 'repair' ? 'repair' : 'buy'}</span>${p.options.length > 1 ? `<span>${cap(pad)}Tap for the next</span>` : ''}`;
   }
 
-  /** The nearest off-screen enemies, refreshed ten times a second; positions are read live every frame. */
+  /** The nearest enemies, refreshed ten times a second; positions are read live every frame. */
   function findThreats(dt) {
     if ((threatT -= dt) > 0) return;
     threatT = 0.1;
@@ -199,59 +204,58 @@ export async function create(ctx) {
     if (threats.length > 6) threats.length = 6;
   }
 
+  /** Marker `lift` metres above a point. With `me` it shows the distance and hides when the player is there. */
+  function mark(p, lift, kind, label, me = null, alpha = 1, edge = false) {
+    const d = me ? Math.round(Math.hypot(p.x - me.x, p.z - me.z)) : 0;
+    if (me && d < 3) return;
+    look.set(p.x, p.y + lift, p.z);
+    markers.put(look, kind, me ? (label ? `${label}, ${d} m` : `${d} m`) : label, alpha, edge);
+  }
   function drawMarkers(h, st, dt) {
+    const me = ctx.systems.player?.pos;
     markers.begin(W, H, em);
-    if (h && !h.stub && ctx.systems.player?.pos) {
-      const me = ctx.systems.player.pos;
+    if (h && !h.stub && me) {
       if (st.phase === 'build') {
-        if (h.press?.pos) mk(h.press.pos, 2.9, 'press', 'The Press', me);
-        for (const f of h.forts || []) if (f.state === 'empty' && f.pos.distanceToSquared(me) < 13 * 13) mk(f.pos, 1.1, 'objective', '', me);
+        if (h.press?.pos) mark(h.press.pos, 3.1, 'press', 'The Press', me);
+        for (const f of h.forts || []) if (f.state === 'empty' && f.pos.distanceToSquared(me) < 13 * 13) mark(f.pos, 1.1, 'objective', '', me);
       } else if (st.phase === 'combat' || st.phase === 'down') {
         findThreats(dt);
-        const few = st.remaining <= 3;
-        for (const e of threats) if (!gone(e)) mk(posOf(e), e.type === 'saint' ? 5.6 : 2.3, 'foe', '', null, 1, !few);
-        for (const f of h.forts || []) if (f.alive && f.flash > 0) f._hudT = 1.6;
-        for (const f of h.forts || []) if (f._hudT > 0) { f._hudT -= dt; mk(f.pos, 1.9, 'fort', `${Math.round((f.hp / f.maxHp) * 100)}%`, null, Math.min(1, f._hudT * 2)); }
+        // Off-screen enemies get edge markers; the last three are marked wherever they are.
+        for (const e of threats) if (!gone(e)) mark(posOf(e), e.type === 'saint' ? 5.6 : 2.3, 'foe', '', null, 1, st.remaining > 3);
+        for (const f of h.forts || []) {
+          if (f.alive && f.flash > 0) f._hudT = 1.6;
+          if (f._hudT > 0) { f._hudT -= dt; mark(f.pos, 1.9, 'fort', `${Math.round((f.hp / f.maxHp) * 100)}%`, null, Math.min(1, f._hudT * 2)); }
+        }
         const b = h.marked?.();
-        if (b && posOf(b)) mk(posOf(b), 2.4, 'brand', '');
+        if (b && posOf(b)) mark(posOf(b), 2.4, 'brand', '');
       }
     }
     markers.end();
-  }
-  function mk(p, lift, kind, label, me, alpha = 1, edge = false) {
-    look.set(p.x, p.y + lift, p.z);
-    const d = me ? Math.round(Math.hypot(p.x - me.x, p.z - me.z)) : 0;
-    if (me && d < 3) return;
-    markers.put(look, kind, me ? (label ? `${label}, ${d} m` : `${d} m`) : label, alpha, edge);
   }
 
   function update(dt) {
     const t0 = performance.now(), { horde: h, input } = ctx.systems, st = reader.read(dt);
     const live = staged || playing(), on = shown && live && menus.open_ !== 'title';
     setOpacity(layer, on ? 1 : 0);
-    if (input?.pressed?.('pause') && live && !staged) pause(true);
+    if (input?.pressed?.('pause') && !staged) pause(true);
     if (!on) return;
     const pad = !!input?.usingPad;
 
     ctx.camera.getWorldDirection(fwd);
-    const perRad = H / 2 / Math.tan((ctx.camera.fov * Math.PI) / 360), fight = st.phase !== 'over' && st.phase !== 'clear';
-    reticle.update(st, dt, perRad, em / 16, Math.atan2(fwd.x, fwd.z), fight);
+    const perRad = H / 2 / Math.tan((ctx.camera.fov * Math.PI) / 360);
+    reticle.update(st, dt, perRad, em / 16, Math.atan2(fwd.x, fwd.z), st.phase !== 'clear');
     dial.update(st, pad);
     pressure.update(st, dt);
     plate.update(st, h?.rules?.name);
     clock.update(st);
-    if (st.phase === 'build') {
-      const n = h?.next;
-      const text = `${n?.boss ? 'Crucible Saint next.' : `Wave ${st.wave} next.`} ${pad ? 'Build while you can' : 'Enter to start now'}`;
-      setText(clock.label, text);
-    }
-    if (av._t !== st.alloy) setText(av, st.alloy);
+    if (st.phase === 'build') setText(clock.label, `${h?.next?.boss ? 'Crucible Saint next.' : `Wave ${st.wave} next.`} ${pad ? 'Build while you can' : 'Enter to start now'}`);
+    setText(av, `${st.alloy}`);
     gainT = Math.max(0, gainT - dt);
 
     setText(gunName, WEAPON[st.weapon] || st.weapon);
     if (gunIcon._g !== st.weapon) { gunIcon._g = st.weapon; gunIcon.innerHTML = glyph(st.weapon); }
     setOpacity(flasks, st.flasks === null ? 0 : st.flasks ? 1 : 0.4);
-    if (st.flasks !== null) setText(fn, st.flasks);
+    if (st.flasks !== null) setText(fn, `${st.flasks}`);
 
     const b = !!st.boss;
     if (b !== bossOn) { bossOn = b; bossLag = 1; if (b && st.boss.name) setText(bossName, st.boss.name); }
@@ -268,7 +272,7 @@ export async function create(ctx) {
 
     // The rim darkens below a third of pressure; its pulse is held steady for reduced flashing.
     lowGlow = st.hp < 0.34 && st.phase !== 'down' ? (0.34 - st.hp) * 1.9 * (calm() ? 0.8 : 0.8 + 0.2 * Math.sin(ctx.time.t * 5)) : 0;
-    if (hurt._a?.playState !== 'running') { hurt._a?.cancel(); setOpacity(hurt, lowGlow); }
+    if (hurt._a?.playState !== 'running') { hurt._a?.cancel(); hurt._a = null; setOpacity(hurt, lowGlow); }
     const down = st.phase === 'down';
     setOpacity(cold, down ? 0.92 - 0.3 * st.down : 0);
     setOpacity(downed, down ? 1 : 0);
@@ -296,25 +300,28 @@ export async function create(ctx) {
   const pa = new THREE.Vector3(), pb = new THREE.Vector3();
   let titled = false;
   function lateUpdate(dt) {
-    const phase = ctx.systems.horde?.phase, want = !staged && phase === 'menu' && menus.open_ !== null;
-    const cam = ctx.camera;
+    const cam = ctx.camera, want = !staged && ctx.systems.horde?.phase === 'menu' && menus.open_ !== null;
     if (!want) {
       if (titled) { titled = false; cam.fov = settings.values.fov; cam.updateProjectionMatrix(); setOpacity(menus.cut, 0); }
       return;
     }
     titled = true;
     shotT += dt;
-    const i = Math.floor(shotT / SHOT_S) % TITLE_SHOTS.length, k = (shotT % SHOT_S) / SHOT_S, s = TITLE_SHOTS[i];
+    const k = (shotT % SHOT_S) / SHOT_S, s = TITLE_SHOTS[Math.floor(shotT / SHOT_S) % TITLE_SHOTS.length];
     pa.set(...s.a); pb.set(...s.b);
     cam.position.lerpVectors(pa, pb, k * k * (3 - 2 * k));
     cam.lookAt(look.set(...s.look));
     if (cam.fov !== s.fov) { cam.fov = s.fov; cam.updateProjectionMatrix(); }
     // Dip to black across each cut.
-    setOpacity(menus.cut, Math.max(0, 1 - Math.min(k, 1 - k) * SHOT_S / 0.7));
+    setOpacity(menus.cut, Math.max(0, 1 - (Math.min(k, 1 - k) * SHOT_S) / 0.7));
   }
 
-  const api = {
-    toast, banner: showBanner, pause, menus, settings, markers, reticle, dial, root, layer, reader,
+  settings.apply();
+  // The bench and staged frames choose their own screen.
+  if (!staged && !ctx.params.has('autostart') && !ctx.params.has('sys')) openTitle();
+
+  return {
+    toast, banner: showBanner, pause, menus, settings, markers, reticle, dial, root, reader,
     marker: (o) => markers.add(o),
     show(b) { shown = !!b; root.style.visibility = shown ? '' : 'hidden'; },
     get cost() { return cost; },
@@ -329,7 +336,4 @@ export async function create(ctx) {
       root.remove(); style.remove();
     },
   };
-  settings.apply();
-  if (!staged && !ctx.params.has('autostart') && !ctx.params.has('sys')) openTitle();
-  return api;
 }

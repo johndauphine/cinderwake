@@ -1,0 +1,39 @@
+# CINDERWAKE
+
+An original third-person cover shooter with a wave-survival horde mode, built with Three.js. Armoured salvage divers
+hold a drowned geothermal foundry against the Kilnborn, ceramic war machines with molten cores.
+
+**Status: early development.** The systems are being built and are not yet joined into a finished game.
+
+## Run it
+
+Needs Python 3 and a desktop browser with WebGL2. There is no build step. Three.js loads from a CDN, so you need to be
+online.
+
+```bash
+python tools/serve.py
+```
+
+Then open http://localhost:8123/.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `DESIGN.md` | Art direction, budgets and the interfaces between systems |
+| `src/` | One folder per system |
+| `lab.html?sys=<name>` | Test bench for a single system |
+| `tools/` | Local server, screenshot capture, texture download |
+| `assets/` | Third-party assets, each folder with a `manifest.json` of sources |
+
+## Asset credits
+
+| Asset | Author | Licence |
+| --- | --- | --- |
+| Surface textures | [Poly Haven](https://polyhaven.com) authors, listed in `assets/textures/manifest.json` | CC0 1.0 |
+| Animation clips `ual1.glb`, `ual2.glb` | [Quaternius](https://quaternius.com) | CC0 1.0 |
+| Motion capture, walking, running and crouched legs | [100STYLE dataset](https://zenodo.org/records/8127870) by Ian Mason, Sebastian Starke and Taku Komura; converted and combined with other clips | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Motion capture, all other movement | [Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox) by Microsoft; converted | MIT, text in `assets/motion/LICENSE-Rocketbox-MIT.md` |
+| `diving_suit.glb` | ["Steampunk - Styled Combat Diving Suit"](https://sketchfab.com/3d-models/steampunk-styled-combat-diving-suit-7f246e66cf9549cda7e5a870377023f9) by HighPolyDensity (Greeble3d) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+[Three.js](https://threejs.org) is used under the MIT licence.

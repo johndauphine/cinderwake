@@ -1,8 +1,8 @@
 /** Architecture of the foundry: floor, walls, terrace, channel, gates, colonnade, roof and services. */
 import * as THREE from 'three';
-import { cBeam, chamferBox, drum, extrude, fbm3, lathe, noise3, railBar, roofSheet, slab, splitPoly, tube, bendPath } from './geo.js';
+import { cBeam, chainLink, chamferBox, drum, extrude, fbm3, lathe, noise3, railBar, roofSheet, slab, splitPoly, tube, bendPath } from './geo.js';
 import { M, along } from './kit.js';
-import { IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, v3 } from './fittings.js';
+import { IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, WORN, v3 } from './fittings.js';
 import {
   BED, BREACH, BRIDGE, BUTTRESS, CHANNEL, COLUMNS, CRUCIBLE, DECK, GATES, HALF_X, HALF_Z, PROPS, RAMPS, TERRACE, WALL, onWall, railSegments,
 } from './layout.js';
@@ -84,7 +84,7 @@ export function buildShell(kit, f, props, out) {
       for (let r = 0; r < 2; r++) for (let z = z0, i = 0; z < z1 - 0.05; i++) {
         let w = rng.range(1, 1.7) * (i === 0 && r ? 0.6 : 1);
         if (z1 - z - w < 0.5) w = z1 - z;
-        f.stone(w - 0.014, 0.52, 0.62, x, BED + 0.26 + r * 0.53, z + w / 2, Math.PI / 2, { tint: [0.72, 0.82, 0.76], chip: 0.6, mat: r ? 'rubble' : 'wetConcrete' });
+        f.stone(w - 0.014, 0.52, 0.62, x, BED + 0.26 + r * 0.53, z + w / 2, Math.PI / 2, { tint: [0.72, 0.82, 0.76], chip: 0.6, joint: true, mat: r ? 'rubble' : 'wetConcrete' });
         z += w;
       }
       // Iron nosing along the quay edge.
@@ -156,7 +156,7 @@ export function buildShell(kit, f, props, out) {
           const crown = y + course * 1.75 > limit, band = Math.abs(y - y00 - (base ? 10 : 8) * course) < 0.1, plinth = r === (base ? 2 : 0) || r === (base ? 1 : -1);
           const depth = crown ? rng.range(0.6, 1) : 0.95, push = (plinth ? 0.1 : 0) + (band && !crown ? 0.14 : 0) + rng.range(-0.045, 0.035) + (rng() < 0.05 ? -0.12 : 0);
           f.stone(b - a - 0.014, course - 0.014, depth, sg * (a + b) / 2, y + course / 2, -depth / 2 + push, crown ? rng.range(-0.05, 0.05) : 0, {
-            chip: crown ? 1 : 0.42, slant: crown && rng() < 0.85, amp: 0.032, rz: crown ? rng.range(-0.05, 0.05) : 0, streak: 1.1, vary: 0.3, tint: rng() < 0.12 ? [0.82, 0.88, 0.84] : [0.97, 0.98, 1],
+            chip: crown ? 1 : 0.42, joint: !crown, slant: crown && limit > 2.2 && rng() < 0.7, amp: 0.032, rz: crown ? rng.range(-0.05, 0.05) : 0, streak: 1.1, vary: 0.3, tint: rng() < 0.12 ? [0.82, 0.88, 0.84] : [0.97, 0.98, 1],
           });
         }
       }
@@ -211,7 +211,7 @@ export function buildShell(kit, f, props, out) {
       for (let r = 0; r < 3; r++) for (let x = -len / 2, i = 0; x < len / 2 - 0.05; i++) {
         let w = rng.range(1, 1.6) * (i === 0 && r % 2 ? 0.55 : 1);
         if (len / 2 - x - w < 0.4) w = len / 2 - x;
-        f.stone(w - 0.014, 0.71, 0.6, x + w / 2, 0.355 + r * 0.72, -0.58, 0, { chip: 0.5, tint: [0.86, 0.9, 0.92] });
+        f.stone(w - 0.014, 0.71, 0.6, x + w / 2, 0.355 + r * 0.72, -0.58, 0, { chip: 0.5, joint: true, tint: [0.86, 0.9, 0.92] });
         x += w;
       }
       const n = Math.round(len / 2.9);
@@ -244,7 +244,7 @@ export function buildShell(kit, f, props, out) {
     for (const r of RAMPS) if (r.kind !== 'stone') ironRamp(r);
     // Rails: draw the sloped ones as one run each.
     const segs = railSegments(1);
-    for (const s of segs) f.handrail(s.a, s.b);
+    for (const s of segs) f.handrail(s.a, s.b, { tint: WORN });
   }
 
   function ironRamp(r) {
@@ -464,7 +464,7 @@ export function buildShell(kit, f, props, out) {
       const c = a.clone().addScaledVector(d, ((i + 0.5) * L) / n);
       kit.add('gantryGrate', chamferBox(1.12, 0.035, L / n - 0.02, 0.006), along(c, c.clone().add(d)).setPosition(c), { grime: 0 });
     }
-    f.handrail(a.clone().sub(p), a.clone().sub(p).addScaledVector(d, L * 0.72));
+    f.handrail(a.clone().sub(p), a.clone().sub(p).addScaledVector(d, L * 0.72), { tint: WORN });
     for (const t of [0.15, 0.8]) {
       const c = a.clone().addScaledVector(d, L * t);
       for (const s of [-1, 1]) { const e = c.clone().addScaledVector(p, s); f.strut(e, anchor(e), 0.06); }
@@ -521,6 +521,39 @@ export function buildShell(kit, f, props, out) {
     for (const s of [-1, 1]) out.lamps.push(f.lamp(v3(s * 5, 3.6, z - 0.02), v3(0, 0, -1)));
   }
 
+  /** Small working clutter, all below shin height and without colliders. */
+  function dressing() {
+    // Air hoses snake between the moulds.
+    for (const [pts, r, tint] of [
+      [[[2.2, 14.8], [0.6, 13.4], [1.6, 11.8], [-0.8, 10.4], [-2.6, 10.9]], 0.032, SOOT], [[[6.2, 13.6], [7.4, 12.2], [6.9, 10.2], [8.4, 8.9]], 0.032, SOOT],
+      [[[-7.6, 11], [-6.4, 9.3], [-7.4, 7.5], [-5.8, 6.2]], 0.026, [0.7, 0.4, 0.3]], [[[-17.4, 1.2], [-15.9, -0.6], [-17.6, -2.6], [-16.8, -4.4]], 0.03, SOOT],
+      [[[17.6, 7], [18.9, 5.2], [17.7, 3.4]], 0.03, SOOT], [[[3, -8.4], [1.2, -9.4], [2.4, -11.4], [0.6, -12.6]], 0.03, SOOT],
+    ]) {
+      const path = new THREE.CatmullRomCurve3(pts.map(([x, z]) => v3(x, r * 0.9, z))).getPoints(pts.length * 9);
+      kit.add('rope', tube(path, r, 7), null, { tint, grime: 0, streak: 0 });
+      const e = path[path.length - 1], d = v3().subVectors(e, path[path.length - 3]).normalize();
+      kit.add('brass', tube([e, e.clone().addScaledVector(d, 0.14)], r * 1.35, 8), null, { grime: 0 });
+    }
+    // Chain heaps, tongs, buckets, planks and dropped bar stock.
+    for (const [x, z] of [[-6.4, 13.6], [12.9, 13.4], [-12, -8.4], [4.2, -8.6], [-22.4, -3.6]]) for (let i = 0; i < 26; i++) {
+      const a = i * 0.62, q = 0.1 + i * 0.012;
+      kit.inst('link', () => chainLink(), 'blackIron', M(x + Math.cos(a) * q, 0.022 + (i % 7) * 0.012, z + Math.sin(a) * q, -a, Math.PI / 2, (i % 2) * 1.2, 1.15));
+    }
+    for (const [x, z, a] of [[1.4, 13.2, 0.7], [8, 15.2, 2.2], [-3, 9.4, 1.4], [-11.8, 6.2, 0.2], [3.4, -15.4, 1.1], [-15, -10.2, 0.4]]) kit.in(M(x, 0.02, z, a), () => {
+      for (const s of [-1, 1]) kit.add('blackIron', tube(bendPath([v3(-0.62, 0, s * 0.13), v3(0, 0.01, s * 0.03), v3(0.2, 0.01, -s * 0.09), v3(0.36, 0, -s * 0.03)], 0.08), 0.014, 6), null, { tint: RUST, grime: 0 });
+      kit.add('blackIron', drum(0.025, 0.05, 8), M(0.02, 0.015, 0), { grime: 0 });
+    });
+    for (const [x, z, lie] of [[5.7, 14.6, 0], [-2.2, 13.3, 1], [12.9, 9.7, 0], [-19, 3.7, 1], [6.3, -14.6, 0]]) kit.in(M(x, lie ? 0.14 : 0, z, x, lie ? Math.PI / 2 : 0), () => {
+      kit.add('blackIron', lathe([[0, 0], [0.12, 0], [0.13, 0.012], [0.165, 0.28], [0.178, 0.285], [0.178, 0.3], [0.158, 0.3], [0.125, 0.03], [0, 0.03]], 18, { wobble: 0.06, seed: x }), M(0, lie ? -0.14 : 0, 0), { tint: IRON });
+      kit.add('blackIron', new THREE.TorusGeometry(0.165, 0.007, 5, 16, Math.PI), M(0, lie ? 0.14 : 0.28, 0, 0, lie ? 0.3 : -1.1), {});
+    });
+    for (const [x, z, a, l] of [[-0.9, 14.4, 0.35, 2.3], [0, 14.7, 0.62, 1.7], [9.2, 13.9, 1.2, 2], [-14.8, 11.6, 0.2, 2.4], [-3.6, -14.6, 0.9, 2.2], [13.2, -15.4, 0.1, 2]]) {
+      f.box('charredWood', l, 0.045, 0.2, x, 0.026, z, { ry: a, grime: 0, c: 0.01 });
+      if (l > 2) f.box('charredWood', l * 0.7, 0.04, 0.17, x + 0.12, 0.068, z + 0.12, { ry: a + 0.3, rz: 0.012, grime: 0, c: 0.01 });
+    }
+    for (const [x, z, a] of [[3.1, 11, 0.4], [3.5, 11.2, 0.9], [-8.2, 13.4, 1.9], [11, 8.4, 2.4], [-12.2, -14.6, 0.3], [7.4, -9.4, 1]]) kit.add('blackIron', tube([v3(x, 0.024, z), v3(x + Math.cos(a) * 1.5, 0.024, z + Math.sin(a) * 1.5)], 0.02, 7), null, { tint: RUST, grime: 0 });
+  }
+
   floor(); channel();
   for (const k of ['N', 'S', 'W', 'E']) wall(k);
   breach(); terrace();
@@ -530,6 +563,7 @@ export function buildShell(kit, f, props, out) {
   props.crucible(CRUCIBLE);
   for (const p of PROPS) props.place(p);
   roof(); services();
+  dressing();
   // Loose debris field, denser along the walls and around the crucible.
   for (let i = 0; i < 150; i++) {
     const x = rng.range(-23, 19), z = rng.range(-22, 22);

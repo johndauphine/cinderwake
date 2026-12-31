@@ -62,18 +62,19 @@ export function createBallistics(ctx, arsenal) {
 
   /* ---------------------------------------------------------------- hit-stop */
 
-  const stop = { left: 0, rest: 0, before: 1, mine: 0 };
+  const stop = { on: false, left: 0, rest: 0, before: 1, mine: 0 };
   function hitStop(scale, dur) {
     const time = ctx.time;
-    if (stop.left > 0) { stop.left = Math.max(stop.left, dur); return; }
+    if (stop.on) { stop.left = Math.max(stop.left, dur); return; }
     // Leave someone else's slow motion alone, and keep a gap so automatic fire never turns to treacle.
     if (time.scale < 0.6 || stop.rest > 0) return;
-    stop.before = time.scale; stop.mine = time.scale = scale; stop.left = dur;
+    stop.before = time.scale; stop.mine = time.scale = scale; stop.left = dur; stop.on = true;
   }
   function releaseStop() {
+    if (!stop.on) return;
     // If another system has changed the scale since, the newer value wins.
-    if (stop.left > 0 && ctx.time.scale === stop.mine) ctx.time.scale = stop.before;
-    stop.left = 0; stop.rest = 0.12;
+    if (ctx.time.scale === stop.mine) ctx.time.scale = stop.before;
+    stop.on = false; stop.rest = 0.12;
   }
 
   /* ---------------------------------------------------------------- damage */
@@ -375,7 +376,7 @@ export function createBallistics(ctx, arsenal) {
     update(dt) {
       const raw = ctx.time.raw;
       stop.rest = Math.max(0, stop.rest - raw);
-      if (stop.left > 0 && (stop.left -= raw) <= 0) releaseStop();
+      if (stop.on && (stop.left -= raw) <= 0) releaseStop();
       for (const b of bolts) {
         if (b.live) {
           advance(b, b.spec.speed * dt);
@@ -389,7 +390,7 @@ export function createBallistics(ctx, arsenal) {
       }
       stepShots(dt);
     },
-    clear() { bolts.forEach(retire); shots.forEach((s) => { s.live = false; }); if (stop.left > 0) releaseStop(); },
+    clear() { bolts.forEach(retire); shots.forEach((s) => { s.live = false; }); releaseStop(); },
     get harpoons() { return bolts; },
   };
 }

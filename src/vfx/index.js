@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Effects system. Everything lives in one group; a full fight costs about a dozen draw calls.
  *
  * Contract:   muzzle({pos, dir, weapon, scale}), tracer(a, b, {weapon, width, speed}), impact(p, n, surface, scale),
@@ -6,8 +6,9 @@
  *             ember({pos, count, speed, spread})
  * Also:       coreBurst(p, {scale}), slag(p, n, size), melee({pos, dir}), ventClean({pos, dir}), footstep(p, {dry, strength}),
  *             spawn({kind, pos, dir, from}), light(p, color, peak, range, hold, decay)
- * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, steam, slag, embers, fire, drip, sluice, haze:
+ * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, steam, slag, embers, fire, drip, sluice, spray, haze:
  *             move pos/dir, toggle `on`, scale `level`, call release(). veil() for the Lantern: pos, radius, strength, hit(p).
+ * Arena:      world.emitters and world.roofAt are picked up automatically; clear() leaves those sources running.
  * Weather:    rain(amount 0..1), setCover(roof(x, z) => height | null, floor(x, z) => height)
  * Surfaces:   stone, metal, ceramic, water, wood, core. Weapons: tidebreaker, hullgate, longshore, potter, turret.
  */
@@ -40,7 +41,7 @@ export async function create(ctx) {
   const rain = new Rain(core, atlas, rng, group, scale);
   const veils = new VeilPool(core, atlas, group);
   const floorAt = (x, z) => ctx.systems.world?.heightAt?.(x, z) ?? 0;
-  const fx = createEffects({ core, debris, decals, lights, rng, floorAt, scale });
+  const fx = createEffects({ camera: ctx.camera, core, debris, decals, lights, rng, floorAt, scale });
   const emitters = new EmitterPool(fx.STREAMS, lights, scale);
 
   // Nearby permanent lights also colour the smoke. The list refreshes slowly; choosing the nearest is per frame.
@@ -146,6 +147,15 @@ export async function create(ctx) {
       const hit = cast.raycast(_v.set(x, floorAt(x, z) + 2.6, z), up, 30, 1);
       return hit ? (hit.point ? hit.point.y : 9) : null;
     } : null);
+    const KIND = { ember: 'embers' };
+    for (const s of world.emitters || []) {
+      const e = emitters.acquire(KIND[s.kind] || s.kind, s);
+      if (e) e.keep = true;
+    }
+    const haze = emitters.acquire('haze', { pos: up.clone().setY(0), radius: 26 });
+    if (haze) haze.keep = true;
+    api.rain(1);
+    rain.amount = 1;
   } else api.setCover(null);
   fx.warm();
   return api;

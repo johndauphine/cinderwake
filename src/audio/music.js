@@ -47,13 +47,13 @@ const sub = (k) => {
   // Driven hard enough to grow harmonics that small speakers can carry.
   const m = k.bus({ drive: 3.2 });
   k.tone({ f: k.vary(98, 0.04), fTo: 36.7, glide: 0.09, a: 0.002, d: 0.9, gain: 0.95, to: m });
-  k.burst({ noise: 'pink', lp: 1500, lpTo: 240, sweep: 0.05, d: 0.08, gain: 1.1, to: m });
+  k.burst({ noise: 'pink', lp: 1500, lpTo: 240, sweep: 0.05, d: 0.1, gain: 2, to: m });
 };
 const boiler = (k) => {
   const m = k.bus({ drive: 2 });
-  k.tone({ f: k.vary(168, 0.04), fTo: 82, glide: 0.06, d: 0.42, gain: 1, to: m });
-  k.modes({ mat: 'plate', f: k.vary(236, 0.05), d: 0.3, bright: 0.6, gain: 0.35, to: m });
-  k.burst({ noise: 'pink', bp: 1100, q: 0.7, a: 0.0006, d: 0.07, gain: 0.8, to: m });
+  k.tone({ f: k.vary(168, 0.04), fTo: 82, glide: 0.06, d: 0.42, gain: 0.75, to: m });
+  k.modes({ mat: 'plate', f: k.vary(236, 0.05), d: 0.34, bright: 0.72, gain: 0.8, to: m });
+  k.burst({ noise: 'pink', bp: 1100, q: 0.7, a: 0.0006, d: 0.09, gain: 1.8, to: m });
 };
 const chain = (k) => {
   k.pings({ span: 0.03, n: 4, d: 0.05, fLo: 3200, fHi: 6400, mat: 'bar', skew: 1, gain: 0.7 });

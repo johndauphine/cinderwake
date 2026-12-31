@@ -326,15 +326,15 @@ export class Assembly extends THREE.Group {
 }
 
 /**
- * Materials for the kit. Uses the shared library and adds vertex colour for wear. Cloning keeps texture references,
- * so this costs a few programs and no texture memory.
+ * Materials for the kit. Uses the shared library and adds vertex colour for wear. The copies share the library's
+ * textures, so this costs a few programs and no texture memory.
  */
 export function createPalette(ctx) {
   const lib = ctx.systems.materials, cache = new Map();
   const NAMES = {
-    iron: ['blackIron'], steel: ['steel', 'rivetPlate', 'blackIron'], copper: ['verdigrisCopper'], brass: ['brass'],
-    bronze: ['bronze', 'brass'], wood: ['wood', 'timber'], canvas: ['canvas', 'suitCanvas'], rubber: ['rubber'],
-    ceramic: ['ceramic', 'glazedCeramic'], stone: ['basaltBlock'],
+    iron: ['blackIron'], steel: ['suitPlate', { tint: '#e4e8e6', wear: 0.8 }], copper: ['verdigrisCopper'], brass: ['brass'],
+    bronze: ['brass', { tint: '#b98f62' }], wood: ['charredWood', { wear: 0.8 }], canvas: ['canvas'], rubber: ['rubber'],
+    ceramic: ['ceramicWhite'], stone: ['wetConcrete', { tint: '#8f999b' }],
   };
   const FALLBACK = {
     iron: [0x3a4043, 0.62, 0.85], steel: [0x8a9092, 0.42, 0.95], copper: [0x5f8f80, 0.66, 0.55], brass: [0xb08a46, 0.38, 0.95],
@@ -350,13 +350,11 @@ export function createPalette(ctx) {
     if (key === 'glass') {
       return new THREE.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffa24a, emissiveIntensity: 2.2, roughness: 0.15 });
     }
-    const name = known && NAMES[key]?.find((n) => known.has(n));
+    const [name, opts] = NAMES[key];
     let m;
-    if (name) {
-      const src = lib.get(name);
-      m = src.clone();
-      m.onBeforeCompile = src.onBeforeCompile;
-      m.customProgramCacheKey = src.customProgramCacheKey;
+    if (known?.has(name)) {
+      // A private copy, because the shared one must not gain vertex colours. UVs here are in metres.
+      m = lib.get(name, { ...opts, map: 'uv', unique: true });
     } else {
       const [color, roughness, metalness] = FALLBACK[key];
       m = new THREE.MeshStandardMaterial({ color, roughness, metalness });

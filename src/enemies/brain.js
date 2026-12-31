@@ -1,0 +1,482 @@
+/**
+ * Decisions and movement.
+ *
+ * Attack tokens keep a fight readable: at most three rifles, two blades and one heavy attack at a time. Whoever holds
+ * no token keeps moving, flanks or stays down. Every attack has a wind-up of at least 0.45 s before it can hurt.
+ */
+import * as THREE from 'three';
+import { clamp, damp, kick, wrap } from './motion/common.js';
+
+const TOKENS = { rifle: 3, blade: 2, heavy: 1 };
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
+const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+export function createBrain(ctx, api, slag, ground) {
+  const S = ctx.systems, rng = ctx.rng.fork(43), list = api.list;
+  const held = { rifle: new Set(), blade: new Set(), heavy: new Set() };
+  const live = (s) => s && !s.stub;
+  const nav = () => (live(S.world) ? S.world.nav : null);
+  const target = new THREE.Vector3(), targetVel = new THREE.Vector3(), before = new THREE.Vector3();
+  let paths = 0, primed = false;
+
+  const claim = (e, kind) => { if (held[kind].has(e)) return true; if (held[kind].size >= TOKENS[kind]) return false; held[kind].add(e); return true; };
+  function release(e) { for (const k in held) held[k].delete(e); }
+
+  // ---- senses ------------------------------------------------------------------------------------------------------
+
+  /** Called once per frame before anyone thinks. */
+  function begin(dt) {
+    paths = 2;
+    const p = S.player?.pos;
+    if (!p) return false;
+    if (!primed) { before.copy(p); primed = true; }
+    if (dt > 0) targetVel.lerp(_a.subVectors(p, before).divideScalar(dt).clampLength(0, 8), 1 - Math.exp(-8 * dt));
+    before.copy(p); target.copy(p);
+    return true;
+  }
+  const chestY = () => target.y + (S.player.crouched || S.player.inCover || S.player.state?.crouched ? 0.85 : 1.25);
+
+  function look(e, dt) {
+    if ((e.eyeT -= dt) <= 0) {
+      e.eyeT = 0.2 + rng() * 0.12;
+      _a.set(e.pos.x, e.pos.y + e.spec.eye, e.pos.z);
+      e.sees = live(S.physics) && S.physics.visible ? S.physics.visible(_a, target.x, chestY(), target.z) : true;
+      if (e.sees) { e.lastSeen.copy(target); e.blind = 0; }
+    }
+    if (!e.sees) e.blind += dt;
+    // Heads track a remembered place, not the player's true position through a wall.
+    const t = e.sees ? target : e.lastSeen;
+    _b.set(t.x, e.sees ? chestY() : t.y + 1.2, t.z);
+    e.look.lerp(_b, 1 - Math.exp(-7 * dt));
+  }
+
+  // ---- movement ----------------------------------------------------------------------------------------------------
+
+  function route(e, goal) {
+    const n = nav();
+    e.goal.copy(goal); e.routeT = 0.9 + rng() * 0.6; e.leg = 0;
+    if (!n?.path) { e.path = [goal.clone()]; return; }
+    const p = n.path(e.pos, goal, { radius: Math.min(e.radius, 0.9) });
+    e.path = p.length ? p : n.nearest ? [n.nearest(goal.x, goal.z, e.radius) || goal.clone()] : [goal.clone()];
+  }
+
+  /** Head for a goal at a speed; writes e.want. Returns the distance left. */
+  function go(e, goal, speed) {
+    const n = nav(), left = flat(e.pos, goal);
+    if ((flat(e.goal, goal) > 1.4 || e.routeT <= 0 || !e.path) && paths > 0) { paths--; route(e, goal); }
+    if (!e.path) { e.want.set(0, 0, 0); return left; }
+    while (e.leg < e.path.length - 1 && (flat(e.pos, e.path[e.leg]) < 0.55 || (n?.clearLine && flat(e.pos, e.path[e.leg]) < 3 && n.clearLine(e.pos.x, e.pos.z, e.path[e.leg + 1].x, e.path[e.leg + 1].z, e.radius)))) e.leg++;
+    const w = e.path[e.leg], dx = w.x - e.pos.x, dz = w.z - e.pos.z, d = Math.hypot(dx, dz) || 1;
+    // Ease into the final point so that feet have time to settle.
+    const v = speed * (e.leg === e.path.length - 1 ? clamp(d / (0.35 + speed * 0.16), 0, 1) : 1);
+    e.want.set((dx / d) * v, 0, (dz / d) * v);
+    return left;
+  }
+
+  function face(e, x, z, dt, rate = 1) {
+    const a = wrap(Math.atan2(x, z) - e.yaw), max = e.spec.turn * rate;
+    const w = clamp(a * 6, -max, max);
+    e.turn = damp(e.turn, w, 9, dt);
+    e.yaw = wrap(e.yaw + e.turn * dt);
+    return Math.abs(a);
+  }
+  const faceTarget = (e, dt, rate) => face(e, e.look.x - e.pos.x, e.look.z - e.pos.z, dt, rate);
+
+  function separate(e) {
+    for (const o of list) {
+      if (o === e || o.dead) continue;
+      const dx = e.pos.x - o.pos.x, dz = e.pos.z - o.pos.z, gap = (e.radius + o.radius) * 1.5 + 0.25, d2 = dx * dx + dz * dz;
+      if (d2 > gap * gap || d2 < 1e-6) continue;
+      const d = Math.sqrt(d2), k = ((gap - d) / gap) * 2.6 * Math.min(1.6, o.spec.mass / e.spec.mass);
+      // Mostly sideways to the way it is going, so that two in a corridor pass instead of stopping.
+      e.want.x += (dx / d) * k - (dz / d) * k * 0.35; e.want.z += (dz / d) * k + (dx / d) * k * 0.35;
+    }
+  }
+
+  function move(e, dt) {
+    const s = e.spec, a = s.accel * dt, dx = e.want.x - e.vel.x, dz = e.want.z - e.vel.z, d = Math.hypot(dx, dz), k = d > a ? a / d : 1;
+    e.vel.x += dx * k; e.vel.z += dz * k; e.vel.y = 0;
+    const speed = Math.hypot(e.want.x, e.want.z);
+    const x = e.pos.x, z = e.pos.z;
+    if (e.capsule && live(S.physics) && S.physics.moveCapsule && !e.rise) {
+      e.fall = e.capsule.grounded ? 1 : Math.min(25, e.fall + 13 * dt);
+      _a.set(e.vel.x, -e.fall, e.vel.z);
+      S.physics.moveCapsule(e.capsule, _a, dt);
+      if (e.capsule.wall && dt > 0) { e.vel.x = (e.pos.x - x) / dt; e.vel.z = (e.pos.z - z) / dt; }
+    } else {
+      e.pos.x += e.vel.x * dt; e.pos.z += e.vel.z * dt;
+      e.pos.y = e.capsule ? ground(e.pos.x, e.pos.z) : damp(e.pos.y, ground(e.pos.x, e.pos.z), 3, dt);
+    }
+    // Stuck: wants to move and is not. Try another way, then step to the nearest open ground.
+    e.stuckT = speed > 0.6 && Math.hypot(e.pos.x - x, e.pos.z - z) < speed * dt * 0.2 ? e.stuckT + dt : Math.max(0, e.stuckT - dt * 2);
+    if (e.stuckT > 0.8) {
+      e.stuckT = 0; e.path = null; e.stuckN++;
+      const free = nav()?.nearest?.(e.pos.x + rng.range(-1, 1), e.pos.z + rng.range(-1, 1), e.radius);
+      if (free && e.stuckN > 2) { e.pos.set(free.x, ground(free.x, free.z), free.z); e.stuckN = 0; } else if (free) { e.goal.set(1e3, 0, 1e3); e.sidestep = 0.5; e.side = -e.side; }
+    }
+  }
+
+  // ---- entrances ---------------------------------------------------------------------------------------------------
+
+  function enter(e, o) {
+    const s = o.spawn || o;
+    e.eyeT = rng() * 0.2; e.sees = false; e.blind = 0; e.lastSeen.copy(S.player?.pos || e.pos);
+    e.path = null; e.goal.set(1e3, 0, 1e3); e.routeT = 0; e.leg = 0; e.stuckT = 0; e.stuckN = 0; e.side = rng() < 0.5 ? -1 : 1; e.sidestep = 0;
+    e.mood = 'enter'; e.moodT = 0; e.wait = 0; e.cover = null; e.burst = 0; e.cool = 0.6 + rng() * 1.5; e.focus = 0; e.pressed = 0; e.lured = null;
+    e.guard = null; e.wards = []; e.role = rng(); e.cores = 0;
+    e.entry = null;
+    if (!s.kind) { e.mood = 'hunt'; return; }
+    const d = s.dir || _a.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
+    e.yaw = Math.atan2(d.x, d.z);
+    if (s.kind === 'gantry' && !e.spec.flies) {
+      e.rise = Math.max(3, ((o.from || s.from)?.y ?? e.pos.y + 6) - e.pos.y); e.drop = 0;
+      e.entry = { kind: 'gantry', x: e.pos.x + d.x * 2, z: e.pos.z + d.z * 2, from: e.pos.y + e.rise };
+    } else {
+      e.entry = { kind: s.kind, x: e.pos.x + d.x * 4.2, z: e.pos.z + d.z * 4.2 };
+      if (ctx.time.t - (enter[s.kind] || -9) > 1.2) S.vfx.spawn?.({ kind: s.kind, pos: e.pos, dir: d });
+      enter[s.kind] = ctx.time.t;
+    }
+  }
+
+  function arrive(e, dt) {
+    const n = e.entry;
+    e.want.set(0, 0, 0);
+    if (n.kind === 'gantry' && e.rise > 0) {
+      e.drop += 13 * dt; e.rise = Math.max(0, e.rise - e.drop * dt);
+      if (e.rise > 0) return;
+      const hard = Math.min(1.5, e.drop / 9);
+      kick(e, 8, -13 * hard); kick(e, 5, 4 * hard); e.wait = e.type === 'bellows' ? 0.9 : 0.4;
+      if (e.type === 'potter') { e.crouchW = 1.1; }
+      S.vfx.spawn?.({ kind: 'gantry', pos: e.pos, dir: _a.set(Math.sin(e.yaw), 0, Math.cos(e.yaw)), from: { y: n.from } });
+      S.audio.play?.(e.type === 'bellows' ? 'saint_slam' : 'impact_metal', { pos: e.pos, gain: 0.8 });
+      S.render.addShake?.(0.05 + 0.1 * hard, 0.25);
+      return;
+    }
+    if ((e.wait -= dt) > 0) return;
+    e.crouchW = damp(e.crouchW, 0, 6, dt);
+    const dx = n.x - e.pos.x, dz = n.z - e.pos.z, d = Math.hypot(dx, dz), v = e.spec.stroll * 1.6;
+    e.want.set((dx / d) * v, 0, (dz / d) * v);
+    face(e, dx, dz, dt);
+    e.moodT += dt;
+    if (d < 0.6 || e.moodT > 5) { e.mood = 'hunt'; e.moodT = 0; }
+  }
+
+  // ---- cover -------------------------------------------------------------------------------------------------------
+
+  /** Best free stand point that puts stone between us and the player, at a useful range. */
+  function findCover(e) {
+    const covers = live(S.world) ? S.world.covers : null;
+    if (!covers?.length) return null;
+    const flank = e.role > 0.62, bx = e.pos.x - target.x, bz = e.pos.z - target.z, bear = Math.atan2(bx, bz);
+    let best = null, score = -1e9;
+    for (const c of covers) {
+      const mx = (c.a.x + c.b.x) / 2, mz = (c.a.z + c.b.z) / 2;
+      const px = target.x - mx, pz = target.z - mz, range = Math.hypot(px, pz);
+      if (range < 5.5 || range > 24) continue;
+      const block = -(px * c.normal.x + pz * c.normal.z) / range;
+      if (block < 0.35) continue;
+      for (const t of [0.25, 0.75]) {
+        const x = c.a.x + (c.b.x - c.a.x) * t + c.normal.x * 0.62, z = c.a.z + (c.b.z - c.a.z) * t + c.normal.z * 0.62;
+        if (list.some((o) => o !== e && !o.dead && (Math.hypot(o.pos.x - x, o.pos.z - z) < 1.3 || (o.cover && Math.hypot(o.cover.x - x, o.cover.z - z) < 1.5)))) continue;
+        const walk = Math.hypot(x - e.pos.x, z - e.pos.z), turn = Math.abs(wrap(Math.atan2(x - target.x, z - target.z) - bear));
+        const s = block * 5 - walk * 0.42 - Math.abs(range - 12) * 0.35 + (flank ? Math.min(turn, 1.9) * 4 : -turn) + (c.height === 'low' ? 1.5 : 0) + rng() * 2;
+        if (s > score) { score = s; best = { x, z, y: c.a.y, high: c.height === 'high', normal: c.normal }; }
+      }
+    }
+    return best;
+  }
+
+  // ---- Potter ------------------------------------------------------------------------------------------------------
+
+  function shoot(e, dt) {
+    // Wind-up: the lance is levelled and its throat glows for half a second before the first round.
+    e.windup += dt;
+    e.flare = Math.max(e.flare, Math.min(0.55, e.windup));
+    if (e.windup < 0.5 || (e.gap -= dt) > 0) return e.burst > 0;
+    e.gap = 0.135; e.burst--;
+    e.point('gun', 0, 0.07, 0.74, _a);
+    _b.copy(e.look).addScaledVector(targetVel, (flat(_a, e.look) / 70) * 0.55);
+    // The first rounds of a burst land beside the player; staying in the open lets the aim close in.
+    e.focus = Math.min(1, e.focus + 0.045 * e.accuracy);
+    const d = _b.distanceTo(_a), wide = (1.15 - e.focus) * 0.75 * (e.burst > 3 ? 1.5 : 1);
+    _b.x += rng.range(-wide, wide); _b.y += rng.range(-wide, wide) * 0.5; _b.z += rng.range(-wide, wide);
+    _c.subVectors(_b, _a).divideScalar(d || 1);
+    if (S.weapons.enemyShot && live(S.weapons)) S.weapons.enemyShot({ from: _a, dir: _c, damage: 7 * e.damageScale, owner: e, spread: 0.012, weapon: 'potter' });
+    else S.vfx.muzzle?.({ pos: _a, dir: _c, weapon: 'potter' });
+    kick(e, 4, 9); e.flare = 0.7;
+    return e.burst > 0;
+  }
+  const ready = (e) => { e.burst = rng.int(4, 6); e.windup = 0; e.gap = 0; };
+
+  function thinkPotter(e, dt) {
+    const s = e.spec, d = flat(e.pos, target);
+    e.pressed = Math.max(0, e.pressed - dt * 0.6); e.cool -= dt;
+    if (!e.sees) e.focus = Math.max(0, e.focus - dt * 0.35);
+    switch (e.mood) {
+      case 'hunt': {
+        e.crouchW = damp(e.crouchW, 0, 7, dt); e.aimW = e.sees && d < 22 ? 0.75 : 0;
+        if ((e.moodT -= dt) <= 0) { e.moodT = 1.2 + rng(); const c = findCover(e); if (c) { e.cover = c; e.mood = 'cover'; e.settled = false; } }
+        const left = go(e, target, d > 15 ? s.speed : s.stroll * 1.3);
+        if (d < 9 || (e.sees && d < 13)) { strafe(e, d, dt); }
+        if (left > 12) face(e, e.vel.x, e.vel.z, dt); else faceTarget(e, dt);
+        if (e.sees && e.cool <= 0 && d < 26 && claim(e, 'rifle')) { ready(e); e.back = 'hunt'; e.mood = 'fire'; }
+        break;
+      }
+      case 'cover': {
+        const c = e.cover;
+        const left = go(e, _c.set(c.x, c.y, c.z), flat(e.pos, c) > 3 ? s.speed : 2.2);
+        if (left > 0.45 && !e.settled) {
+          e.crouchW = damp(e.crouchW, d < 18 ? 0.35 : 0, 6, dt); e.aimW = 0;
+          face(e, e.want.x, e.want.z, dt, 1.4);
+          if ((e.coverT = (e.coverT || 0) + dt) > 9) { e.mood = 'hunt'; e.moodT = 1; e.cover = null; e.coverT = 0; }
+          break;
+        }
+        if (!e.settled) { e.settled = true; e.coverT = 0; e.peeks = rng.int(3, 5); e.wait = 0.7 + rng() * 1.2; kick(e, 8, -3); }
+        e.want.set(0, 0, 0);
+        e.crouchW = damp(e.crouchW, c.high ? 0.25 : 1.1, 7, dt); e.aimW = damp(e.aimW, 0.25, 6, dt);
+        faceTarget(e, dt, 0.8);
+        // Exposed: the player has come round the side.
+        const open = (target.x - c.x) * c.normal.x + (target.z - c.z) * c.normal.z > 0.6;
+        if (open || d < 4.5 || e.blind > 7) { e.mood = 'hunt'; e.moodT = open ? 0 : 2.5; e.cover = null; e.role = rng(); break; }
+        if ((e.wait -= dt) > 0 || e.pressed > 1.4) break;
+        if (e.peeks <= 0) { e.role = rng() * 0.5 + 0.5; const n = findCover(e); if (n) { e.cover = n; e.settled = false; } else e.peeks = 3; break; }
+        if (claim(e, 'rifle')) { ready(e); e.peeks--; e.back = 'cover'; e.mood = 'fire'; }
+        break;
+      }
+      case 'fire': {
+        e.want.set(0, 0, 0);
+        const c = e.cover;
+        if (c?.high && e.back === 'cover') { // Lean out round the end of a tall piece.
+          const l = Math.abs(e.pos.x - c.x) + Math.abs(e.pos.z - c.z) < 0.75 ? 1.3 : 0;
+          e.want.set(-c.normal.z * e.side * l, 0, c.normal.x * e.side * l);
+        } else if (!c) strafe(e, d, dt, 0.7);
+        e.crouchW = damp(e.crouchW, c && !c.high ? 0.12 : 0, 9, dt); e.aimW = 1;
+        const off = faceTarget(e, dt, 1.2);
+        if (off > 0.9) break;
+        const more = shoot(e, dt);
+        if (!more || e.pressed > 2.2 || (e.blind > 1.2 && e.windup > 0.5)) { release(e); e.mood = e.back; e.cool = 1.1 + rng() * 1.8 / e.aggression; e.wait = 0.9 + rng() * 1.6 / e.aggression; e.moodT = 0.6; }
+        break;
+      }
+    }
+  }
+
+  /** Sidestep at a comfortable distance. */
+  function strafe(e, d, dt, k = 1) {
+    if ((e.sideT = (e.sideT || 0) - dt) <= 0) { e.sideT = 1.4 + rng() * 2; e.side = rng() < 0.5 ? -1 : 1; }
+    const dx = (target.x - e.pos.x) / d, dz = (target.z - e.pos.z) / d, r = clamp((d - 10) * 0.25, -1, 1), v = e.spec.stroll * k;
+    const x = (dx * r - dz * e.side) * v, z = (dz * r + dx * e.side) * v, n = nav();
+    if (n?.isWalkable && !n.isWalkable(e.pos.x + x * 0.6, e.pos.z + z * 0.6)) { e.side = -e.side; e.want.set(0, 0, 0); } else e.want.set(x, 0, z);
+  }
+
+  // ---- Shard -------------------------------------------------------------------------------------------------------
+
+  const hitPlayer = (e, reach, arc, dmg) => {
+    const dx = target.x - e.pos.x, dz = target.z - e.pos.z, d = Math.hypot(dx, dz);
+    if (d > reach || Math.abs(target.y - e.pos.y) > 1.6 || Math.abs(wrap(Math.atan2(dx, dz) - e.yaw)) > arc) return false;
+    S.player.damage?.(dmg * e.damageScale, e.pos.clone());
+    S.render.addShake?.(0.12, 0.2);
+    return true;
+  };
+
+  function thinkShard(e, dt) {
+    const s = e.spec, d = flat(e.pos, target), a = e.act;
+    e.cool -= dt;
+    if (a.name === 'leap') {
+      if (a.k < 0.42) { e.want.set(0, 0, 0); faceTarget(e, dt); return; }
+      if (!a.fired) {
+        a.fired = 1;
+        const v = Math.min(10.5, (d + 0.3) / 0.36), dx = target.x + targetVel.x * 0.25 - e.pos.x, dz = target.z + targetVel.z * 0.25 - e.pos.z, l = Math.hypot(dx, dz) || 1;
+        e.jump.set((dx / l) * v, 0, (dz / l) * v); e.yaw = Math.atan2(dx, dz); e.turn = 0;
+        S.audio.play?.('shard_voice', { pos: e.pos, rate: 1.25 });
+      }
+      const f = clamp((a.k - 0.42) / 0.3);
+      e.want.copy(e.jump).multiplyScalar(f < 1 ? 1 : 0); e.vel.x = e.want.x; e.vel.z = e.want.z;
+      e.pounce = Math.sin(f * Math.PI) * 0.85;
+      if (a.fired === 1 && f > 0.55 && hitPlayer(e, 1.35, 1.2, 15)) a.fired = 2;
+      if (f >= 1 && !e.touched) { e.touched = true; kick(e, 8, -4); S.vfx.footstep?.(e.pos, { strength: 1.6 }); }
+      return;
+    }
+    e.pounce = 0; e.touched = false;
+    if (a.name === 'slash') {
+      e.want.set(0, 0, 0);
+      if (a.k < 0.5) faceTarget(e, dt);
+      if (a.k > 0.54 && !a.fired) { a.fired = 1; e.want.set(Math.sin(e.yaw) * 5, 0, Math.cos(e.yaw) * 5); hitPlayer(e, 2.0, 0.95, 12); S.audio.play?.('impact_ceramic', { pos: e.pos, gain: 0.5, rate: 1.5 }); }
+      return;
+    }
+    if (e.mood === 'away') {
+      // After a strike it breaks off to one side, which gives the player a beat.
+      const l = d || 1, dx = (e.pos.x - target.x) / l, dz = (e.pos.z - target.z) / l;
+      go(e, _c.set(e.pos.x + dx * 3 - dz * e.side * 4, e.pos.y, e.pos.z + dz * 3 + dx * e.side * 4), s.speed * 0.8);
+      face(e, e.vel.x, e.vel.z, dt);
+      if ((e.moodT -= dt) <= 0) e.mood = 'hunt';
+      return;
+    }
+    const wary = d < 9 && !held.blade.has(e) && held.blade.size >= TOKENS.blade;
+    if (wary) { strafe(e, d, dt, 1.5); e.want.multiplyScalar(1.1); } else {
+      // Come in on a curve; a straight charge is easy to read and dull to watch.
+      const w = d > 6 ? Math.sin(e.time * 0.9 + e.seed * 6) * Math.min(4, d * 0.3) : 0;
+      go(e, _c.set(target.x - ((target.z - e.pos.z) / (d || 1)) * w, target.y, target.z + ((target.x - e.pos.x) / (d || 1)) * w), s.speed);
+    }
+    if (d > 4 && !wary) face(e, e.vel.x + (target.x - e.pos.x) * 0.05, e.vel.z + (target.z - e.pos.z) * 0.05, dt); else faceTarget(e, dt);
+    if (e.cool > 0 || Math.abs(target.y - e.pos.y) > 1.2) return;
+    if (d < 1.75 && claim(e, 'blade')) { e.begin('slash', 1.0, rng() < 0.5 ? -1 : 1); done(e, 0.9 + rng()); }
+    else if (d > 2.6 && d < 5.6 && e.sees && claim(e, 'blade')) { e.begin('leap', 1.25); done(e, 1.6 + rng() * 1.2); }
+  }
+  const done = (e, cool) => { e.cool = e.act.dur + cool / e.aggression; e.mood = 'away'; e.moodT = 0.7 + rng() * 0.7; e.side = rng() < 0.5 ? -1 : 1; e.freeAt = ctx.time.t + e.act.dur; };
+
+  // ---- Bellows -----------------------------------------------------------------------------------------------------
+
+  function thinkBellows(e, dt) {
+    const s = e.spec, d = flat(e.pos, target), a = e.act;
+    e.cool -= dt;
+    if (a.name === 'gout') {
+      e.want.set(0, 0, 0); faceTarget(e, dt, a.k > 0.28 ? 0.32 : 0.8);
+      const on = a.k > 0.29 && a.k < 0.9;
+      e.point('handR', 0, -0.42, 0, _a); e.dir('handR', 0, -1, 0, _b);
+      if (on && !e.gout) { e.gout = S.vfx.emitter?.('gout', { pos: _a, dir: _b, level: 1 }) || null; S.audio.play?.('bellows_gout', { pos: _a, follow: e.pos }); }
+      if (e.gout) { e.gout.pos.copy(_a); e.gout.dir.copy(_b); e.gout.on = on; if (!on) { e.gout.release(); e.gout = null; } }
+      if (on && (e.burn = (e.burn || 0) - dt) <= 0) {
+        e.burn = 0.2;
+        _c.set(target.x, chestY(), target.z).sub(_a);
+        const l = _c.length();
+        if (l < 7.2 && _c.dot(_b) / l > 0.9 && (!live(S.physics) || !S.physics.visible || S.physics.visible(_a, target.x, chestY(), target.z))) S.player.damage?.(7 * e.damageScale, e.pos.clone());
+      }
+      return;
+    }
+    if (e.gout) { e.gout.release(); e.gout = null; }
+    if (a.name === 'slam') {
+      e.want.set(0, 0, 0);
+      if (a.k < 0.42) faceTarget(e, dt);
+      if (a.k > 0.52 && !a.fired) {
+        a.fired = 1; e.point('handL', 0, -0.3, 0, _a); _a.y = ground(_a.x, _a.z) + 0.02;
+        kick(e, 8, -8); S.vfx.explosion?.(_a, { radius: 2, kind: 'debris' }); S.audio.play?.('saint_slam', { pos: _a, gain: 0.7, rate: 1.25 });
+        S.render.addShake?.(0.28 / (1 + d * 0.12), 0.4); hitPlayer(e, 3, 1.1, 30);
+      }
+      return;
+    }
+    const left = go(e, target, d > 14 ? s.speed : s.stroll * 1.25);
+    if (d < 6.2 && e.sees) e.want.multiplyScalar(0.35);
+    if (left > 9 && !e.sees) face(e, e.vel.x, e.vel.z, dt); else faceTarget(e, dt);
+    if (e.cool > 0 || Math.abs(e.lookYaw) > 0.7) return;
+    if (d < 2.7 && claim(e, 'heavy')) { e.begin('slam', 1.8); e.cool = 3.2 / e.aggression; e.freeAt = ctx.time.t + 1.8; }
+    else if (d < 6.8 && e.sees && claim(e, 'heavy')) { e.begin('gout', 3.4); e.cool = 6 / e.aggression; e.freeAt = ctx.time.t + 3.4; }
+  }
+
+  // ---- Lantern -----------------------------------------------------------------------------------------------------
+
+  const worth = { bellows: 5, potter: 3, shard: 1, saint: 7, lantern: -1 };
+  function thinkLantern(e, dt) {
+    const s = e.spec, d = flat(e.pos, target);
+    e.cool -= dt;
+    if ((e.pickT = (e.pickT || 0) - dt) <= 0) {
+      e.pickT = 1.1;
+      for (const w of e.wards) if (w.guard === e) w.guard = null;
+      e.wards = list.filter((o) => !o.dead && o !== e && worth[o.type] > 0 && (!o.guard || o.guard === e || o.guard.dead) && flat(o.pos, e.pos) < 10)
+        .sort((x, y) => worth[y.type] - worth[x.type] || flat(x.pos, e.pos) - flat(y.pos, e.pos)).slice(0, 2);
+      if (e.staggered) e.wards.length = 0;
+      for (const w of e.wards) if (w.guard !== e) { w.guard = e; S.audio.play?.('lantern_veil', { pos: w.pos }); }
+      e.friend = e.wards[0] || list.find((o) => !o.dead && worth[o.type] > 1) || null;
+    }
+    e.veil = e.wards.length ? 1 : 0;
+    if (e.friend && !e.friend.dead) {
+      const f = e.friend, l = flat(f.pos, target) || 1;
+      go(e, _c.set(f.pos.x + ((f.pos.x - target.x) / l) * 2.6, f.pos.y, f.pos.z + ((f.pos.z - target.z) / l) * 2.6), s.speed);
+    } else strafe(e, d, dt, 1.3);
+    faceTarget(e, dt);
+    // Alone, it spits a slow ember: easy to dodge, enough to stop it being ignored.
+    if (!e.wards.length && e.sees && e.cool <= 0 && d < 22 && claim(e, 'rifle')) { e.cool = 3.6; e.charge = 0.7; }
+    if (e.charge > 0) {
+      e.flare = Math.max(e.flare, 0.8 - e.charge);
+      if ((e.charge -= dt) <= 0) { e.bonePos('core', _a); slag.lob(_a, _b.copy(target), clamp(d / 11, 0.6, 1.8), { r: 0.13, dmg: 11 * e.damageScale, pool: 0, blast: 1.5 }); release(e); }
+    }
+  }
+
+  // ---- Crucible Saint ----------------------------------------------------------------------------------------------
+
+  function thinkSaint(e, dt) {
+    const s = e.spec, d = flat(e.pos, target), a = e.act, rage = 1 + (e.cores || 0) * 0.22;
+    e.cool -= dt * rage;
+    if (a.name === 'pour') {
+      e.want.set(Math.sin(e.yaw), 0, Math.cos(e.yaw)).multiplyScalar(a.k > 0.3 && a.k < 0.8 ? 0.7 : 0);
+      faceTarget(e, dt, a.k > 0.3 ? 0.55 : 1);
+      if (a.k > 0.31 && a.k < 0.82) {
+        e.point('crucible', 0, 0.3, 0.64, _a);
+        e.pourFx ||= S.vfx.emitter?.('slag', { pos: _a, level: 2.4, radius: 0.12, rate: 9 }) || null;
+        e.pourFx?.pos.copy(_a);
+        if ((e.burn = (e.burn || 0) - dt) <= 0) {
+          e.burn = 0.32; _b.set(_a.x + Math.sin(e.yaw) * 0.5 + rng.range(-0.5, 0.5), 0, _a.z + Math.cos(e.yaw) * 0.5 + rng.range(-0.5, 0.5)); _b.y = ground(_b.x, _b.z) + 0.02;
+          slag.pool(_b, 1.15, 6, 18 * e.damageScale);
+          if (!a.fired) { a.fired = 1; S.audio.play?.('saint_pour', { pos: _a }); }
+        }
+      } else if (e.pourFx) { e.pourFx.release(); e.pourFx = null; }
+      return;
+    }
+    if (e.pourFx) { e.pourFx.release(); e.pourFx = null; }
+    if (a.name === 'stamp') {
+      e.want.set(0, 0, 0);
+      if (a.k < 0.4) faceTarget(e, dt);
+      if (a.k > 0.58 && !a.fired) {
+        a.fired = 1;
+        _a.set(e.pos.x + Math.sin(e.yaw) * 2.6, 0, e.pos.z + Math.cos(e.yaw) * 2.6); _a.y = ground(_a.x, _a.z);
+        kick(e, 8, -9); S.vfx.explosion?.(_a, { radius: 4.6, kind: 'debris' }); S.vfx.spawn?.({ kind: 'gantry', pos: _a, dir: _b.set(0, 0, 1), from: { y: _a.y + 0.4 } });
+        S.audio.play?.('saint_slam', { pos: _a }); S.render.addShake?.(0.7 / (1 + d * 0.06), 0.8);
+        const r = flat(_a, target);
+        if (r < 4.4 && Math.abs(target.y - _a.y) < 1) S.player.damage?.(38 * e.damageScale * (1 - r * 0.12), e.pos.clone());
+      }
+      return;
+    }
+    if (a.name === 'lob') {
+      e.want.set(0, 0, 0); if (a.k < 0.45) faceTarget(e, dt);
+      const n = 3 + (e.cores || 0), next = 0.49 + a.fired * 0.035;
+      if (a.fired < n && a.k > next) {
+        const i = a.fired++;
+        e.point('crucible', 0, 0.4, 0.3, _a);
+        _b.copy(target).addScaledVector(targetVel, 0.7); _b.x += (i ? rng.range(-3.2, 3.2) : 0); _b.z += (i ? rng.range(-3.2, 3.2) : 0); _b.y = ground(_b.x, _b.z);
+        slag.lob(_a, _b, 1.25 + i * 0.12, { r: 0.24, dmg: 24 * e.damageScale, pool: 1.25, blast: 2.3 });
+        S.vfx.muzzle?.({ pos: _a, dir: _c.set(0, 1, 0), weapon: 'hullgate', scale: 1.2 });
+      }
+      return;
+    }
+    const left = go(e, target, s.speed * (0.8 + rage * 0.2));
+    if (d < 4.6) e.want.set(0, 0, 0);
+    faceTarget(e, dt);
+    if (e.cool > 0 || Math.abs(e.lookYaw) > 0.6 || left > 40) return;
+    const dur = 1 / Math.sqrt(rage);
+    if (d < 5.6) e.begin(rng() < 0.6 ? 'stamp' : 'pour', e.act.name === 'pour' ? 4.6 : 2.4 * Math.max(0.85, dur));
+    else if (d < 9 && rng() < 0.55) e.begin('pour', 4.6);
+    else e.begin('lob', 2.6 * Math.max(0.85, dur));
+    if (e.act.name === 'pour') e.act.dur = 4.6;
+    e.cool = e.act.dur + 1.6;
+    S.audio.play?.('saint_voice', { pos: e.look, gain: 0.8 });
+  }
+
+  const think = { potter: thinkPotter, shard: thinkShard, bellows: thinkBellows, lantern: thinkLantern, saint: thinkSaint };
+
+  return {
+    begin, enter, release, claim,
+    lure(e, fort) { if (e && !e.dead && e.type !== 'saint') e.lured = { fort, t: 5 }; },
+    /** One enemy, one frame: senses, decision, movement. */
+    step(e, dt) {
+      e.routeT -= dt;
+      if (e.mood === 'enter') arrive(e, dt);
+      else if (e.busy('stagger')) e.want.set(0, 0, 0);
+      else {
+        look(e, dt);
+        const f = e.lured;
+        if (f && ((f.t -= dt) <= 0 || !f.fort?.alive)) e.lured = null;
+        if (e.lured && !e.busy()) {
+          // The bell draws them to it; the fort system handles the damage they do there.
+          const at = f.fort.pos, r = (f.fort.radius || 1) + e.radius + 0.4;
+          const left = go(e, at, e.spec.speed * 0.8);
+          if (left < r) { e.want.set(0, 0, 0); if (e.type === 'shard') e.begin('slash', 1, -e.act.side || 1); else if (e.type === 'bellows') e.begin('slam', 1.8); }
+          face(e, at.x - e.pos.x, at.z - e.pos.z, dt); e.look.set(at.x, at.y + 0.8, at.z); e.aimW = 0; e.crouchW = 0;
+        } else think[e.type](e, dt);
+      }
+      if (e.freeAt && ctx.time.t > e.freeAt) { e.freeAt = 0; release(e); }
+      if (e.act.name !== 'leap') separate(e);
+      move(e, dt);
+      if (e.mood !== 'enter') e.rise = 0;
+      if (e.pounce) e.rise = e.pounce;
+    },
+  };
+}

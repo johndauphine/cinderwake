@@ -5,7 +5,7 @@
  */
 import { Rig } from '../pose.js';
 import { throwing, smooth } from '../kit.js';
-import { HALF, arch, oval, cuts, snapped, rod, ram, hinge, cable, thumbed } from './parts.js';
+import { HALF, oval, snapped, rod, ram, hinge, cable, thumbed } from './parts.js';
 
 export const DIM = { stand: 2.55, upper: 1.5, lower: 2.75, hipR: 0.74, hipY: 0.02, reach: 2.2 };
 /** Limb bearings from +Z, left side then right side, front to back. */
@@ -172,5 +172,3 @@ function limb(s, b, i) {
     s.use('iron').at({ r: [0, 0, HALF] }, () => s.drum(0.03, -0.17, 0.17, { segs: 14 }));
   });
 }
-
-export { arch, cuts };

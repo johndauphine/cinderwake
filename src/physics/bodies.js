@@ -10,7 +10,7 @@ import { D, segDist } from './statics.js';
 export const CAP = 300;
 const ST = CAP;                       // solver slot for anything that does not move
 const MAXM = 2600, HASH = 8192;
-const SUB = 4, MARGIN = 0.02, SLOP = 0.002, PUSH_OUT = 3;
+const SUB = 4, MARGIN = 0.02, SLOP = 0.0008, PUSH_OUT = 3;
 const SLEEP_V = 0.09, SLEEP_W = 0.35, SLEEP_T = 0.45;
 const F = 38, C = 20;                 // numbers per manifold and per contact point
 
@@ -42,7 +42,7 @@ export function createBodies(grid, THREE, gravity) {
   const MF = new Float64Array(MAXM * F), MC = new Float64Array(MAXM * 4 * C);
   let no = 0;
   const oCnt = new Int32Array(MAXM), oPt = new Float64Array(MAXM * 16), oFr = new Float64Array(MAXM * 3);
-  const hKey = new Int32Array(HASH), hVal = new Int32Array(HASH);
+  const hKey = new Int32Array(HASH).fill(-1), hVal = new Int32Array(HASH);
   const pairs = new Int32Array(MAXM * 2);
 
   // Narrowphase output: normal from A to B, then up to 8 points of (x, y, z, separation).
@@ -53,7 +53,7 @@ export function createBodies(grid, THREE, gravity) {
   const MAXHIT = 64, hits = new Float64Array(MAXHIT * 7), hitId = new Int32Array(MAXHIT), hitSurf = new Array(MAXHIT).fill('');
   let nh = 0;
   const report = { body: null, point: new THREE.Vector3(), normal: new THREE.Vector3(), speed: 0, surface: '' };
-  const stats = { active: 0, manifolds: 0, contacts: 0 };
+  const stats = { active: 0, manifolds: 0, insomnia: false };       // insomnia keeps everything awake, for timing
 
   Q[ST * 4 + 3] = 1;
 
@@ -661,7 +661,7 @@ export function createBodies(grid, THREE, gravity) {
     isleId += CAP;
     for (let k = 0; k < sorted; k++) {
       const i = order[k], p = i * 3;
-      if (!AWAKE[i] || CALM[root(i)] < SLEEP_T) continue;
+      if (!AWAKE[i] || CALM[root(i)] < SLEEP_T || stats.insomnia) continue;
       AWAKE[i] = 0;
       ISLE[i] = base + root(i);
       V[p] = V[p + 1] = V[p + 2] = W[p] = W[p + 1] = W[p + 2] = 0;

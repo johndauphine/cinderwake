@@ -20,7 +20,7 @@ const FINISH = {
   verdigrisCopper: { bare: [0.8, 0.42, 0.27], bareRough: 0.28, grain: 0.35, brush: 0.4, wear: 0.42, layers: 0, stencil: 0, ink: [0.04, 0.04, 0.03], base: { color: 0x6d6a55, metalness: 0.75, roughness: 0.55 } },
   paintedSteel: { bare: [0.42, 0.41, 0.4], bareRough: 0.32, grain: 0.22, brush: 0.5, wear: 0.33, layers: 1, stencil: 1, ink: [0.78, 0.7, 0.55], base: { color: 0x43585a, metalness: 0.05, roughness: 0.48 } },
   rubber: { bare: [0.075, 0.075, 0.072], bareRough: 0.62, grain: 0.7, brush: 0.12, wear: 0.05, layers: 0, stencil: 0, ink: [0.02, 0.02, 0.02], base: { color: 0x191b1c, metalness: 0, roughness: 0.78 } },
-  charredWood: { bare: [0.3, 0.17, 0.09], bareRough: 0.5, grain: 0.3, brush: 0.3, wear: 0.24, layers: 0, stencil: 0, ink: [0.02, 0.015, 0.01], base: { color: 0x3a2418, metalness: 0, roughness: 0.62 } },
+  charredWood: { bare: [0.15, 0.088, 0.05], bareRough: 0.5, grain: 0.3, brush: 0.3, wear: 0.24, layers: 0, stencil: 0, ink: [0.02, 0.015, 0.01], base: { color: 0x3a2418, metalness: 0, roughness: 0.62 } },
   suitPlate: { bare: [0.4, 0.39, 0.37], bareRough: 0.32, grain: 0.4, brush: 0.4, wear: 0.45, layers: 1, stencil: 1, ink: [0.72, 0.5, 0.2], base: { color: 0x34393a, metalness: 0.4, roughness: 0.52 } },
 };
 
@@ -191,7 +191,7 @@ const FRAG_HEAD = /* glsl */`
 precision highp sampler2DArray; precision highp sampler3D;
 varying vec4 vWpFx; varying vec4 vWpMark; varying vec3 vWpPos; varying vec3 vWpNrm; varying vec2 vWpUv;
 uniform sampler2DArray wpSheet; uniform sampler3D wpDensity;
-uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpA, wpB, wpPaint; uniform vec4 wpHeat;
+uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpA, wpB, wpHeat;
 float wpAo = 1.0; vec3 wpGlow = vec3(0.0);
 
 /* Furnace range only: dull red, then #ff5a14, then #ffc36b. */
@@ -229,9 +229,7 @@ const FRAG_BODY = /* glsl */`
   float hair = smoothstep(0.35, 0.9, s1.r + s2.r * 0.45) * wpA.y * (0.35 + 0.65 * n1.g);
   bare = max(bare, hair * 0.6);
 
-  /* A gun's own paint colour keeps the library's light and dark, only the hue changes. */
-  vec3 lib = mix(diffuseColor.rgb, wpPaint.rgb * (0.55 + 0.45 * dot(diffuseColor.rgb, vec3(0.333)) / 0.09), wpPaint.a);
-  vec3 col = lib * mix(0.74, 1.22, n1.r) * mix(0.84, 1.14, tone);
+  vec3 col = diffuseColor.rgb * mix(0.74, 1.22, n1.r) * mix(0.84, 1.14, tone);
   col = mix(col, col * vec3(0.55, 0.5, 0.46), smoothstep(0.52, 0.8, n2.g) * 0.55);
   col = mix(col, vec3(0.19, 0.075, 0.035), primer * 0.85);
   col = mix(col, wpBare.rgb * mix(0.72, 1.1, n2.r), bare);
@@ -296,15 +294,17 @@ reflectedLight.directSpecular *= mix(1.0, wpAo, 0.6);
 export function createFinisher(ctx) {
   const sheet = buildSheet(ctx.rng.fork(41));
 
-  /** heat is the instance's shared uniform: x heat 0..1, y pulse, z gain. paint is linear RGB for painted parts. */
+  /** heat is the instance's shared uniform: x heat 0..1, y pulse, z gain. paint is the CSS colour of painted parts. */
   function material(name, density, heat, paint) {
     const lib = ctx.systems.materials, f = FINISH[name];
-    const base = lib && !lib.stub ? lib.get(name, { use: 'prop', skinned: true }) : new THREE.MeshStandardMaterial(f.base);
+    // The library's own wear is turned down because the edge tags here know exactly where the bevels are.
+    const opts = { wear: 0.34, wetness: 0.4 };
+    if (f.layers && paint) opts.tint = paint;
+    const base = lib && !lib.stub ? lib.get(name, opts) : new THREE.MeshStandardMaterial({ ...f.base, ...(opts.tint && { color: paint }) });
     const m = base.clone();
     m.name = `weapon:${name}`;
     const uniforms = {
       wpSheet: { value: sheet }, wpDensity: { value: density.tex }, wpMin: { value: density.min }, wpSize: { value: density.size },
-      wpPaint: { value: paint && f.layers ? new THREE.Vector4(...paint, 1) : new THREE.Vector4() },
       wpInk: { value: new THREE.Vector3(...f.ink) }, wpBare: { value: new THREE.Vector4(...f.bare, f.bareRough) },
       wpA: { value: new THREE.Vector4(f.grain, f.brush, f.wear, name === 'rubber' ? 0.35 : 0.8) },
       wpB: { value: new THREE.Vector4(f.layers, f.stencil, name === 'rubber' || name === 'charredWood' ? 0 : 1, 0) }, wpHeat: heat,

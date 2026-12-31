@@ -106,7 +106,7 @@ export function createForts(ctx, host) {
     const y = spot.pos.y ?? 0;
     const f = {
       spot, pos: new THREE.Vector3(spot.pos.x, y, spot.pos.z), yaw: spot.yaw || 0, type: null, level: 0, hp: 0, maxHp: 0,
-      state: 'empty', t: 0, flash: 0, root: new THREE.Group(), base: null, head: null, collider: null, cover: null, radius: 1.1,
+      state: 'empty', t: 0, flash: 0, root: new THREE.Group(), base: null, head: null, collider: null, cover: null, open: null, radius: 1.1,
       aim: 0, tilt: 0, kick: 0, cool: 0, look: 0, target: null, swing: 0, swingV: 0, shown: -1, barrel: 0, ghost: null, job: null,
       get alive() { return f.state === 'up' || f.state === 'building'; },
       damage: (n, from) => damage(f, n, from),
@@ -155,6 +155,8 @@ export function createForts(ctx, host) {
       if (i >= 0) solid.splice(i, 1);
       f.collider = null;
     }
+    f.open?.forEach((free) => free());
+    f.open = null;
     if (f.cover) {
       const i = world.covers?.indexOf(f.cover) ?? -1;
       if (i >= 0) world.covers.splice(i, 1);
@@ -169,6 +171,14 @@ export function createForts(ctx, host) {
     };
     physics.addCollider?.(f.collider);
     solid.push(f.collider);
+    // Walkers route around the footprint: discs along the longer side.
+    if (world.nav?.block) {
+      const r = def.half[2], n = Math.max(1, Math.round(def.half[0] / 0.55));
+      f.open = Array.from({ length: n }, (_, i) => {
+        const u = n === 1 ? 0 : (i / (n - 1) - 0.5) * 2 * (def.half[0] - r);
+        return world.nav.block(f.pos.x + Math.cos(f.yaw) * u, f.pos.z - Math.sin(f.yaw) * u, r);
+      });
+    }
     if (def.cover && world.covers) {
       const c = Math.cos(f.yaw), s = Math.sin(f.yaw), w = def.half[0] - 0.1, back = -def.half[2] - 0.12;
       const p = (lx, lz) => new THREE.Vector3(f.pos.x + c * lx + s * lz, f.pos.y, f.pos.z - s * lx + c * lz);
@@ -250,7 +260,7 @@ export function createForts(ctx, host) {
     _d.subVectors(to, from);
     const len = _d.length();
     const h = S.physics.raycast?.(from, _d.divideScalar(len), len, 1);
-    return !h || h.collider?.fort || (h.distance ?? h.dist ?? h.t ?? len) > len - 0.4;
+    return !h || !!h.object?.fort || h.dist > len - 0.4;
   }
 
   const muzzle = new THREE.Vector3();

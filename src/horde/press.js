@@ -29,6 +29,7 @@ export function createPress(ctx, { palette, group }) {
     half: new THREE.Vector3(1.28, 1.2, 0.72), yaw: root.rotation.y, surface: 'metal',
   };
   S.physics.addCollider?.(collider);
+  const open = S.world.nav?.block?.(root.position.x, root.position.z, 1.05);
 
   // One stroke: slow lift, hard drop, long press, release.
   let t = 10, struck = true;
@@ -62,6 +63,7 @@ export function createPress(ctx, { palette, group }) {
     },
     dispose() {
       S.physics.removeCollider?.(collider);
+      open?.();
       base.release(); ram.release(); wheel.release();
       root.removeFromParent();
     },

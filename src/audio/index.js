@@ -19,7 +19,8 @@
  *   melee           splitter
  *   player:damage   hurt                     player:down    down, music 'down', muffled world
  *   vent:start      vent_open, vent_steam    vent:clean     stops the steam, vent_clean
- *   vent:miss       vent_scald               cover:enter    cover_slam
+ *   vent:miss       vent_scald               vent:end       fades the steam
+ *   cover:enter     cover_slam
  *   wave:start      wave_start, music 'combat' or 'boss'     wave:clear   wave_clear, music 'clear'
  *   phase           music, from the phase name               fort:built   ui_build
  *   game:over       music 'down'            down:end       if revived, the music from before the fall
@@ -56,7 +57,7 @@ export async function create(ctx) {
   const bank = {}, instruments = {};
   const fwd = new THREE.Vector3(), up = new THREE.Vector3(), eye = new THREE.Vector3();
   const rayO = new THREE.Vector3(), rayD = new THREE.Vector3();
-  let mixer = null, voices = null, score = null, wanted = null, base = null, steam = null, disposed = false;
+  let rayHit = null, mixer = null, voices = null, score = null, wanted = null, base = null, steam = null, disposed = false;
   let beforeDown = 'combat', bedOn = false, muffled = false, threat = 0, heart = 0, maxHp = 0, paused = false;
   const next = { drip: 2, creak: 6, thunder: 9, voice: 1.5 };
   const hurtAt = new WeakMap();
@@ -82,9 +83,10 @@ export async function create(ctx) {
       if (!cast) return false;
       rayO.set(ear.x, ear.y, ear.z);
       rayD.set(pos.x - ear.x, pos.y - ear.y, pos.z - ear.z).divideScalar(d);
-      const h = ctx.systems.physics.raycast(rayO, rayD, d, 1);
-      const at = h?.distance ?? (isPoint(h?.point) ? h.point.distanceTo(rayO) : null);
-      return at !== null && at < d - 0.6;
+      const h = ctx.systems.physics.raycast(rayO, rayD, d, 1, null, rayHit);
+      if (!h) return false;
+      rayHit = h;
+      return (h.dist ?? h.point.distanceTo(rayO)) < d - 0.6;
     },
   };
   const ready = (async () => {
@@ -195,6 +197,7 @@ export async function create(ctx) {
       steam = play('vent_steam', { pos, fade: 0.08 });
     },
     'vent:clean'(p) { steam?.stop(0.12); steam = null; play('vent_clean', { pos: pointOf(p) }); },
+    'vent:end'() { steam?.stop(0.5); steam = null; },
     'vent:miss': (p) => play('vent_scald', { pos: pointOf(p) }),
     'cover:enter': (p) => play('cover_slam', { pos: pointOf(p) }),
     'wave:start'(p) {

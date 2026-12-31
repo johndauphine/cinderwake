@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Sprite atlases, generated on the GPU once at load.
  *
  * Smoke, fire, dust and wisps are real volumes: each flipbook frame is baked to a small 3D density field, then
@@ -17,10 +17,11 @@ const VOL = 96;
 
 /** Sprite name -> { base layer, frame count }. Volumes first, flat shapes after. */
 export const SPRITE = {};
-const VOLUMES = [['billow', 0, 24, 3], ['billowB', 0, 24, 11], ['wisp', 1, 16, 5], ['flame', 2, 16, 7], ['jet', 3, 16, 9]];
+const VOLUMES = [['billow', 0, 24, 3], ['billowB', 0, 24, 11], ['wisp', 1, 16, 5], ['flame', 2, 16, 7], ['jet', 3, 16, 9],
+  ['dust', 4, 16, 13], ['splash', 5, 12, 17]];
 const SHAPES = [
   ['glow', 0, 1], ['spark', 1, 1], ['ember', 2, 1], ['star', 3, 4], ['side', 4, 4], ['ring', 5, 1], ['drop', 6, 2],
-  ['streak', 7, 1], ['splash', 8, 8], ['ripple', 9, 1], ['chip', 10, 4], ['sheet', 11, 2], ['slag', 12, 2], ['tracer', 13, 1],
+  ['streak', 7, 1], ['ripple', 9, 1], ['chip', 10, 4], ['sheet', 11, 2], ['slag', 12, 2], ['tracer', 13, 1],
 ];
 let layers = 0;
 for (const [name, , n] of [...VOLUMES, ...SHAPES]) { SPRITE[name] = { base: layers, count: n }; layers += n; }
@@ -60,14 +61,16 @@ uniform int uKind, uSeed;
 ${NOISE}
 float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
 
-vec2 billow(vec3 p){
+vec2 billow(vec3 p, bool dusty){
   float open = 1.0 - exp(-3.2 * uT);
-  float R = mix(0.56, 0.80, open);
+  float R = mix(0.66, 0.90, open);
   float d = length(p) - R * 0.62;
-  for (int i = 0; i < 11; i++) {
+  for (int i = 0; i < 14; i++) {
     vec3 h = hash1(i, uint(uSeed)), g = hash1(i + 40, uint(uSeed));
-    vec3 dir = normalize(h * 2.0 - 1.0 + vec3(0.001));
-    d = smin(d, length(p - dir * R * mix(0.42, 0.70, g.x)) - R * mix(0.22, 0.42, g.y), 0.10);
+    // Lobes sit on a jittered spiral, so the ball stays full from every side without looking regular.
+    float y = 1.0 - (float(i) + 0.5) / 7.0, a = float(i) * 2.39996 + float(uSeed);
+    vec3 dir = normalize(vec3(cos(a) * sqrt(1.0 - y * y), y, sin(a) * sqrt(1.0 - y * y)) + (h - 0.5) * 0.7);
+    d = smin(d, length(p - dir * R * mix(0.40, 0.66, g.x)) - R * mix(0.24, 0.42, g.y), 0.09);
   }
   // Noise drifts inward relative to the surface, which reads as the skin rolling outward.
   vec3 off = vec3(float(uSeed) * 0.137, float(uSeed) * 0.291, 0.0);
@@ -75,14 +78,18 @@ vec2 billow(vec3 p){
   vec4 n = texture(uNoise, q), m = texture(uNoise, q * 2.3 + n.rgb * 0.10 + 0.31);
   float crease = 1.0 - n.g;
   d -= (n.g - 0.46) * 0.40 + (m.g - 0.45) * 0.15 + (m.a - 0.45) * 0.055;
-  float edge = mix(0.045, 0.20, uT);
-  float rho = smoothstep(0.0, -edge, d);
+  float edge = dusty ? mix(0.40, 0.62, uT) : mix(0.045, 0.20, uT);
+  float rho = smoothstep(dusty ? 0.06 : 0.0, -edge, d);
+  // Dust is a cloud of grains, not a skin: no hard outline, uneven all the way through.
+  if (dusty) rho = pow(rho, 1.5) * (0.35 + 1.1 * n.b) * (0.6 + 0.8 * m.g);
   float frayed = texture(uNoise, p * 0.9 + off + vec3(0.0, -uT * 0.2, 0.4)).b;
   rho = clamp(rho - max(0.0, uT - 0.15) * 1.55 * smoothstep(0.72, 0.30, frayed), 0.0, 1.0);
   // Hot everywhere at first, then only deep inside and in the creases.
   float cool = uT * 2.4;
   float heat = smoothstep(-0.10 + cool * 0.1, -0.34, d - (crease - 0.5) * 0.34);
-  heat = mix(0.62 + 0.55 * crease, heat * (0.5 + crease), clamp(cool, 0.0, 1.0));
+  // Cool skin over hot creases: that contrast is what makes a fireball look dense.
+  float vein = smoothstep(0.50, 0.80, crease);
+  heat = mix(0.20 + 0.80 * vein, heat * (0.12 + 0.95 * vein), clamp(cool, 0.0, 1.0));
   return vec2(rho, heat);
 }
 
@@ -127,11 +134,31 @@ vec2 jet(vec3 p){
   return vec2(rho, 1.1 - y * 0.8);
 }
 
+/** Splash crown: a thin flared wall that climbs, splits into fingers, and sheds beads. */
+vec2 crown(vec3 p){
+  float y = p.y * 0.5 + 0.5, a = atan(p.z, p.x), r = length(p.xz);
+  vec2 c = vec2(cos(a), sin(a));
+  vec4 f = texture(uNoise, vec3(c * 0.34, uT * 0.10) + 0.13), g = texture(uNoise, vec3(c * 0.80, y * 0.35 - uT * 0.45) + 0.41);
+  vec4 b = texture(uNoise, p * 0.95 + vec3(0.0, -uT * 0.3, 0.2));
+  float rise = sin(3.14159 * min(uT * 0.86 + 0.14, 1.0));
+  float top = rise * mix(0.18, 0.92, smoothstep(0.28, 0.72, f.r));
+  float wall = mix(0.13, 0.50, sqrt(uT)) + y * y * (0.25 + 0.75 * uT) + (f.b - 0.5) * 0.16;
+  float k = clamp(y / max(top, 0.02), 0.0, 1.5);
+  float thick = mix(0.075, 0.020, min(k, 1.0)) * (1.0 - 0.5 * uT);
+  float rho = smoothstep(thick, thick * 0.2, abs(r - wall)) * smoothstep(1.05, 0.80, k);
+  rho *= mix(1.0, smoothstep(0.44, 0.60, g.g), smoothstep(0.15, 0.75, k + uT * 0.55));
+  // Beads fly ahead of the lip.
+  float shell = smoothstep(0.20, 0.0, abs(r - wall * 1.08)) * smoothstep(top * 1.7 + 0.10, top * 0.5, y) * smoothstep(0.03, 0.12, y);
+  rho = max(rho, smoothstep(0.68, 0.78, b.a) * shell * smoothstep(0.05, 0.25, uT));
+  float foam = smoothstep(0.10, 0.0, y) * smoothstep(wall + 0.10, wall - 0.10, r) * (0.3 + g.r) * 0.7;
+  return vec2(max(rho, foam) * smoothstep(1.0, 0.55, uT), 0.0);
+}
+
 void main(){
   vec3 p = vec3(vUv, uZ) * 2.0 - 1.0;
-  vec2 r = uKind == 0 ? billow(p) : uKind == 1 ? wisp(p) : uKind == 2 ? flame(p) : jet(p);
+  vec2 r = uKind == 0 ? billow(p, false) : uKind == 1 ? wisp(p) : uKind == 2 ? flame(p) : uKind == 3 ? jet(p) : uKind == 4 ? billow(p, true) : crown(p);
   vec3 w = smoothstep(vec3(1.0), vec3(0.88), abs(p));
-  if (uKind == 3) w.y = smoothstep(1.0, 0.88, p.y);
+  if (uKind == 3 || uKind == 5) w.y = smoothstep(1.0, 0.88, p.y);   // these stand on the lower edge
   o = vec4(r.x * w.x * w.y * w.z, clamp(r.y * 0.5, 0.0, 1.0), 0.0, 1.0);
 }`;
 
@@ -239,9 +266,9 @@ void main(){
     vec2 c = vec2(cos(th), sin(th));
     vec4 n = N(vec3(c * 0.6, r * 0.5 + 0.1));
     float edge = 0.86 + (n.r - 0.5) * 0.07;
-    float ring = smoothstep(edge + 0.02, edge, r) * smoothstep(edge - 0.30, edge, r);
-    ring *= ring * smoothstep(0.25, 0.65, N(vec3(c * 1.1, 0.7)).g + 0.25);
-    float a = ring * (0.5 + n.g);
+    float lead = smoothstep(edge + 0.05, edge, r) * smoothstep(edge - 0.07, edge, r), tail = smoothstep(edge, edge - 0.05, r) * smoothstep(edge - 0.42, edge, r);
+    float gaps = smoothstep(0.36, 0.62, N(vec3(c * 0.8, 0.7)).g * 0.6 + N(vec3(p * 0.7, 0.3)).r * 0.5);
+    float ring = lead * 0.6 * gaps, a = (lead * 0.55 + tail * tail * 0.35 * N(vec3(p * 1.1, 0.5)).g) * gaps;
     oA = vec4(0.8); oB = vec4(0.8, 0.9, ring, clamp(a, 0.0, 1.0));
   } else if (uKind == 6) {
     // Droplet: lens-like, bright rim opposite the light, small glint.
@@ -259,35 +286,12 @@ void main(){
     float w = 0.5 * smoothstep(0.0, 0.25, y) * smoothstep(1.0, 0.8, y);
     float a = exp(-pow(p.x / max(w, 1e-3), 2.0) * 2.5) * (0.6 + 0.6 * N(vec3(0.2, y * 0.8, 0.6)).r);
     oA = vec4(0.7); oB = vec4(0.5, 1.0, 0.0, clamp(a * win, 0.0, 1.0));
-  } else if (uKind == 8) {
-    // Splash crown: a thin wall that rises, tilts out and breaks into beads.
-    float t = uT, y = p.y * 0.5 + 0.5;
-    float rise = sin(3.14159 * min(t * 0.92 + 0.10, 1.0));
-    float rad = mix(0.16, 0.62, sqrt(t));
-    float a = 0.0, bright = 0.0;
-    for (int i = 0; i < 11; i++) {
-      vec3 h = hash1(i, 71u), g = hash1(i, 72u);
-      float an = (float(i) + h.x * 0.8) / 11.0 * 6.2831853;
-      float cx = cos(an), lean = 1.0 + 0.5 * t;
-      vec2 foot = vec2(cx * rad * 0.62, 0.05 + 0.05 * (1.0 - sin(an)));
-      vec2 tip = vec2(cx * rad * lean, foot.y + rise * mix(0.35, 0.85, h.y));
-      vec2 q = vec2(p.x, y), ab = tip - foot;
-      float k = clamp(dot(q - foot, ab) / dot(ab, ab), 0.0, 1.0);
-      float thick = mix(0.050, 0.012, k) * (1.0 - t * 0.7);
-      a = max(a, smoothstep(thick, thick * 0.35, length((q - foot - ab * k) * vec2(1.0, 1.0))) * (1.0 - t));
-      vec2 bead = tip + vec2(cx * 0.12 * t, 0.10 * rise * g.x + 0.02);
-      float br = mix(0.016, 0.034, g.y) * (1.0 - 0.4 * t);
-      float b = smoothstep(br, br * 0.4, length(q - bead));
-      a = max(a, b); bright = max(bright, b);
-    }
-    float skirt = smoothstep(0.045, 0.0, abs(length(vec2(p.x, (y - 0.07) * 3.2)) - rad * 0.95)) * (1.0 - t);
-    a = max(a, skirt * 0.55);
-    oA = vec4(0.55, 0.55, 0.9, 0.25) * (0.7 + bright); oB = vec4(0.45, 1.0, 0.0, clamp(a * win, 0.0, 1.0));
   } else if (uKind == 9) {
     float w = N(vec3(vec2(cos(th), sin(th)) * 0.3, 0.2)).r;
-    float e = smoothstep(0.10, 0.0, abs(r - 0.80 - (w - 0.5) * 0.06)) + 0.45 * smoothstep(0.07, 0.0, abs(r - 0.52));
+    float e = smoothstep(0.055, 0.0, abs(r - 0.80 - (w - 0.5) * 0.10)) + 0.35 * smoothstep(0.05, 0.0, abs(r - 0.56 - (w - 0.5) * 0.12));
     vec2 d = p / max(r, 1e-3);
-    oA = vec4(max(d.x, 0.0), max(-d.x, 0.0), max(d.y, 0.0), max(-d.y, 0.0)); oB = vec4(0.5, 0.6, 0.0, clamp(e, 0.0, 1.0) * win * 0.8);
+    e *= 0.25 + 1.1 * smoothstep(0.30, 0.66, N(vec3(p * 0.45, 0.6)).r);
+    oA = vec4(max(d.x, 0.0), max(-d.x, 0.0), max(d.y, 0.0), max(-d.y, 0.0)); oB = vec4(0.5, 0.6, 0.0, clamp(e, 0.0, 1.0) * win * 0.55);
   } else if (uKind == 10) {
     // Chip: flat facets cut by random planes.
     float d = -1.0; vec3 nn = vec3(0.0, 0.0, 1.0); float h = 0.55;
@@ -348,11 +352,11 @@ vec3 field(vec2 p){
   if (uKind == 0 || uKind == 7) {
     // Spalled pit: steep inner hole, broken conchoidal bowl, pale fresh rock, faint dust halo.
     float k = uKind == 0 ? 1.0 : 1.35;
-    float bowlR = (0.40 + lobe * 0.75 + (n.g - 0.5) * 0.28) * k;
+    float bowlR = (0.40 + lobe * 0.24 + (n.g - 0.5) * 0.34 + (m.g - 0.5) * 0.10) * k;
     float bowl = smoothstep(bowlR, bowlR * 0.35, r), hole = smoothstep(0.15, 0.06, r + (m.r - 0.5) * 0.08);
     float h = -bowl * (0.55 + 0.4 * m.g) - hole * 0.5;
     float fresh = mix(1.30, 1.65, m.g) * mix(1.0, 0.22, hole) * mix(1.0, 0.72, smoothstep(bowlR * 0.65, 0.0, r));
-    float dust = smoothstep(0.95, 0.35, r + lobe * 0.5) * (0.4 + n.r) * 0.28;
+    float dust = smoothstep(0.98, 0.30, r + (n.r - 0.5) * 0.4) * (0.4 + n.r) * 0.34;
     return vec3(h, mix(1.18, fresh, smoothstep(0.0, 0.12, bowl)), max(smoothstep(0.0, 0.10, bowl), dust));
   } else if (uKind == 1) {
     // Dent: smooth dish, raised bright lip, radial scratches.
@@ -363,12 +367,12 @@ vec3 field(vec2 p){
     return vec3(-dish * 0.8 + lip * 0.35, alb, clamp(max(soot * 0.85, max(lip, scr)), 0.0, 1.0));
   } else if (uKind == 2) {
     // Glaze flaked off to biscuit, with radial and ring cracks.
-    float a = th / 6.2831853 * 9.0 + (n.r - 0.5) * 1.5;
-    float crack = smoothstep(0.05, 0.0, abs(fract(a) - 0.5) * r * 1.1) * smoothstep(0.98, 0.45, r + lobe * 0.5);
-    crack = max(crack, smoothstep(0.022, 0.0, abs(r - 0.52 - lobe * 0.3)) * step(0.5, n.g + 0.1));
-    float flakeR = 0.27 + lobe * 0.6 + (n.g - 0.5) * 0.2, flake = smoothstep(flakeR, flakeR - 0.03, r);
+    float a = th / 6.2831853 * 5.0 + (n.r - 0.5) * 1.1 + sd;
+    float crack = smoothstep(0.016, 0.004, abs(fract(a) - 0.5) * r) * smoothstep(0.95, 0.5, r + (hash1(int(floor(a)) + uIndex * 7, 3u).x - 0.4) * 0.5) * 0.6;
+    crack = max(crack, smoothstep(0.014, 0.0, abs(r - 0.60 - (n.r - 0.5) * 0.3)) * smoothstep(0.50, 0.60, n.g) * 0.5);
+    float flakeR = 0.40 + lobe * 0.30 + (n.g - 0.5) * 0.34 + (m.g - 0.5) * 0.10, flake = smoothstep(flakeR, flakeR - 0.03, r);
     float hole = smoothstep(0.13, 0.08, r + (m.r - 0.5) * 0.1);
-    float alb = mix(1.0, 0.62 + 0.3 * m.g, flake); alb = mix(alb, 0.10, max(hole, crack * 0.9));
+    float alb = mix(1.0, 0.62 + 0.3 * m.g, flake); alb = mix(alb, 0.12, hole); alb = mix(alb, 0.35, crack);
     return vec3(-flake * 0.35 - hole * 0.6 - crack * 0.3, alb, max(flake, crack));
   } else if (uKind == 3) {
     // Torn fibres along the grain.
@@ -380,8 +384,8 @@ vec3 field(vec2 p){
   } else if (uKind == 4) {
     // Blast mark: soot thrown in rays, burnt grey middle.
     float ray = N(vec3(c * 0.9 + sd, r * 0.10)).r * 0.6 + N(vec3(c * 2.2 + sd, r * 0.16)).b * 0.4;
-    float len = mix(0.34, 1.02, smoothstep(0.32, 0.70, ray));
-    float soot = smoothstep(len, len * 0.25, r) * (0.72 + 0.5 * m.r);
+    float len = mix(0.62, 1.0, smoothstep(0.30, 0.72, ray)) + (n.r - 0.5) * 0.35;
+    float soot = pow(smoothstep(len, len * 0.12, r), 1.25) * (0.70 + 0.6 * m.r);
     float ash = smoothstep(0.26, 0.05, r + (n.g - 0.5) * 0.3);
     return vec3(-ash * 0.1 * m.g, mix(0.07 + 0.12 * m.g, 0.42 + 0.3 * m.g, ash * 0.8), clamp(soot, 0.0, 1.0) * smoothstep(1.0, 0.9, r));
   } else if (uKind == 5) {
@@ -448,7 +452,7 @@ export function bakeAtlas(renderer) {
     uNoise: { value: noise.texture }, uZ: { value: 0 }, uT: { value: 0 }, uKind: { value: 0 }, uSeed: { value: 0 },
   });
   const mMarch = pass(MARCH_FRAG, { uVol: { value: vol.texture }, uSigma: { value: 1 } });
-  const SIGMA = [30, 5.5, 13, 17];   // optical depth across the sprite, per volume kind
+  const SIGMA = [30, 5.5, 13, 17, 9, 26];   // optical depth across the sprite, per volume kind
   for (const [name, kind, frames, seed] of VOLUMES) {
     const u = mDensity.uniforms;
     u.uKind.value = kind; u.uSeed.value = seed;
@@ -494,3 +498,4 @@ export function bakeAtlas(renderer) {
     dispose() { sprites.dispose(); decals.dispose(); noise.dispose(); },
   };
 }
+

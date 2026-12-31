@@ -23,6 +23,35 @@ export async function lab(ctx, api) {
   const { scene, camera, controls } = ctx;
   const mat = (color, roughness = 0.75, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
   const mats = { stone: mat(0x69716f, 0.85), dark: mat(0x3c4446, 0.8), metal: mat(0x8d7a4e, 0.4, 0.8), clay: mat(0xcfcab9, 0.45) };
+  // Judge motion in flat, even light. The game's renderer blends frames over time, which smears stepped sequences;
+  // add &full=1 to see the bench through it.
+  if (!ctx.params.has('full')) {
+    for (const o of scene.children) if (o !== camera) o.visible = false;
+    const sky = new THREE.Color(0x71818a);
+    camera.fov = 42;
+    const key = new THREE.DirectionalLight(0xffe6cf, 3.2);
+    key.position.set(4, 9, 6);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.bias = -0.0005;
+    key.shadow.normalBias = 0.02;
+    Object.assign(key.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 0.5, far: 30 });
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(40, 64), mat(0x4a5558, 0.9));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = 0.002;
+    ground.receiveShadow = true;
+    scene.add(key, new THREE.HemisphereLight(0xcfe0e6, 0x4a4540, 1.6), ground);
+    const r = ctx.renderer;
+    ctx.systems.render.render = () => {
+      r.setRenderTarget(null);
+      r.toneMapping = THREE.ACESFilmicToneMapping;
+      r.toneMappingExposure = 1;
+      r.autoClear = r.shadowMap.enabled = r.shadowMap.autoUpdate = true;
+      scene.background = sky;
+      scene.fog = null;
+      r.render(scene, camera);
+    };
+  }
   const look = (px, py, pz, tx, ty, tz) => { camera.position.set(px, py, pz); controls.target.set(tx, ty, tz); controls.update(); };
 
   const block = (x, y, z, hx, hy, hz, yaw = 0, m = mats.stone) => {

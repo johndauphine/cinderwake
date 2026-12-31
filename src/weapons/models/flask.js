@@ -25,7 +25,7 @@ export function flask(kit) {
   }
   K(turn([[-0.066, 0.012], [-0.066, 0.021], [-0.0625, 0.0245], [-0.056, 0.0245], [-0.054, 0.02]], { segs: 40 }), 'blackIron', { dir: up });
   // Data plate curved to the body.
-  const tag = plate(rect(-0.0165, -0.0135, 0.0165, 0.0135, 0.003), 0.0016, { plane: 'front', bevel: 0.0005, bevelSegs: 1, mark: { cell: MARK.flask, a: 0, b: 0, w: 0.026, h: 0.026, side: 1 } });
+  const tag = plate(rect(-0.0165, -0.0135, 0.0165, 0.0135, 0.003), 0.0016, { plane: 'front', bevel: 0.0005, mark: { cell: MARK.flask, a: 0, b: 0, w: 0.026, h: 0.026, side: 1 } });
   K(tag, 'brass', { at: [0, -0.002, 0.0478], tone: 0.75 });
   K(plate(rect(-0.0185, -0.0155, 0.0185, 0.0115, 0.003), 0.0035, { plane: 'front', bevel: 0.0012 }), 'blackIron', { at: [0, -0.002, 0.0455] });
   kit.fasten(G.slotScrew(0.0019), 'blackIron', [[-0.0142, 0.0085, 0.0486], [0.0142, 0.0085, 0.0486], [-0.0142, -0.0125, 0.0486], [0.0142, -0.0125, 0.0486]], [0, 0, 1]);

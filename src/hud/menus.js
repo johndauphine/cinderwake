@@ -180,19 +180,24 @@ export function createMenus(ctx, root, settings, hooks) {
   const cred = screen('credits'), crp = el('div', 'panel', cred.e, '<h1>Credits</h1>'), crb = el('div', 'scroll', crp);
   button(el('div', 'foot', crp), 'Back', () => api.back());
   let credits = null;
+  function link(parent, label, url) {
+    const a = el('a', 'ln', parent, `${label ? `${escapeHtml(label)}: ` : ''}${escapeHtml(url)}`);
+    a.href = url; a.rel = 'noopener noreferrer';
+    item(a, () => window.open(url, '_blank', 'noopener,noreferrer'));
+  }
   cred.opened = () => {
     // A failed load is tried again next time the screen opens.
     credits = credits || loadCredits().then((data) => {
       if (data.missing.length) credits = null;
       crb.replaceChildren();
-      el('p', 'lic', crb, 'CINDERWAKE is an original game. Its models, effects, interface and sound are made in code. These people and projects supplied the rest.');
+      el('p', 'lic', crb, 'CINDERWAKE is an original game, built with work shared by these people and projects.');
       for (const g of data.groups) {
         el('div', 'group', crb, escapeHtml(g.title));
         for (const it of g.items) {
-          const a = el('a', 'cred', crb, `<b>${escapeHtml(it.name)}</b><span>${escapeHtml(it.author)}. ${escapeHtml(licenceName(it.license))}.</span>${
-            it.note ? `<span>${escapeHtml(it.note)}</span>` : ''}<span class="ln">${escapeHtml(it.source)}</span>`);
-          if (it.source) { a.href = it.source; a.rel = 'noopener noreferrer'; }
-          item(a, () => it.source && window.open(it.source, '_blank', 'noopener,noreferrer'));
+          const c = el('div', 'cred', crb, `<b>${escapeHtml(it.name)}</b><span>${escapeHtml(it.author)}</span>`), lic = licenceName(it.license);
+          if (it.licenseUrl) link(c, lic, it.licenseUrl); else el('span', '', c, escapeHtml(lic));
+          if (it.note) el('span', '', c, escapeHtml(it.note));
+          if (it.source) link(c, '', it.source);
           if (it.text) el('pre', 'lic', crb, escapeHtml(it.text.trim()));
         }
       }
@@ -303,6 +308,7 @@ export function createMenus(ctx, root, settings, hooks) {
       if (top()) show(top(), false);
       s.from = cur;
       stack.push(s);
+      root.classList.add('menu');
       show(s, true);
       s.opened?.();
       sound = false; focus(itemsOf(s)[0], false); sound = true;
@@ -325,6 +331,7 @@ export function createMenus(ctx, root, settings, hooks) {
     },
     closeAll() {
       while (stack.length) show(stack.pop(), false);
+      root.classList.remove('menu');
       if (cur) { cur.classList.remove('cur'); cur.blur?.(); cur = null; }
     },
     dispose() {

@@ -1,0 +1,131 @@
+/**
+ * One Kilnborn: animation state, armour state, and the bridge between our flat pose arrays and the objects that
+ * physics wants (hit volumes, ragdoll skeleton, loose plates). Instances are pooled and reset, never rebuilt.
+ */
+import * as THREE from 'three';
+import { Pose } from './pose.js';
+import { FOOT, plantAll } from './motion/common.js';
+
+const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _r = new THREE.Quaternion(), _v = new THREE.Vector3();
+const HIDDEN = 1e-4;
+
+export class Being {
+  constructor(type, spec) {
+    this.type = type; this.spec = spec;
+    this.pose = new Pose(spec.rig);
+    this.springs = new Float32Array(64);
+    this.feet = new Float32Array(Math.max(1, spec.homes.length) * FOOT);
+    this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3(); this.want = new THREE.Vector3(); this.look = new THREE.Vector3(); this.was = new THREE.Vector3();
+    this.radius = spec.radius; this.height = spec.height;
+    this.capsule = spec.flies ? null : { pos: this.pos, radius: spec.radius, height: spec.height, stepHeight: type === 'saint' ? 0.7 : 0.4, mass: spec.mass, solid: true };
+    this.act = { name: '', t: 0, k: 0, dur: 1, side: 1, hold: false, fired: 0 };
+    this.plates = [];
+    spec.rig.bones.forEach((b, i) => { if (b.plate) this.plates.push({ i, name: b.name, part: b.plate.part, max: b.plate.hp, hp: 0, state: 0, node: null, body: null }); });
+    this.plate = Object.fromEntries(this.plates.map((p) => [p.name, p]));
+    this.rest = Float32Array.from(spec.rig.bones, (b) => spec.heat[b.name] ?? spec.glow);
+    // Hit volumes read only matrixWorld, so they get bare matrices instead of a scene graph.
+    const proxies = {};
+    this.volumes = spec.volumes.map(([bone, part, radius, a, b]) => {
+      const node = (proxies[bone] ||= { id: spec.rig.id[bone], matrixWorld: new THREE.Matrix4(), updateWorldMatrix() {} });
+      const at = new THREE.Vector3(...a);
+      return b ? { shape: 'capsule', bone: node, a: at, b: new THREE.Vector3(...b), radius, part } : { shape: 'sphere', bone: node, center: at, radius, part };
+    });
+    this.proxies = Object.values(proxies);
+    this.nodes = null;
+    this.slot = -1;
+  }
+
+  reset(pos, yaw, o, rng, ground) {
+    const s = this.spec;
+    this.hpScale = o.hpScale ?? 1; this.damageScale = o.damageScale ?? 1; this.accuracy = o.accuracy ?? 1; this.aggression = o.aggression ?? 1;
+    this.maxHp = this.hp = s.hp * this.hpScale;
+    this.pos.copy(pos); this.was.copy(pos); this.vel.set(0, 0, 0); this.want.set(0, 0, 0);
+    this.yaw = yaw; this.turn = 0; this.fall = 0; this.rise = 0; this.accF = this.accS = 0;
+    this.look.set(pos.x + Math.sin(yaw) * 9, pos.y + s.eye, pos.z + Math.cos(yaw) * 9);
+    this.seed = rng(); this.phase = rng(); this.idleT = rng(); this.time = rng() * 20;
+    this.travel = 0; this.stride = 0; this.moving = 0; this.pace = 0; this.backwards = false; this.level = undefined;
+    this.aimW = 0; this.crouchW = 0; this.veil = 0; this.puff = 0; this.lookYaw = this.lookPitch = 0;
+    this.ringA = rng() * 6; this.ringB = rng() * 6; this.ringC = rng() * 6;
+    this.springs.fill(0);
+    this.act.name = ''; this.act.hold = false;
+    this.dead = false; this.staggered = false; this.poise = s.poise; this.calm = 0; this.deadT = 0; this.gone = 0; this.lag = 0;
+    this.doll = null; this.pinned = null; this.collapse = 0; this.flare = 0; this.hurt = 0;
+    this.pose.reset();
+    this.pose.heat.set(this.rest);
+    for (const p of this.plates) { p.hp = p.max * this.hpScale; p.state = 0; p.body = null; }
+    plantAll(this, s.homes, ground);
+  }
+
+  begin(name, dur, side = 1) { const a = this.act; a.name = name; a.t = 0; a.k = 0; a.dur = dur; a.side = side; a.fired = 0; }
+  busy(name) { return name ? this.act.name === name : this.act.name !== ''; }
+
+  /** Advance the action clock, derive accelerations for the springs, then pose. */
+  animate(dt, env) {
+    const a = this.act;
+    this.time += dt;
+    if (a.name && !a.hold) { a.t += dt; a.k = Math.min(1, a.t / a.dur); if (a.t >= a.dur) { a.name = ''; this.staggered = false; } }
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw), h = 1 / Math.max(dt, 1e-3), ax = (this.vel.x - this.was.x) * h, az = (this.vel.z - this.was.z) * h, k = 1 - Math.exp(-9 * dt);
+    this.accF += (Math.max(-22, Math.min(22, ax * s + az * c)) - this.accF) * k; this.accS += (Math.max(-22, Math.min(22, ax * c - az * s)) - this.accS) * k;
+    this.was.copy(this.vel);
+    this.pace += (Math.min(1, Math.hypot(this.vel.x, this.vel.z) / 0.8) - this.pace) * k;
+    const p = this.pose;
+    p.begin();
+    this.spec.animate(this, dt, env);
+    p.finish();
+  }
+
+  /** Heat follows the core: flares when hurt or charging, and dies away after death. */
+  glow(dt) {
+    const p = this.pose, cool = this.dead ? Math.exp(-this.deadT * 0.62) * (0.9 + 0.1 * Math.sin(this.time * 23 + this.seed * 9)) : 1;
+    this.flare *= Math.exp(-4 * dt);
+    if (this.dead) this.deadT += dt;
+    const charge = this.dead ? 0 : Math.max(0, this.puff) * 1.8 + this.flare;
+    for (let i = 0; i < p.n; i++) p.heat[i] = Math.min(1.5, (this.rest[i] + charge * Math.min(1, this.rest[i] * 1.2)) * cool);
+  }
+
+  /** Loose plates ride their rigid bodies; hit volumes follow the pose. */
+  sync() {
+    const p = this.pose;
+    for (const s of this.plates) {
+      if (s.state === 2) p.scale[s.i] = HIDDEN;
+      if (s.state !== 1) continue;
+      s.node.position.toArray(p.wp, s.i * 3); s.node.quaternion.toArray(p.wq, s.i * 4);
+    }
+    if (this.dead) return;
+    for (const b of this.proxies) b.matrixWorld.compose(_p.fromArray(p.wp, b.id * 3), _q.fromArray(p.wq, b.id * 4), _v.setScalar(p.scale[b.id]));
+  }
+
+  bonePos(name, out) { return out.fromArray(this.pose.wp, this.spec.rig.id[name] * 3); }
+  point(name, x, y, z, out) { const v = this.pose.point(this.spec.rig.id[name], x, y, z); return out.set(v[0], v[1], v[2]); }
+  dir(name, x, y, z, out) { const v = this.pose.dir(this.spec.rig.id[name], x, y, z); return out.set(v[0], v[1], v[2]).normalize(); }
+
+  /** Real skeleton for the ragdoll, built the first time this instance dies, set to the current pose. */
+  skeleton() {
+    const { bones } = this.spec.rig, p = this.pose;
+    if (!this.nodes) {
+      this.nodes = bones.map((b) => { const n = new THREE.Bone(); n.name = b.name; return n; });
+      bones.forEach((b, i) => { if (b.parent >= 0) this.nodes[b.parent].add(this.nodes[i]); });
+    }
+    bones.forEach((b, i) => {
+      const n = this.nodes[i];
+      n.position.fromArray(p.wp, i * 3); n.quaternion.fromArray(p.wq, i * 4);
+      if (b.parent < 0) return;
+      _r.fromArray(p.wq, b.parent * 4).invert();
+      n.position.sub(_p.fromArray(p.wp, b.parent * 3)).applyQuaternion(_r); n.quaternion.premultiply(_r);
+    });
+    this.nodes[0].updateMatrixWorld(true);
+    const names = this.spec.doll || bones.map((b) => b.name).filter((n) => /^(hips|spine|chest|head|(upper|lower)(Arm|Leg)[LR]|(hand|foot)[LR])$/.test(n));
+    return Object.fromEntries(names.map((n) => [n, this.nodes[this.spec.rig.id[n]]]));
+  }
+
+  /** Copies the ragdoll back into the pose. */
+  readDoll() {
+    if (this.doll.frozen && this.still) return;
+    this.still = this.doll.frozen;
+    this.nodes[0].updateMatrixWorld(true);
+    this.nodes.forEach((n, i) => {
+      n.matrixWorld.decompose(_p, _q, _v);
+      _p.toArray(this.pose.wp, i * 3); _q.toArray(this.pose.wq, i * 4);
+    });
+  }
+}

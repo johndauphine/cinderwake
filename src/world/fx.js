@@ -95,7 +95,7 @@ export function createFx(ctx, group, kit, f, props, out) {
       float bank = min(p.x - ${CHANNEL.x0.toFixed(1)}, ${CHANNEL.x1.toFixed(1)} - p.x);
       vec2 q = p + vec2(sin(p.y * 0.7 + t * 0.3) * 0.3, -t * (0.22 + fall * 0.9));
       float n = wf(q * 0.8 + 9.0), lace = wf(q * 5.0 + n * 3.0);
-      float a = smoothstep(0.5, 0.72, lace) * smoothstep(0.52, 0.78, n + fall * 0.5) * 0.35 + fall * smoothstep(0.35, 0.75, wf(q * 3.0)) * 0.8;
+      float a = smoothstep(0.5, 0.72, lace) * smoothstep(0.56, 0.8, n + fall * 0.5) * 0.18 + fall * smoothstep(0.35, 0.75, wf(q * 3.0)) * 0.8;
       a += smoothstep(0.3, 0.0, bank + (n - 0.5) * 0.4) * lace * 0.4;
       gl_FragColor = vec4(vec3(0.1, 0.13, 0.13), clamp(a, 0.0, 0.8)); ${OUT} }`));
   foam.renderOrder = 2;
@@ -113,7 +113,7 @@ export function createFx(ctx, group, kit, f, props, out) {
       float heat = n * 1.35 + 0.5 - vUv.y * 0.95 - abs(vUv.x - 0.5) * 0.5;
       float core = smoothstep(0.35, 1.05, heat);
       vec3 c = mix(vec3(0.05, 0.008, 0.002), vec3(1.0, 0.16, 0.015), smoothstep(0.15, 0.6, heat));
-      c = mix(c, vec3(1.0, 0.52, 0.14), core) * (0.35 + core * 3.4);
+      c = mix(c, vec3(1.0, 0.52, 0.14), core) * (0.3 + core * 1.5);
       gl_FragColor = vec4(c, 1.0); ${OUT} }`, { set: { transparent: false, depthWrite: true } });
   const fires = out.fires.map((k) => {
     const g = new THREE.PlaneGeometry(k.w + 0.3, k.h + 0.2);

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Rain that wraps around the camera, plus floor splashes. Both are evaluated entirely in the vertex shader. A small
  * float map of the arena (r = roof height, g = floor height) keeps sheltered ground dry.
  */
@@ -32,19 +32,19 @@ const RAIN_VERT = (b) => /* glsl */`${b.vertex}
 ${COMMON}
 varying vec2 vUv; flat varying vec4 vCol; flat varying vec4 vFog; varying float vViewZ;
 void main(){
-  vec3 box = vec3(26.0, 15.0, 26.0);
+  vec3 box = vec3(24.0, 12.0, 24.0);
   float speed = 8.2 + 2.2 * iSeed.w;
   vec3 fall = vec3(uWind.x, -speed, uWind.z);
   vec3 q = iSeed.xyz * box + fall * uTime - uCentre;
-  vec3 p = mod(q, box) - box * 0.5 + uCentre + vec3(0.0, 3.0, 0.0);
+  vec3 p = mod(q, box) - box * 0.5 + uCentre + vec3(0.0, 2.4, 0.0);
   vec2 cov = coverAt(p.xz);
   vec3 toCam = cameraPosition - p; float dist = length(toCam); toCam /= dist;
   vec3 dir = normalize(fall), side = normalize(cross(dir, toCam));
   float w = 0.0016 + 0.0010 * iSeed.w, px = w * projectionMatrix[1][1] * uRes.y / dist, dim = 1.0;
-  if (px < 1.0) { dim = px; w /= max(px, 0.05); }
+  if (px < 1.0) { dim = sqrt(px); w /= max(px, 0.05); }
   float len = speed * 0.021;
   vec3 wp = p + side * position.x * 2.0 * w + dir * position.y * len;
-  float a = 0.62 * dim * smoothstep(0.35, 1.3, dist) * smoothstep(13.0, 8.0, dist);
+  float a = 0.60 * dim * smoothstep(0.5, 1.8, dist) * smoothstep(12.5, 8.0, dist);
   bool dry = p.y < cov.r || p.y < cov.g || iSeed.w > uAmount;
   vCol = vec4(waterLight(p, toCam), a);
   vFog = fogAt(p); vUv = position.xy + 0.5;
@@ -74,11 +74,11 @@ void main(){
   float r = 11.0 * pow(h.x, 0.75), th = h.y * 6.2831853;
   vec3 p = vec3(uCentre.x + cos(th) * r, 0.0, uCentre.z + sin(th) * r);
   vec2 cov = coverAt(p.xz); p.y = cov.g + 0.004;
-  float s = (ring ? mix(0.02, 0.13, sqrt(u)) : 0.055) * (0.7 + 0.7 * iSeed.y);
+  float s = (ring ? mix(0.015, 0.10, sqrt(u)) : 0.042) * (0.5 + 0.9 * iSeed.y);
   vec3 toCam = cameraPosition - p; float dist = length(toCam); toCam /= dist;
   vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
-  vec3 wp = ring ? p + vec3(position.x, 0.0, position.y) * 2.0 * s : p + side * position.x * 2.0 * s + vec3(0.0, (position.y + 0.42) * 2.0 * s, 0.0);
-  float a = (ring ? 0.34 * (1.0 - u) : 0.75) * smoothstep(12.0, 6.0, dist) * smoothstep(0.3, 0.9, dist);
+  vec3 wp = ring ? p + vec3(position.x, 0.0, position.y) * 2.0 * s : p + side * position.x * 2.0 * s + vec3(0.0, (position.y + 0.44) * 2.0 * s, 0.0);
+  float a = (ring ? 0.20 * (1.0 - u) : 0.70) * smoothstep(12.0, 6.0, dist) * smoothstep(0.3, 0.9, dist);
   bool dry = cov.r > p.y + 0.5 || iSeed.z > uAmount;
   vLayer = ring ? ${SPRITE.ripple.base}.0 : ${SPRITE.splash.base}.0 + floor(u * ${SPRITE.splash.count}.0);
   vCol = vec4(waterLight(p, toCam) * 1.3, a); vFog = fogAt(p); vUv = position.xy + 0.5;
@@ -128,8 +128,8 @@ export class Rain {
       group.add(mesh);
       return mesh;
     };
-    this.streaks = make('vfx-rain', Math.round(9000 * scale), RAIN_VERT(b), RAIN_FRAG(b));
-    this.splashes = make('vfx-splashes', Math.round(1100 * scale), SPLASH_VERT(b), SPLASH_FRAG);
+    this.streaks = make('vfx-rain', Math.round(15000 * scale), RAIN_VERT(b), RAIN_FRAG(b));
+    this.splashes = make('vfx-splashes', Math.round(2200 * scale), SPLASH_VERT(b), SPLASH_FRAG);
   }
 
   /** roof(x, z) -> underside height, or null for open sky. floor(x, z) -> ground height. */

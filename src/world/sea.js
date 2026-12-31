@@ -81,15 +81,16 @@ export function createSea(ctx, group) {
     void main() {
       vec3 V = vP - cameraPosition, N = normalize(vN); float d = length(V); V /= d;
       float lit = max(dot(N, sunDir), 0.0), rim = pow(1.0 - abs(dot(N, V)), 3.0) * max(dot(V, sunDir), 0.0);
-      float n = wf(vP.xy * 0.35 + vP.z * 0.21), base = 0.03 + 0.045 * n;
-      vec3 c = base * vec3(0.8, 0.95, 1.0) * (0.55 + 0.45 * N.y + 0.3) + (lit * 0.25 + rim * 0.5) * hazeWarm * (0.4 + n);
+      float n = wf(vP.xy * 0.35 + vP.z * 0.21), base = 0.014 + 0.022 * n;
+      vec3 c = base * vec3(0.8, 0.95, 1.0) * (0.55 + 0.45 * N.y + 0.3) + (lit * 0.07 + rim * 0.35) * hazeWarm * (0.3 + n);
       if (vC.r > 0.75) {
         // Window grid: dark glassless openings, a few whole floors gone.
         vec2 w = vUv / vec2(2.6, 3.6), f = fract(w), i = floor(w);
         float open = step(0.24, f.x) * step(f.x, 0.76) * step(0.2, f.y) * step(f.y, 0.78) * step(abs(N.y), 0.4);
         c *= mix(1.0, 0.3 + 0.3 * wh(i + vC.g * 90.0), open);
         c *= 1.0 - 0.3 * step(0.9, f.y);
-      } else if (vC.r < 0.25) c *= 0.55 + 0.9 * wf(vec2((vP.x + vP.z) * 0.55, vP.y * 0.05)); // basalt columns
+      } else if (vC.r < 0.25) c *= (0.35 + 1.1 * wf(vec2(vUv.x * 1.1, vUv.y * 0.07))) * (0.7 + 0.5 * wf(vUv * vec2(0.4, 0.9) + 5.0)); // basalt columns
+      else c *= (0.6 + 0.7 * wf(vec2(vUv.x * 0.8, vUv.y * 0.12))) * (0.85 + 0.15 * step(0.12, fract(vUv.y * 0.9)));
       // Tide line and spray at the water.
       c = mix(c, vec3(0.2, 0.24, 0.24), smoothstep(3.0, 0.0, vP.y - ${SEA_Y.toFixed(1)}) * 0.35 * wn(vP.xz * 0.4 + t * 0.2));
       gl_FragColor = vec4(mix(c, hazeColor(V), hazeAmount(d, vP.y + 8.0 * wn(vP.xz * 0.012 + t * 0.02))), 1.0); ${OUT} }` });
@@ -133,12 +134,12 @@ export function createSea(ctx, group) {
 
   // Caldera cliffs wrap the foundry on three sides.
   for (const [r0, hgt, seed] of [[74, 34, 1], [104, 58, 5]]) {
-    const p2 = [], n2 = [], u2 = [], ix = [], NA2 = 170, NY = 12;
+    const p2 = [], u2 = [], ix = [], NA2 = 260, NY = 16;
     for (let j = 0; j <= NY; j++) for (let i = 0; i <= NA2; i++) {
       const a = -Math.PI / 2 + 0.92 + (i / NA2) * (Math.PI * 2 - 1.84), t = j / NY, end = Math.min(1, Math.min(i, NA2 - i) / 16);
       const col = Math.floor(a * r0 / 3.1), hh = hgt * (0.45 + 0.75 * fbm3(Math.cos(a) * 2.6 + seed, seed, Math.sin(a) * 2.6, 3) + 0.12 * noise3(col, seed, 0)) * (0.25 + 0.75 * end);
-      const r = r0 + t * hgt * 0.32 + (noise3(col, Math.floor(t * 5), seed) - 0.5) * 5;
-      p2.push(Math.cos(a) * r, SEA_Y - 2 + hh * t, Math.sin(a) * r); n2.push(-Math.cos(a), 0.25, -Math.sin(a)); u2.push(a * r0, hh * t);
+      const r = r0 + t * hgt * 0.22 + (noise3(col, Math.floor(t * 5 + noise3(col, 3, seed) * 2), seed) - 0.5) * 9;
+      p2.push(Math.cos(a) * r, SEA_Y - 2 + hh * t, Math.sin(a) * r); u2.push(a * r0, hh * t);
     }
     for (let j = 0; j < NY; j++) for (let i = 0; i < NA2; i++) { const a = j * (NA2 + 1) + i, b = a + NA2 + 1; ix.push(a, a + 1, b, a + 1, b + 1, b); }
     const c = new THREE.BufferGeometry();

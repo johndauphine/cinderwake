@@ -61,7 +61,7 @@ export function tidebreaker(kit) {
     // Reciprocating hammer: brass head, sprung guide rods, and a cocking lug through the window.
     K(turn([[-0.05, 0], [-0.05, 0.012], [-0.012, 0.012], [-0.012, 0.0165], [-0.004, 0.0165], [-0.004, 0.0145], [0.004, 0.0145], [0.004, 0.0165], [0.026, 0.0165], [0.031, 0.011], [0.031, 0]], { segs: 30 }), 'brass', { at: [0, BORE, 0.085], bone: 'hammer' });
     K(plate(rect(-0.01, -0.006, 0.01, 0.006, 0.0025), 0.022, { bevel: 0.0016 }), 'blackIron', { at: [-0.026, BORE + 0.001, 0.07], bone: 'hammer' });
-    for (let i = 0; i < 3; i++) K(plate(rect(-0.0012, -0.0052, 0.0012, 0.0052, 0.0004), 0.0015, { bevel: 0.0004, bevelSegs: 1 }), 'blackIron', { at: [-0.0374, BORE + 0.001, 0.0655 + i * 0.0045], bone: 'hammer', micro: true });
+    for (let i = 0; i < 3; i++) K(plate(rect(-0.0012, -0.0052, 0.0012, 0.0052, 0.0004), 0.0015, { bevel: 0.0004 }), 'blackIron', { at: [-0.0374, BORE + 0.001, 0.0655 + i * 0.0045], bone: 'hammer', micro: true });
     for (const y of [-0.013, 0.013]) {
       K(turn([[0.04, 0], [0.04, 0.003], [0.14, 0.003], [0.14, 0]], { segs: 12, round: 0.0004 }), 'blackIron', { at: [-0.0125, BORE + y, 0] });
       K(G.spring(0.0046, 0.0009, 0.036, 9), 'brass', { at: [-0.0125, BORE + y, 0.112], micro: true });
@@ -69,11 +69,11 @@ export function tidebreaker(kit) {
 
     // Top cover: ribbed heat guard with a carrying channel for the pressure line.
     K(plate([[-0.03, 0.158, 0.002], [0.2, 0.158, 0.002], [0.2, 0.17, 0.004], [0.188, 0.175, 0.004], [-0.014, 0.175, 0.004], [-0.03, 0.166, 0.004]], 0.036, { bevel: 0.002 }), 'blackIron');
-    for (let i = 0; i < 11; i++) K(plate(rect(-0.0022, -0.0022, 0.0022, 0.0022, 0.0009), 0.028, { bevel: 0.0009, bevelSegs: 1 }), 'blackIron', { at: [0, 0.1765, 0.052 + i * 0.0125], micro: true });
+    for (let i = 0; i < 11; i++) K(plate(rect(-0.0022, -0.0022, 0.0022, 0.0022, 0.0009), 0.028, { bevel: 0.0009 }), 'blackIron', { at: [0, 0.1765, 0.052 + i * 0.0125], micro: true });
     // Rear block and trunnion.
     K(turn([[-0.026, 0], [-0.026, 0.017], [-0.02, 0.0225], [-0.006, 0.0225], [-0.004, 0.02], [0.004, 0.02]], { segs: 32 }), 'blackIron', { at: [0, 0.116, -0.108] });
     K(plate(ngon(0, 0, 0.0145, 6, 0.2), 0.01, { plane: 'front', bevel: 0.0018 }), 'brass', { at: [0, 0.116, -0.138] });
-    K(plate([[0.196, 0.066, 0.004], [0.232, 0.076, 0.004], [0.232, 0.158, 0.006], [0.196, 0.165, 0.005]], 0.064, { bevel: 0.0035, bevelSegs: 3 }), 'blackIron');
+    K(plate([[0.196, 0.066, 0.004], [0.232, 0.076, 0.004], [0.232, 0.158, 0.006], [0.196, 0.165, 0.005]], 0.064, { bevel: 0.0035, bevelSegs: 2 }), 'blackIron');
     kit.fasten(G.hexBolt(0.0052), 'brass', [[-0.032, 0.088, 0.214], [-0.032, 0.146, 0.214]], [-1, 0, 0]);
     kit.fasten(G.hexBolt(0.0052), 'brass', [[0.032, 0.088, 0.214], [0.032, 0.146, 0.214]], [1, 0, 0]);
     // Weld where the trunnion meets the core.
@@ -112,7 +112,7 @@ export function tidebreaker(kit) {
       K(G.rivet(0.0058), 'blackIron', { at: [X + 0.0135, y, z], dir: [1, 0, 0], bone: 'drum' });
       K(turn([[-0.02, 0.0032], [0.001, 0.0032]], { segs: 8 }), 'blackIron', { at: [X + 0.0135, y, z], dir: [1, 0, 0], bone: 'drum', micro: true });
     }
-    K(plate(circle(0, 0, 0.055, 40), 0.003, { bevel: 0.0006, bevelSegs: 1 }), 'blackIron', { at: [X + 0.011, at[1], at[2]], bone: 'drum', tone: 0.15 });
+    K(plate(circle(0, 0, 0.055, 40), 0.003, { bevel: 0.0006 }), 'blackIron', { at: [X + 0.011, at[1], at[2]], bone: 'drum', tone: 0.15 });
     const star = [];
     for (let i = 0; i < 20; i++) { const a = (i / 20) * Math.PI * 2; star.push([Math.cos(a) * (i & 1 ? 0.021 : 0.03), Math.sin(a) * (i & 1 ? 0.021 : 0.03), 0.002]); }
     K(plate(star, 0.004, { bevel: 0.001 }), 'brass', { at: [X + 0.0165, at[1], at[2]], bone: 'drum' });
@@ -139,7 +139,7 @@ export function tidebreaker(kit) {
       K(G.hexBolt(0.0052), 'blackIron', { at: [x, BORE - 0.008, 0.527], dir: [0, 0, 1], micro: true });
     }
     // Glowing throat seen through open louvres.
-    K(plate([[0.25, 0.108], [0.5, 0.108], [0.5, 0.144], [0.25, 0.144]], 0.05, { bevel: 0.002, bevelSegs: 1 }), 'blackIron', { scale: [0.94, 1, 1], glow: (x, y, z) => hot(x, y, z) * 0.9, pulse: 0.8, tone: 0.05 });
+    K(plate([[0.25, 0.108], [0.5, 0.108], [0.5, 0.144], [0.25, 0.144]], 0.05, { bevel: 0.002 }), 'blackIron', { scale: [0.94, 1, 1], glow: (x, y, z) => hot(x, y, z) * 0.9, pulse: 0.8, tone: 0.05 });
 
     // Shroud: folded steel frame carrying four louvres a side.
     const frame = [[0.222, 0.098, 0.004], [0.5, 0.098, 0.004], [0.522, 0.112, 0.006], [0.522, 0.146, 0.006], [0.506, 0.158, 0.006], [0.222, 0.158, 0.004]];
@@ -160,11 +160,11 @@ export function tidebreaker(kit) {
     }
     K(plate(rect(-0.036, 0.23, 0.036, 0.512, 0.004).map(([x, z, r]) => [z, x, r]), 0.005, { plane: 'top', bevel: 0.0016 }), 'blackIron', { at: [0, 0.0795, 0] });
     // Spine: raised strip with vent slots, stencilled.
-    K(plate(rect(0.224, -0.026, 0.51, 0.026, 0.008), 0.0045, { plane: 'top', bevel: 0.0016, bevelSegs: 1, holes: Array.from({ length: 9 }, (_, i) => slot(0.25 + i * 0.029, -0.013, 0.25 + i * 0.029, 0.013, 0.0042)) }), 'paintedSteel', { at: [0, 0.1595, 0], tone: 0.6 });
+    K(plate(rect(0.224, -0.026, 0.51, 0.026, 0.008), 0.0045, { plane: 'top', bevel: 0.0016, holes: Array.from({ length: 9 }, (_, i) => slot(0.25 + i * 0.029, -0.013, 0.25 + i * 0.029, 0.013, 0.0042)) }), 'paintedSteel', { at: [0, 0.1595, 0], tone: 0.6 });
     kit.fasten(G.slotScrew(0.0034), 'brass', [[-0.02, 0.1617, 0.234], [0.02, 0.1617, 0.234], [-0.02, 0.1617, 0.501], [0.02, 0.1617, 0.501]], [0, 1, 0]);
 
     // Muzzle: a rivet-setting anvil. Hex collar, four thrust ports, and a crown with setting teeth.
-    K(plate(ngon(0, 0, 0.031, 6, Math.PI / 6, 0.003), 0.024, { plane: 'front', holes: [circle(0, 0, 0.0175, 28)], bevel: 0.0026, bevelSegs: 3 }), 'brass', { at: [0, BORE, 0.566], tone: 0.35 });
+    K(plate(ngon(0, 0, 0.031, 6, Math.PI / 6, 0.003), 0.024, { plane: 'front', holes: [circle(0, 0, 0.0175, 28)], bevel: 0.0026, bevelSegs: 2 }), 'brass', { at: [0, BORE, 0.566], tone: 0.35 });
     const body = [];
     for (let i = 0; i < 24; i++) { const a = (i / 24) * Math.PI * 2, r = 0.0275 - 0.0032 * Math.max(0, Math.cos(a * 4) - 0.55) * 2.2; body.push([Math.cos(a) * r, Math.sin(a) * r]); }
     body.smooth = true;
@@ -174,7 +174,7 @@ export function tidebreaker(kit) {
       K(plate(rect(0.58, -0.0045, 0.69, 0.0045, 0.0015), 0.0075, { bevel: 0.0015 }), 'blackIron', { at: [Math.cos(a) * 0.0225, BORE + Math.sin(a) * 0.0225, 0], rot: [0, 0, a], glow: 0.2 });
     }
     K(turn([[0.658, 0.0125], [0.658, 0.026], [0.662, 0.0288], [0.688, 0.0288], [0.695, 0.0245], [0.7, 0.0185], [0.7, 0.0115], [0.692, 0.0085], [0.6, 0.0085], [0.58, 0.0085], [0.58, 0]], { segs: 32 }), 'blackIron', { at: [0, BORE, 0], glow: (x, y, z) => (Math.hypot(x, y - BORE) < 0.013 ? 0.5 : 0.16) });
-    for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; K(plate(rect(-0.0028, -0.0024, 0.0028, 0.0024, 0.0008), 0.008, { plane: 'front', bevel: 0.001, bevelSegs: 1 }), 'blackIron', { at: [Math.cos(a) * 0.0222, BORE + Math.sin(a) * 0.0222, 0.6985], rot: [0, 0, a] }); }
+    for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; K(plate(rect(-0.0028, -0.0024, 0.0028, 0.0024, 0.0008), 0.008, { plane: 'front', bevel: 0.001 }), 'blackIron', { at: [Math.cos(a) * 0.0222, BORE + Math.sin(a) * 0.0222, 0.6985], rot: [0, 0, a] }); }
   }
 
   function ram() {
@@ -187,7 +187,7 @@ export function tidebreaker(kit) {
     // Hanger clamps to the belly pan.
     for (const z of [0.236, 0.412]) {
       const r = z > 0.3 ? 0.0325 : 0.029;
-      K(plate([[-0.036, 0.046, 0.003], [-r, 0.012, 0.01], [-r, -0.018, 0.016], [-0.016, -r - 0.002, 0.014], [0.016, -r - 0.002, 0.014], [r, -0.018, 0.016], [r, 0.012, 0.01], [0.036, 0.046, 0.003]], 0.013, { plane: 'front', holes: [circle(0, 0, r - 0.0045, 18)], bevel: 0.0022, bevelSegs: 1 }), 'paintedSteel', { at: [0, RAM, z], tone: 0.3 });
+      K(plate([[-0.036, 0.046, 0.003], [-r, 0.012, 0.01], [-r, -0.018, 0.016], [-0.016, -r - 0.002, 0.014], [0.016, -r - 0.002, 0.014], [r, -0.018, 0.016], [r, 0.012, 0.01], [0.036, 0.046, 0.003]], 0.013, { plane: 'front', holes: [circle(0, 0, r - 0.0045, 18)], bevel: 0.0022 }), 'paintedSteel', { at: [0, RAM, z], tone: 0.3 });
       kit.fasten(G.hexBolt(0.0045), 'brass', [[-0.034, RAM + 0.032, z]], [-1, 0, 0.0]);
       kit.fasten(G.hexBolt(0.0045), 'brass', [[0.034, RAM + 0.032, z]], [1, 0, 0]);
     }
@@ -198,7 +198,7 @@ export function tidebreaker(kit) {
     // One blunt forging: a tall poll drawn down hollow faces to a broad flat edge, the shape of a log splitter's head.
     const wide = (k) => (p) => { const t = Math.max(0, Math.min(1, (p.z - 0.53) / 0.12)); p.x *= 0.82 + k * t * t; };
     const head = plate([[0.514, -0.026, 0.005], [0.536, -0.029, 0.006], [0.552, -0.024, 0.02], [0.59, -0.0105, 0.05], [0.634, -0.0042, 0.002], [0.634, 0.0042, 0.002],
-      [0.59, 0.0105, 0.05], [0.552, 0.0225, 0.02], [0.536, 0.026, 0.006], [0.514, 0.023, 0.005]], 0.058, { bevel: 0.0032, bevelSegs: 3 });
+      [0.59, 0.0105, 0.05], [0.552, 0.0225, 0.02], [0.536, 0.026, 0.006], [0.514, 0.023, 0.005]], 0.058, { bevel: 0.0032, bevelSegs: 2 });
     K(G.warp(head, wide(0.3)), 'blackIron', { at: [0, RAM, 0], bone: 'wedge', tone: 0.9 });
     // Hardened edge insert, dressed bright by use, held by a pinned tongue.
     const edge = plate([[0.622, -0.0052, 0.001], [0.643, -0.0022, 0.0014], [0.643, 0.0022, 0.0014], [0.622, 0.0052, 0.001]], 0.0535, { bevel: 0.0014 });
@@ -212,10 +212,10 @@ export function tidebreaker(kit) {
   function grip() {
     // Raked grip: iron frame, rubber scales with moulded ribs, brass heel.
     const shape = [[-0.03, 0.062, 0.006], [0.018, 0.062, 0.005], [0.017, 0.03, 0.012], [0.02, 0.006, 0.014], [0.006, -0.05, 0.016], [0.001, -0.072, 0.006], [-0.047, -0.064, 0.007], [-0.04, -0.03, 0.03], [-0.032, 0.012, 0.03], [-0.041, 0.04, 0.008]];
-    K(plate(shape, 0.022, { bevel: 0.003, bevelSegs: 3 }), 'blackIron');
+    K(plate(shape, 0.022, { bevel: 0.003, bevelSegs: 2 }), 'blackIron');
     const scale = [[-0.029, 0.05, 0.006], [0.012, 0.05, 0.005], [0.0125, 0.03, 0.012], [0.0145, 0.006, 0.014], [0.0015, -0.05, 0.016], [-0.002, -0.065, 0.005], [-0.043, -0.058, 0.006], [-0.036, -0.03, 0.03], [-0.028, 0.012, 0.03]];
     for (const s of [-1, 1]) {
-      const g = plate(scale, 0.011, { bevel: 0.0055, bevelSegs: 4, rim: 0.002 });
+      const g = plate(scale, 0.011, { bevel: 0.0055, bevelSegs: 3, rim: 0.002 });
       K(g, 'rubber', { at: [s * 0.0145, 0, 0], tone: 0.4 });
       for (let i = 0; i < 9; i++) {
         const y = 0.026 - i * 0.009, z = -0.0075 - i * 0.0021;
@@ -223,7 +223,7 @@ export function tidebreaker(kit) {
       }
       kit.fasten(G.slotScrew(0.0042), 'brass', [[s * 0.0198, 0.038, -0.009]], [s, 0, 0]);
     }
-    K(plate([[-0.05, -0.078, 0.004], [0.004, -0.087, 0.004], [0.004, -0.07, 0.003], [-0.048, -0.061, 0.003]], 0.034, { bevel: 0.003, bevelSegs: 3 }), 'brass', { tone: 0.3 });
+    K(plate([[-0.05, -0.078, 0.004], [0.004, -0.087, 0.004], [0.004, -0.07, 0.003], [-0.048, -0.061, 0.003]], 0.034, { bevel: 0.003, bevelSegs: 2 }), 'brass', { tone: 0.3 });
     K(turn([[-0.0022, 0.0085], [0.0022, 0.0085]], { segs: 20 }), 'blackIron', { at: [0, -0.088, -0.024], dir: [0, -1, 0.16] });
   }
 
@@ -251,7 +251,7 @@ export function tidebreaker(kit) {
     const pad = [[-0.379, 0.0, 0.004], [-0.379, 0.16, 0.004], [-0.392, 0.162, 0.006]];
     for (let i = 0; i < 9; i++) { const y = 0.152 - i * 0.0172; pad.push([-0.402 + Math.abs(i - 4) * 0.0008, y, 0.003], [-0.402 + Math.abs(i - 4) * 0.0008, y - 0.0115, 0.003], [-0.396, y - 0.013, 0.0012], [-0.396, y - 0.0157, 0.0012]); }
     pad.push([-0.392, -0.002, 0.005]);
-    K(plate(pad, 0.044, { bevel: 0.005, bevelSegs: 3, rim: 0 }), 'rubber');
+    K(plate(pad, 0.044, { bevel: 0.005, bevelSegs: 2, rim: 0 }), 'rubber');
     kit.fasten(G.socketBolt(0.0045), 'blackIron', [[-0.0105, 0.075, -0.32], [-0.0105, 0.022, -0.327], [-0.0105, 0.076, -0.122]], [-1, 0, 0]);
     kit.fasten(G.socketBolt(0.0045), 'blackIron', [[0.0105, 0.075, -0.32], [0.0105, 0.022, -0.327], [0.0105, 0.076, -0.122]], [1, 0, 0]);
   }
@@ -259,9 +259,9 @@ export function tidebreaker(kit) {
   function sight() {
     // Ring sight on a dovetail, with a wire-thin post and a pip lit from the breech.
     K(plate(rect(-0.022, 0.172, 0.05, 0.18, 0.002), 0.022, { bevel: 0.0016 }), 'blackIron');
-    K(plate([[-0.0135, 0, 0.002], [0.0135, 0, 0.002], [0.01, 0.014, 0.006], [-0.01, 0.014, 0.006]], 0.014, { plane: 'front', bevel: 0.0018 }), 'blackIron', { at: [0, 0.178, 0.02] });
+    K(plate([[-0.0135, 0, 0.002], [0.0135, 0, 0.002], [0.01, 0.0175, 0.004], [-0.01, 0.0175, 0.004]], 0.014, { plane: 'front', bevel: 0.0018 }), 'blackIron', { at: [0, 0.178, 0.02] });
     K(turn([[-0.011, 0.0165], [-0.011, 0.0202], [0.009, 0.0202], [0.014, 0.0185], [0.014, 0.0165], [-0.011, 0.0165]], { segs: 32, round: 0.0009 }), 'blackIron', { at: [0, 0.214, 0.02] });
-    for (let i = 0; i < 3; i++) { const a = -Math.PI / 2 + (i * Math.PI * 2) / 3; K(plate(rect(0.0062, -0.00065, 0.017, 0.00065, 0.0003), 0.0016, { plane: 'front', bevel: 0.0003, bevelSegs: 1 }), 'blackIron', { at: [0, 0.214, 0.022], rot: [0, 0, a] }); }
+    for (let i = 0; i < 3; i++) { const a = -Math.PI / 2 + (i * Math.PI * 2) / 3; K(plate(rect(0.0062, -0.00065, 0.017, 0.00065, 0.0003), 0.0016, { plane: 'front', bevel: 0.0003 }), 'blackIron', { at: [0, 0.214, 0.022], rot: [0, 0, a] }); }
     K(turn([[0, 0.0052], [0, 0.0066], [0.0018, 0.0066], [0.0018, 0.0052], [0, 0.0052]], { segs: 28, round: 0.0003 }), 'brass', { at: [0, 0.214, 0.021] });
     K(turn([[0, 0], [0, 0.0012], [0.001, 0.0008], [0.0012, 0]], { segs: 10, round: 0.0002 }), 'brass', { at: [0, 0.214, 0.021], pulse: 2 });
     kit.fasten(G.slotScrew(0.0036), 'brass', [[-0.0112, 0.1762, -0.008], [-0.0112, 0.1762, 0.04]], [-1, 0, 0]);
@@ -270,8 +270,8 @@ export function tidebreaker(kit) {
     // Pressure gauge at the back, where the shooter reads heat off a needle.
     const at = [-0.021, 0.187, -0.0975], back = [0, 0, -1];
     K(turn([[-0.018, 0], [-0.018, 0.013], [-0.012, 0.0195], [0.004, 0.0195], [0.0068, 0.0205], [0.008, 0.019], [0.008, 0.0165], [0.0045, 0.016]], { segs: 32 }), 'brass', { at, dir: back });
-    K(plate(circle(0, 0, 0.0165, 36), 0.002, { plane: 'front', bevel: 0.0002, bevelSegs: 1, mark: { cell: MARK.dial, a: 0, b: 0, w: 0.034, h: 0.034, side: 0 } }), 'blackIron', { at: [at[0], at[1], at[2] - 0.0032], tone: 0.2, wear: 0 });
-    K(plate([[-0.0011, -0.0045, 0.0005], [0.0011, -0.0045, 0.0005], [0.0004, 0.0122, 0.0002], [-0.0004, 0.0122, 0.0002]], 0.0008, { plane: 'front', bevel: 0.0002, bevelSegs: 1 }), 'brass', { at: [at[0], at[1], at[2] - 0.0052], bone: 'needle', pulse: 1.3 });
+    K(plate(circle(0, 0, 0.0165, 36), 0.002, { plane: 'front', bevel: 0.0002, mark: { cell: MARK.dial, a: 0, b: 0, w: 0.034, h: 0.034, side: 0 } }), 'blackIron', { at: [at[0], at[1], at[2] - 0.0032], tone: 0.2, wear: 0 });
+    K(plate([[-0.0011, -0.0045, 0.0005], [0.0011, -0.0045, 0.0005], [0.0004, 0.0122, 0.0002], [-0.0004, 0.0122, 0.0002]], 0.0008, { plane: 'front', bevel: 0.0002 }), 'brass', { at: [at[0], at[1], at[2] - 0.0052], bone: 'needle', pulse: 1.3 });
     K(G.rivet(0.0022), 'brass', { at: [at[0], at[1], at[2] - 0.0052], dir: back, bone: 'needle' });
     K(tube([[-0.021, 0.18, -0.08], [-0.021, 0.168, -0.076], [-0.018, 0.156, -0.074]], 0.0048, { segs: 12 }), 'brass');
     K(G.fitting(0.0052), 'brass', { at: [-0.0185, 0.158, -0.074], dir: [0, 1, 0], scale: 0.9 });
@@ -279,18 +279,18 @@ export function tidebreaker(kit) {
 
   function plumbing() {
     // Feed line from the bottle valve over the receiver, and the ram's supply and return.
-    K(tube([[0.0, 0.133, -0.142], [0.012, 0.16, -0.13], [0.018, 0.181, -0.085], [0.0165, 0.1835, -0.02], [0.0165, 0.181, 0.06], [0.0165, 0.179, 0.18]], 0.0044, { segs: 10, rows: 44 }), 'verdigrisCopper');
+    K(tube([[0.0, 0.133, -0.142], [0.012, 0.16, -0.13], [0.018, 0.181, -0.085], [0.0165, 0.1835, -0.02], [0.0165, 0.181, 0.06], [0.0165, 0.179, 0.18]], 0.0044, { segs: 10, rows: 28 }), 'verdigrisCopper');
     for (const z of [0.07, 0.17]) K(plate([[-0.0085, -0.004, 0.002], [0.0085, -0.004, 0.002], [0.0068, 0.0066, 0.005], [-0.0068, 0.0066, 0.005]], 0.008, { plane: 'front', bevel: 0.0014 }), 'blackIron', { at: [0.0165, 0.179, z], micro: true });
     K(G.fitting(0.0048), 'brass', { at: [0.0165, 0.179, 0.192], dir: [0, 0, -1] });
     for (const s of [-1, 1]) {
       const y0 = s < 0 ? 0.046 : 0.03;
-      K(tube([[s * 0.022, RAM, 0.138], [s * 0.043, RAM - 0.004, 0.142], [s * 0.05, y0 - 0.002, 0.18], [s * 0.05, y0 + 0.004, 0.26], [s * 0.049, y0 - 0.002, 0.35], [s * 0.045, RAM, 0.4], [s * 0.028, RAM, 0.413]], G.ribbed(0.0062, 0.0062, 0.15), { rows: 140, segs: 7 }), 'rubber', { tone: s < 0 ? 0.6 : 0.35 });
+      K(tube([[s * 0.022, RAM, 0.138], [s * 0.043, RAM - 0.004, 0.142], [s * 0.05, y0 - 0.002, 0.18], [s * 0.05, y0 + 0.004, 0.26], [s * 0.049, y0 - 0.002, 0.35], [s * 0.045, RAM, 0.4], [s * 0.028, RAM, 0.413]], G.ribbed(0.0062, 0.0062, 0.15), { rows: 104, segs: 6 }), 'rubber', { tone: s < 0 ? 0.6 : 0.35 });
       K(G.fitting(0.0062), 'brass', { at: [s * 0.0225, RAM, 0.138], dir: [s, 0, 0.05] });
       K(G.fitting(0.0062), 'brass', { at: [s * 0.029, RAM, 0.413], dir: [s, 0, -0.15] });
     }
     // Bleed valve under the breech.
     K(turn([[0, 0.0062], [0.01, 0.0062], [0.011, 0.0092], [0.016, 0.0092], [0.018, 0.007], [0.018, 0]], { segs: 20 }), 'brass', { at: [0, 0.058, 0.108], dir: [0, -1, 0], micro: true });
     // Stamped tag wired to the trigger guard.
-    K(plate(rect(-0.0125, -0.0095, 0.0125, 0.0095, 0.003), 0.0012, { bevel: 0.0004, bevelSegs: 1, holes: [circle(-0.0085, 0.0055, 0.0016, 10)], mark: { cell: MARK.bar, a: 0.001, b: -0.0005, w: 0.017, h: 0.017 } }), 'brass', { at: [-0.0338, 0.0905, 0.163], tone: 0.7, micro: true });
+    K(plate(rect(-0.0125, -0.0095, 0.0125, 0.0095, 0.003), 0.0012, { bevel: 0.0004, holes: [circle(-0.0085, 0.0055, 0.0016, 10)], mark: { cell: MARK.bar, a: 0.001, b: -0.0005, w: 0.017, h: 0.017 } }), 'brass', { at: [-0.0338, 0.0905, 0.163], tone: 0.7, micro: true });
   }
 }

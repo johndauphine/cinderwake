@@ -1,15 +1,15 @@
-﻿/** Fixed pool of continuous sources (flame gouts, steam, drips...). Handles are plain objects the caller moves. */
+/** Fixed pool of continuous sources (flame gouts, steam, drips...). Handles are plain objects the caller moves. */
 import * as THREE from 'three';
 
-const MAX = 48;
+const MAX = 96;
 
 export class EmitterPool {
   constructor(streams, lights, scale) {
     this.streams = streams; this.lights = lights; this.scale = scale;
     this.list = Array.from({ length: MAX }, () => ({
-      used: false, kind: '', on: true, level: 1, radius: 0.4, rate: 1,
+      used: false, keep: false, kind: '', on: true, level: 1, radius: 0.4, rate: 1,
       pos: new THREE.Vector3(), dir: new THREE.Vector3(0, 1, 0), acc: 0, n: 0, slot: null, ramp: 0,
-      release() { this.used = false; },
+      release() { this.used = this.keep = false; },
     }));
   }
 
@@ -40,5 +40,6 @@ export class EmitterPool {
     }
   }
 
-  clear() { for (const e of this.list) e.used = false; }
+  /** Between waves everything stops except sources that belong to the arena itself. */
+  clear() { for (const e of this.list) if (!e.keep) e.used = false; }
 }

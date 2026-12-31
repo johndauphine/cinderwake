@@ -131,7 +131,7 @@ export async function lab(ctx, api) {
           vec3 c = lit * b.a + vec3(0.05, 0.07, 0.08) * (1.0 - b.a) + vec3(3.0, 1.1, 0.25) * b.b * 0.5; gl_FragColor = vec4(c, 1.0); }`,
       }));
       m.position.set(-2.85 + (i % 8) * 1.02 * 0.8, 2.6 - Math.floor(i / 8) * 1.1, 1.5); m.scale.setScalar(0.8);
-      m.userData.cwNoPrepass = true; scene.add(m);
+      m.material.userData.cwPrepass = true; scene.add(m);
     }
   }
 
@@ -176,3 +176,4 @@ export async function lab(ctx, api) {
     },
   };
 }
+

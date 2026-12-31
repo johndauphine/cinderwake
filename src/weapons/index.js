@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Weapons system (DESIGN.md sections 1 and 4).
  *
  * Contract:  current, fire(), vent(), build(name, opts) -> Object3D with `muzzle`, `grip`, `support` nodes
@@ -44,13 +44,13 @@ export async function create(ctx) {
     return [id, {
       id, name: id, label: spec.label, spec, object, state: heat, motion: createMotion(),
       muzzle: node('muzzle'), bores: spec.bores.map(node), ventNode: node('vent'), ejectNode: node('eject'),
-      interval: 60 / spec.rpm, wait: 0, bloom: 0, step: 0, calm: 9, steam: [],
+      interval: 60 / spec.rpm, shown: false, wait: 0, bloom: 0, step: 0, calm: 9, steam: [],
       get heat() { return heat.heat; },
       get spread() { return cone(this); },
     }];
   }));
 
-  let cur = guns.get(ORDER[0]), last = ORDER[1], swapT = 0, buffT = 0, trigger = 0, firedFrame = -9, ventFrame = -9, swapFrame = -9, dryT = 0, parent = null;
+  let cur = guns.get(ORDER[0]), last = ORDER[1], swapT = 0, buffT = 0, trigger = 0, firedFrame = -9, ventFrame = -9, swapFrame = -9, dryT = 0;
   const queue = [];      // second bore of the Hullgate
   const hudVent = { t: 0, a: 0, b: 0, missed: false }, hud = { id: cur.id, heat: 0, spread: 0, vent: null, flasks: flasks.count };
 
@@ -261,7 +261,7 @@ export async function create(ctx) {
     fire, vent, equip,
     swap: () => equip(last),
     /** Puts the gun in hand under a node, such as the rig's right-hand socket, and shows it. */
-    attach(node) { parent = node; node.add(cur.object); cur.object.visible = cur.shown = true; return cur.object; },
+    attach(node) { node.add(cur.object); cur.object.visible = cur.shown = true; return cur.object; },
     throwHold() { return api.enabled && !cur.state.venting && flasks.hold(); },
     throwRelease: () => flasks.release(),
     throwCancel: () => flasks.cancel(),

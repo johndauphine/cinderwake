@@ -459,7 +459,7 @@ void main() {
   float edge = smoothstep(0.13, 0.50, r2);
   float beat = 0.75 + 0.25 * sin(cwTime * 6.5);
   col = mix(col, col * vec3(0.50, 0.13, 0.09) + vec3(0.035, 0.002, 0.001), clamp(edge * (uHurt * 1.1 + uLow * 0.7 * beat), 0.0, 0.88));
-  col *= 1.0 + vec3(1.5, 0.75, 0.10) * uVent * edge;
+  col = mix(col, l * vec3(2.0, 1.12, 0.42) + vec3(0.030, 0.014, 0.002), clamp(uVent * edge * 0.6, 0.0, 0.7));
 
   col = clamp(col, 0.0, 1.0);
   col = mix(1.055 * pow(col, vec3(0.41666)) - 0.055, col * 12.92, vec3(lessThanEqual(col, vec3(0.0031308))));

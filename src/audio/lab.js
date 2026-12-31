@@ -3,7 +3,7 @@
  * Views: weapons, distant, impacts, voices, saint, foley, ui, place, instruments   waveform + spectrogram per sound
  *        takes    every take of six busy sounds, to see that repeats differ
  *        loops    the join of each loop, zoomed
- *        score    12 s of every music state through the real mixer
+ *        score    eight bars of every music state through the real mixer
  *        mix      a scripted fight, a quiet minute and a worst case through the real mixer
  *        table    all measurements
  * Click a cell to hear it. window.__AUDIO holds the full report, window.__AUDIO_DONE is set when it is drawn.

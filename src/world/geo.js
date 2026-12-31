@@ -148,7 +148,7 @@ export function chamferBox(w, h, d, c = 0.02) {
 }
 
 /** Rough-hewn stone block: worn corners, uneven faces, the odd broken edge. */
-export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, chip = 0.5, slant = false } = {}) {
+export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, chip = 0.5, slant = false, joint = false } = {}) {
   const n = (v) => Math.max(1, Math.min(6, Math.round(v / seg)));
   const src = new THREE.BoxGeometry(w, h, d, n(w) + 1, n(h) + 1, n(d));
   const p = src.attributes.position, s = rng() * 900;
@@ -180,7 +180,14 @@ export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, 
     }
     p.setXYZ(i, q.x, q.y, q.z);
   }
-  return crease(src, 0.62);
+  const g = crease(src, 0.62);
+  if (joint) {
+    // Faces inside a wall joint see little light; without this, lamps outline every block.
+    const r = g.attributes.position, sh = new Float32Array(r.count);
+    for (let i = 0; i < r.count; i++) sh[i] = Math.min(1, Math.max(0.12, 1 - (d / 2 - Math.abs(r.getZ(i)) - 0.035) * 14));
+    g.setAttribute('shade', new THREE.BufferAttribute(sh, 1));
+  }
+  return g;
 }
 
 /** Broken stone: an icosphere cut by random planes and roughened. */
@@ -236,6 +243,21 @@ export function lathe(profile, seg = 24, { arc = Math.PI * 2, wobble = 0, seed =
     }
   }
   return make(pos, nor, uv, idx);
+}
+
+/** Tears the two open edges of a partial lathe: rim points wander along the arc by height. */
+export function tearArc(g, arc, seed, reach = 0.3, amp = 0.2) {
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    let a = Math.atan2(z, x);
+    if (a < -1e-4) a += Math.PI * 2;
+    const k0 = Math.max(0, 1 - a / reach), k1 = Math.max(0, 1 - (arc - a) / reach);
+    const w = (s) => (noise3(y * 2.3 + s, s, 1) + 0.6 * noise3(y * 7.1, s, 3) - 0.8) * amp;
+    const d = k0 * w(seed) + k1 * w(seed + 9), c = Math.cos(d), s = Math.sin(d);
+    p.setX(i, x * c - z * s); p.setZ(i, x * s + z * c);
+  }
+  return g;
 }
 
 /** Closed cylinder with chamfered rims, along Y, centred. */
@@ -468,7 +490,7 @@ export function roofSheet(w, len, rng, tear = 0.4) {
   }
   const gone = (i, j) => {
     const x = i / nx - 0.5, z = j / nz - 0.5, e = Math.max(Math.abs(x), Math.abs(z)) * 2;
-    return fbm3(x * w * 1.1 + s, 3, z * len * 1.1, 3) + Math.max(0, e - 0.62) * 0.75 * tear > 0.7;
+    return fbm3(x * w * 1.1 + s, 3, z * len * 1.1, 3) + Math.max(0, e - 0.7) * 1.1 * tear > 0.77;
   };
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     if (gone(i, j)) continue;

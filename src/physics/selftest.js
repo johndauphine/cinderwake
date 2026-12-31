@@ -166,6 +166,31 @@ const TESTS = {
     ok(deep === 0, `${deep} sunk into the floor`);
   },
 
+  'bodies: a heap does not interpenetrate'(ok) {
+    const s = createSimulation({ colliders: [floor(), box(0, 1, -1.3, 2, 1, 0.3), box(0, 1, 1.3, 2, 1, 0.3), box(1.3, 1, 0, 0.3, 1, 2), box(-1.3, 1, 0, 0.3, 1, 2)] }), rng = createRng(9);
+    const all = [];
+    for (let i = 0; i < 120; i++) {
+      const half = v(rng.range(0.08, 0.2), rng.range(0.08, 0.2), rng.range(0.08, 0.2));
+      all.push({ half, b: s.addBody({ shape: { type: 'box', half }, mass: 5, pos: v(((i % 4) - 1.5) * 0.44, 0.3 + Math.floor(i / 16) * 0.45, ((Math.floor(i / 4) % 4) - 1.5) * 0.44) }) });
+    }
+    for (let i = 0; i < 360; i++) s.step();
+    // Independent of the solver: how far is any corner of one box inside another?
+    const p = v(0, 0, 0), q = new THREE.Quaternion(), o = v(0, 0, 0), w = v(0, 0, 0), r = new THREE.Quaternion();
+    let deepest = 0;
+    for (const a of all) for (const c of all) {
+      if (a === c) continue;
+      a.b.position(p); a.b.quaternion(q); c.b.position(o); c.b.quaternion(r).invert();
+      if (p.distanceTo(o) > a.half.length() + c.half.length()) continue;
+      for (let k = 0; k < 8; k++) {
+        w.set(k & 1 ? 1 : -1, k & 2 ? 1 : -1, k & 4 ? 1 : -1).multiply(a.half).applyQuaternion(q).add(p).sub(o).applyQuaternion(r);
+        deepest = Math.max(deepest, Math.min(c.half.x - Math.abs(w.x), c.half.y - Math.abs(w.y), c.half.z - Math.abs(w.z)));
+      }
+    }
+    const top = Math.max(...all.map((e) => e.b.position(p).y));
+    ok(deepest < 0.012, `deepest corner ${(deepest * 1000).toFixed(1)} mm inside a neighbour`);
+    ok(top > 0.9, `heap stands ${top.toFixed(2)} m high, ${s.stats.manifolds} contact patches, ${s.stats.active} awake`);
+  },
+
   'bodies: cap recycles and life expires'(ok) {
     const s = createSimulation({ colliders: [floor()] });
     let gone = 0;
@@ -289,6 +314,28 @@ const TESTS = {
     }
   },
 
+  'ragdoll: cannot spin or throw itself in free flight'(ok) {
+    for (const pose of ['aim', 'run', 'stand']) {
+      const s = createSimulation({ colliders: [] }), rig = createDummy({ meshes: false, pose: POSES[pose] });
+      rig.root.position.set(0, 30, 0);
+      const d = s.ragdoll(rig, { impulse: v(60, 0, -160), point: v(0.1, 31.3, 0) });
+      const spin = () => {
+        const c = [0, 0, 0], u = [0, 0, 0], l = v(0, 0, 0), r = v(0, 0, 0), w = v(0, 0, 0);
+        for (let i = 0; i < d.n; i++) for (let k = 0; k < 3; k++) { c[k] += d.X[i * 3 + k] / d.M[i] / d.mass; u[k] += d.V[i * 3 + k] / d.M[i] / d.mass; }
+        for (let i = 0; i < d.n; i++) {
+          r.set(d.X[i * 3] - c[0], d.X[i * 3 + 1] - c[1], d.X[i * 3 + 2] - c[2]);
+          w.set(d.V[i * 3] - u[0], d.V[i * 3 + 1] - u[1], d.V[i * 3 + 2] - u[2]).divideScalar(d.M[i]);
+          l.add(r.cross(w));
+        }
+        return l.length();
+      };
+      const a = spin();
+      let most = 0;
+      for (let i = 0; i < 80; i++) { s.step(); most = Math.max(most, spin()); }
+      ok(most < a * 1.1 + 1, `${pose}: angular momentum starts at ${a.toFixed(1)}, never above ${most.toFixed(1)}`);
+    }
+  },
+
   'ragdoll: works on an unknown skeleton'(ok) {
     const s = createSimulation({ colliders: [floor()] }), root = new THREE.Group(), bones = {};
     const bone = (n, p, x, y, z) => { const b = (bones[n] = new THREE.Bone()); b.position.set(x, y, z); (p ? bones[p] : root).add(b); };
@@ -327,12 +374,13 @@ const TESTS = {
   },
 
   'cost: 300 active bodies and 10 ragdolls'(ok, note) {
-    const s = createSimulation({ colliders: [floor(), box(0, 0.5, -4, 4, 0.5, 0.3), box(4, 0.5, 0, 0.3, 0.5, 4), box(-4, 0.5, 0, 0.3, 0.5, 4)] }), rng = createRng(5);
+    const s = createSimulation({ colliders: [floor(), box(0, 1, -1.8, 2, 1, 0.3), box(0, 1, 1.8, 2, 1, 0.3), box(1.8, 1, 0, 0.3, 1, 2), box(-1.8, 1, 0, 0.3, 1, 2)] }), rng = createRng(5);
+    s.stats.insomnia = true;
     const fill = () => {
       for (let i = 0; i < 300; i++) {
         s.addBody({
           shape: { type: 'box', half: v(rng.range(0.08, 0.22), rng.range(0.08, 0.22), rng.range(0.08, 0.22)) }, mass: 5,
-          pos: v(((i % 8) - 3.5) * 0.5, 0.4 + Math.floor(i / 64) * 0.5, ((Math.floor(i / 8) % 8) - 3.5) * 0.5),
+          pos: v(((i % 6) - 2.5) * 0.46, 0.3 + Math.floor(i / 36) * 0.42, ((Math.floor(i / 6) % 6) - 2.5) * 0.46),
         });
       }
       for (let i = 0; i < 10; i++) {
@@ -347,7 +395,7 @@ const TESTS = {
     fill();
     const times = [];
     let patches = 0, active = 300;
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 200; i++) {
       const t = performance.now();
       s.step();
       times.push(performance.now() - t);
@@ -356,8 +404,8 @@ const TESTS = {
     }
     const mean = times.reduce((a, b) => a + b) / times.length;
     times.sort((a, b) => a - b);
-    note.cost = { mean: +mean.toFixed(2), p95: +times[85].toFixed(2), max: +times[89].toFixed(2), patches, active };
-    ok(mean < 2, `mean ${mean.toFixed(2)} ms, 95th percentile ${times[85].toFixed(2)} ms, ${patches} contact patches, at least ${active} active`);
+    note.cost = { mean: +mean.toFixed(2), p95: +times[190].toFixed(2), max: +times[199].toFixed(2), patches, active };
+    ok(mean < 2 && active === 300, `mean ${mean.toFixed(2)} ms, 95th percentile ${times[190].toFixed(2)} ms, ${patches} contact patches, at least ${active} active`);
   },
 };
 
