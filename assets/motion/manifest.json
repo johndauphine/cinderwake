@@ -1,0 +1,34 @@
+{
+ "ual1.glb": {
+  "author": "Quaternius",
+  "license": "CC0-1.0",
+  "source": "https://opengameart.org/content/universal-animation-library",
+  "bytes": 6671104
+ },
+ "ual2.glb": {
+  "author": "Quaternius",
+  "license": "CC0-1.0",
+  "source": "https://opengameart.org/content/universal-animation-library-2",
+  "bytes": 8061600
+ },
+ "captured.bin": {
+  "what": "Motion capture clips, from the user's own Iron Tide project, which converted and combined the sources",
+  "sources": [
+   {
+    "use": "legs in walking, running and crouched movement",
+    "name": "100STYLE dataset",
+    "author": "Ian Mason, Sebastian Starke, Taku Komura",
+    "license": "CC-BY-4.0",
+    "source": "https://zenodo.org/records/8127870"
+   },
+   {
+    "use": "all other movement, and captured_rest.json",
+    "name": "Rocketbox Avatar Library",
+    "author": "Microsoft",
+    "license": "MIT, see LICENSE-Rocketbox-MIT.md",
+    "source": "https://github.com/microsoft/Microsoft-Rocketbox"
+   }
+  ],
+  "bytes": 97036
+ }
+}
