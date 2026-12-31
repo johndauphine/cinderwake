@@ -46,27 +46,29 @@
  *       appears later in play; it does not need to be in the scene.
  *   cut() drops temporal history. Call it on a camera cut or a respawn.
  *   captureSky() rebuilds the environment after moving the sun. Slow (about 10 ms); never call it in play.
- *   stats.gpu holds milliseconds per pass when the page has ?gpu.
+ *   stats.gpu holds milliseconds per pass and stats.tris triangles per pass when the page has ?gpu.
  */
 import * as THREE from 'three';
 import { U } from './shared.js';
 import { blueNoise, hazeNoise } from './noise.js';
-import { createSun, syncSun } from './sun.js';
-import { createPrepass, PRE_BIT, LIGHT_BIT } from './prepass.js';
+import { createSun, syncSun, proxyLevels } from './sun.js';
+import { buildShadowProxies } from './proxy.js';
+import { createPrepass, PRE_BIT, LOOSE_BIT, LIGHT_BIT } from './prepass.js';
 import { createSky } from './sky.js';
 import * as P from './passes.js';
 
 const TIERS = {
-  low: { slices: 1, steps: 4, taps: 7, ssr: 0, bloom: 5, motion: false },
-  high: { slices: 2, steps: 4, taps: 12, ssr: 26, bloom: 6, motion: true },
-  ultra: { slices: 3, steps: 5, taps: 18, ssr: 40, bloom: 6, motion: true },
+  // slices 0: no AO. haze: fraction of full size. motion also covers depth of field.
+  low: { slices: 0, steps: 0, taps: 4, contact: false, ssr: 0, bloom: 4, motion: false, haze: 4, wide: true },
+  high: { slices: 2, steps: 4, taps: 12, contact: true, ssr: 26, bloom: 6, motion: true, haze: 2, wide: false },
+  ultra: { slices: 3, steps: 5, taps: 18, contact: true, ssr: 40, bloom: 6, motion: true, haze: 2, wide: false },
 };
 
 const GRADE = {
   exposure: 1.12, auto: 0.35, bloom: 0.055, saturation: 1.04, contrast: 1.06, vignette: 0.34, grain: 0.016,
   sharpen: 0.16, fringe: 0.0022, desaturate: 0.7, shutter: 0.32, dof: null, haze: 1,
   shadowTint: [0.86, 1.02, 1.09], highTint: [1.045, 1.0, 0.94], lift: [0.0016, 0.0026, 0.0031],
-  fog: { density: 0.015, falloff: 0.12, base: 0, range: 70, color: [0.036, 0.066, 0.080] },
+  fog: { density: 0.013, falloff: 0.19, base: 0, range: 70, color: [0.036, 0.066, 0.080] },
 };
 
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
@@ -95,7 +97,7 @@ export async function create(ctx) {
 
   U.cwNoise.value = blueNoise(ctx.rng.fork(11));
   const haze = hazeNoise(ctx.rng.fork(12));
-  const sun = createSun(ctx);
+  const sun = createSun(ctx, tier.wide);
   renderer.autoClear = false;
   const sky = createSky(ctx, blit);
   renderer.autoClear = true;
@@ -113,7 +115,7 @@ export async function create(ctx) {
     ao: color({ ...nearest, format: THREE.RGFormat }),
     screen: color(nearest),
     vol: [color(), color()],
-    hdr: color({ depthBuffer: true }),
+    hdr: color({ depthBuffer: true, depthTexture: new THREE.DepthTexture(4, 4, THREE.FloatType) }),
     hist: [color(), color()],
     post: [color(), color()],
     half: color({ generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }),
@@ -122,16 +124,16 @@ export async function create(ctx) {
     meter: [color(nearest), color(nearest)],
     tiny: color(),
   };
-  T.pre.depthTexture.minFilter = T.pre.depthTexture.magFilter = THREE.NearestFilter;
+  for (const t of [T.pre, T.hdr]) t.depthTexture.minFilter = t.depthTexture.magFilter = THREE.NearestFilter;
 
   // ---- passes
-  const ao = P.ao(tier.slices, tier.steps), screen = P.screen(tier.taps), vol = P.volume(q.volumetricSteps || 24);
-  const fog = P.fogQuad(), taa = P.taa(), down = P.down(), up = P.up(), meter = P.meter();
-  const dof = P.dof(), motion = P.motion(), final = P.final();
+  const ao = tier.slices ? P.ao(tier.slices, tier.steps) : null, screen = P.screen(tier), vol = P.volume(q.volumetricSteps || 24, tier.haze);
+  const fog = P.fogQuad(tier.haze), taa = P.taa(), down = P.down(), up = P.up(), meter = P.meter();
+  const dof = P.dof(), motion = P.motion(), final = P.final(), copy = P.copy();
   vol.uniforms.tHaze.value = haze;
   U.cwPrev.value = T.half.texture;
   U.cwScreen.value = T.screen.texture;
-  U.cwSsr.value = q.ssr ? tier.ssr : 0;
+  const ssr = q.ssr ? tier.ssr : 0;
 
   const fogMesh = new THREE.Mesh(tri.geometry, fog);
   fogMesh.name = 'haze';
@@ -148,16 +150,25 @@ export async function create(ctx) {
   const viewProj = new THREE.Matrix4(), invViewProj = new THREE.Matrix4(), sunView = new THREE.Vector3();
   const keepPos = new THREE.Vector3(), keepQuat = new THREE.Quaternion(), twist = new THREE.Quaternion(), euler = new THREE.Euler();
   const axis = new THREE.Vector3(), size = new THREE.Vector2();
-  let frame = 0, reset = true, clock = 0, aim = 0, hazeNow = 1, width = 0, height = 0;
+  let arena = null, frame = 0, reset = true, resized = false, drawn = false, clock = 0, aim = 0, hazeNow = 1, width = 0, height = 0;
 
+  /** Safe to call at any time and as often as needed: the picture and the exposure carry over to the new size. */
   function setSize(w, h) {
     renderer.setSize(w, h, false);
     renderer.getDrawingBufferSize(size);
-    if (size.x === width && size.y === height) return;
+    if (size.x !== width || size.y !== height) resize();
+    // Touching the canvas size blanks it, so draw again before the browser shows it.
+    if (drawn) render(0);
+  }
+
+  function resize() {
+    const last = frame & 1, old = T.hist[last];
     width = Math.max(size.x, 8); height = Math.max(size.y, 8);
     const hw = Math.ceil(width / 2), hh = Math.ceil(height / 2);
+    if (drawn) T.hist[last] = color();
     for (const t of [T.pre, T.screen, T.hdr, ...T.hist, ...T.post]) t.setSize(width, height);
-    for (const t of [T.ao, ...T.vol, T.half]) t.setSize(hw, hh);
+    for (const t of [T.ao, T.half]) t.setSize(hw, hh);
+    for (const t of T.vol) t.setSize(Math.ceil(width / tier.haze), Math.ceil(height / tier.haze));
     for (let i = 0; i < T.down.length; i++) {
       const dw = Math.max(1, hw >> (i + 1)), dh = Math.max(1, hh >> (i + 1));
       T.down[i].setSize(dw, dh);
@@ -165,7 +176,15 @@ export async function create(ctx) {
     }
     T.meter.forEach((t) => t.setSize(1, 1));
     U.cwRes.value.set(width, height, 1 / width, 1 / height);
-    reset = true;
+    // The main pass receives the prepass depth by copy, which needs both to exist on the GPU.
+    renderer.initRenderTarget(T.pre);
+    renderer.initRenderTarget(T.hdr);
+    if (drawn) {
+      copy.uniforms.tSrc.value = old.texture;
+      blit(copy, T.hist[last]);
+      old.dispose();
+    }
+    resized = true;
   }
 
   function applyGrade() {
@@ -219,6 +238,11 @@ export async function create(ctx) {
     if (!width) setSize(innerWidth, innerHeight);
     const raw = ctx.time.raw || dt;
     clock += raw; frame++;
+    // Reflections read last frame's half-size picture, which a resize has just thrown away.
+    U.cwSsr.value = reset || resized ? 0 : ssr;
+
+    // The arena is complete by the first real frame, which still belongs to loading.
+    if (!arena && ctx.systems.world?.group?.children.length) buildShadowProxies(arena = ctx.systems.world.group, proxyLevels(sun));
 
     // ---- camera: shake, jitter, matrices
     keepPos.copy(camera.position); keepQuat.copy(camera.quaternion);
@@ -258,13 +282,14 @@ export async function create(ctx) {
 
     // ---- shadows: an empty view that only triggers three's shadow pass
     timer.begin('shadow');
-    pre.tagLights();
+    pre.tagLights(sun.shadow.figures);
     fogMesh.visible = false;
     camera.layers.mask = LIGHT_BIT;
     renderer.setRenderTarget(T.tiny);
     renderer.shadowMap.autoUpdate = true;
     renderer.render(scene, camera);
     renderer.shadowMap.autoUpdate = false;
+    sun.shadow.release();
     syncSun(sun);
     timer.end();
 
@@ -272,8 +297,14 @@ export async function create(ctx) {
     timer.begin('prepass');
     scene.background = null;
     camera.layers.mask = PRE_BIT | LIGHT_BIT;
-    pre.begin(frame);
+    pre.begin(frame, camera);
     try {
+      renderer.setRenderTarget(T.pre);
+      renderer.render(scene, camera);
+      // The main pass starts from this depth, so hidden surfaces are never shaded.
+      renderer.copyTextureToTexture(T.pre.depthTexture, T.hdr.depthTexture);
+      camera.layers.mask = LOOSE_BIT | LIGHT_BIT;
+      renderer.autoClear = false;
       renderer.setRenderTarget(T.pre);
       renderer.render(scene, camera);
     } finally {
@@ -284,16 +315,18 @@ export async function create(ctx) {
     timer.end();
 
     renderer.autoClear = false;
-    timer.begin('ao');
-    link(ao); blit(ao, T.ao);
-    timer.end();
+    if (ao) {
+      timer.begin('ao');
+      link(ao); blit(ao, T.ao);
+      timer.end();
+    }
     timer.begin('screen');
     link(screen); screen.uniforms.tAo.value = T.ao.texture; screen.uniforms.uSunV.value.copy(sunView);
     blit(screen, T.screen);
     timer.end();
     timer.begin('haze');
     vol.uniforms.tHist.value = T.vol[old].texture;
-    vol.uniforms.uKeep.value = reset ? 0 : 0.9;
+    vol.uniforms.uKeep.value = reset || resized ? 0 : 0.9;
     vol.uniforms.uJitUv.value.set(-jx / width, -jy / height);
     // Full-screen passes use their own camera, so the eye position has to be put back for them.
     flat.position.setFromMatrixPosition(camera.matrixWorld);
@@ -301,6 +334,7 @@ export async function create(ctx) {
     blit(vol, T.vol[cur]);
     timer.end();
     renderer.autoClear = true;
+    renderer.autoClearDepth = false;
 
     // ---- main scene
     timer.begin('scene');
@@ -312,6 +346,8 @@ export async function create(ctx) {
       renderer.render(scene, camera);
     } finally {
       U.cwOn.value = 0;
+      renderer.autoClearDepth = true;
+      pre.show();
       fogMesh.visible = false;
       scene.matrixWorldAutoUpdate = auto;
       renderer.shadowMap.autoUpdate = true;
@@ -399,7 +435,8 @@ export async function create(ctx) {
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     pre.prevVP.copy(viewProj);
     if (shaken) { camera.position.copy(keepPos); camera.quaternion.copy(keepQuat); }
-    reset = false;
+    reset = resized = false;
+    drawn = true;
     timer.poll();
   }
 
@@ -435,6 +472,7 @@ export async function create(ctx) {
     g.position.set(0, 0, -3).applyMatrix4(camera.matrixWorld);
     scene.add(g);
     grade.dof = 1;
+    blit(copy, T.tiny);
     render(1 / 60); render(1 / 60); render(1 / 60);
     grade.dof = null;
     scene.remove(g);
@@ -445,7 +483,7 @@ export async function create(ctx) {
   }
 
   const api = {
-    sun, sky, grade, targets: T, stats: { gpu: timer.ms },
+    sun, sky, grade, targets: T, stats: { gpu: timer.ms, tris: timer.tris },
     render, setSize, prewarm,
     cut() { reset = true; },
     captureSky() { syncSunNow(); sky.capture(); },
@@ -475,7 +513,7 @@ export async function create(ctx) {
     },
     dispose() {
       Object.values(T).flat().forEach((t) => { t.depthTexture?.dispose(); t.dispose(); });
-      [ao, screen, vol, fog, taa, down, up, meter, dof, motion, final].forEach((m) => m.dispose());
+      [ao, screen, vol, fog, taa, down, up, meter, dof, motion, final, copy].forEach((m) => m?.dispose());
       scene.remove(fogMesh, sky.mesh, sun, sun.target);
     },
   };
@@ -514,19 +552,21 @@ function filmCurve(out) {
 /** GPU time per pass, smoothed. Does nothing unless enabled, because queries cost a little. */
 function createTimer(renderer, on) {
   const gl = renderer.getContext(), ext = on ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
-  const ms = {};
-  if (!ext) return { ms, begin() {}, end() {}, poll() {}, clear() {} };
+  const ms = {}, tris = {};
+  if (!ext) return { ms, tris, begin() {}, end() {}, poll() {}, clear() {} };
   const free = [], live = [];
-  let open = null;
+  let open = null, from = 0, pass = '';
   return {
-    ms,
+    ms, tris,
     begin(name) {
+      pass = name; from = renderer.info.render.triangles;
       if (live.length > 200) return;
       const query = free.pop() || gl.createQuery();
       gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
       open = { name, query };
     },
     end() {
+      tris[pass] = renderer.info.render.triangles - from;
       if (!open) return;
       gl.endQuery(ext.TIME_ELAPSED_EXT);
       live.push(open);

@@ -27,6 +27,9 @@ void main() {
   gl_FragColor = vec4(fbm(vUv, 4.0, 1.0) * 0.9 + 0.5, billow(vUv, 5.0, 3.0), fbm(vUv, 6.0, 9.0) * 0.9 + 0.5, fbm(vUv, 9.0, 17.0) * 0.9 + 0.5);
 }`);
 
+// The arena's stone reflects only about 3% of the light, so shaded cover needs a strong fill to keep its shape.
+const FILL = 2.1;
+
 const VERT = /* glsl */`
 varying vec3 vDir;
 void main() {
@@ -106,9 +109,15 @@ void main() {
     // Lighting capture only: basalt walls close off the horizon except at the broken seaward side.
     float gap = smoothstep(0.35, 0.8, -dh.y);
     float wall = (1.0 - gap) * (1.0 - smoothstep(0.16, 0.34, y));
-    vec3 stone = vec3(0.046, 0.056, 0.062) + vec3(0.30, 0.095, 0.022) * pow(max(sin(atan(d.z, d.x) * 3.0 + 0.7), 0.0), 6.0) * smoothstep(-0.15, 0.05, y) * smoothstep(0.28, 0.05, y);
+    // Brighter than bare stone: they stand for wet walls and paving passing on light from the sky and the sunlit floor.
+    vec3 stone = vec3(0.112, 0.120, 0.124) + vec3(0.30, 0.095, 0.022) * pow(max(sin(atan(d.z, d.x) * 3.0 + 0.7), 0.0), 6.0) * smoothstep(-0.15, 0.05, y) * smoothstep(0.28, 0.05, y);
+    // Walls and paving opposite the sun stand in full light and throw it back. That is what models the near side of cover.
+    float facing = smoothstep(-0.1, 0.9, -dot(sh, dh));
+    stone += vec3(0.34, 0.245, 0.170) * facing;
     col = mix(col, stone, wall);
-    col = mix(col, vec3(0.040, 0.046, 0.049) + sea * 0.35, smoothstep(0.02, -0.12, y));
+    col = mix(col, vec3(0.130, 0.106, 0.086) + vec3(0.130, 0.095, 0.066) * facing + sea * 0.35, smoothstep(0.02, -0.12, y));
+    // The overcast itself fills the shade from above, which is what gives unlit shapes their form.
+    col += vec3(0.080, 0.102, 0.114) * smoothstep(0.15, 0.75, y);
   }
   gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(60.0)), 1.0);
 }`;
@@ -149,6 +158,7 @@ export function createSky(ctx, blit) {
     const next = pm.fromScene(s, 0, 0.1, 10, { size: 256 });
     uniforms.uWalls.value = 0;
     scene.environment = next.texture;
+    scene.environmentIntensity = FILL;
     env?.dispose();
     env = next;
     pm.dispose();

@@ -86,7 +86,7 @@ vec4 cwFogAnalytic(vec3 ro, vec3 rd, float from, float to) {
   float len = max(to - from, 0.0), e = rd.y * k * len;
   float od = cwFog.x * a * len * (abs(e) < 1e-3 ? 1.0 : (1.0 - exp(-clamp(e, -20.0, 20.0))) / e);
   float t = exp(-clamp(od, 0.0, 12.0));
-  vec3 s = cwFogCol + cwSunCol * (cwPhase(dot(rd, cwSunDir), 0.72) * 0.07 + 0.003);
+  vec3 s = cwFogCol + cwSunCol * (cwPhase(dot(rd, cwSunDir), 0.62) * 0.055 + 0.003);
   return vec4(s * (1.0 - t), t);
 }
 /* Fog for something at world position wp. Additive effects only lose light; they must not add haze. */
@@ -111,6 +111,12 @@ float cwAmbient(vec3 vp) {
   if (cwOn < 0.5) return 1.0;
   vec4 s = texelFetch(cwScreen, ivec2(gl_FragCoord.xy), 0);
   return abs(s.b + vp.z) < 0.03 + 0.012 * s.b ? s.r : 1.0;
+}
+/* Lamps have no shadow maps, so they would light the inside of every joint. Where the AO finds a narrow gap, only light
+   from straight ahead gets in; open surfaces (AO above 0.8) are not touched. */
+float cwGap(vec3 vp, float nl) {
+  float ao = cwAmbient(vp);
+  return clamp(abs(nl) + 2.0 * ao * ao * ao - 1.0, 0.0, 1.0);
 }
 #endif
 #if defined( STANDARD ) && defined( OPAQUE )
@@ -191,6 +197,17 @@ chunk.shadowmap_pars_fragment += lit;
     #else
 ${line}
     #endif`);
+}
+
+// A light that does not reach this pixel, or is switched off, should not cost a full shading evaluation.
+{
+  const call = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  const src = chunk.lights_fragment_begin, at = src.indexOf(call, src.indexOf('getPointLightInfo( pointLight'));
+  if (at < 0) throw new Error('render: three point light loop changed');
+  let out = `${src.slice(0, at)}if ( directLight.visible ) { directLight.color *= cwGap( geometryPosition, dot( geometryNormal, directLight.direction ) ); ${call} }${src.slice(at + call.length)}`;
+  const sun = out.indexOf(call, out.indexOf('getDirectionalLightInfo( directionalLight'));
+  out = `${out.slice(0, sun)}if ( directLight.color.r > 0.0 ) { ${call} }${out.slice(sun + call.length)}`;
+  chunk.lights_fragment_begin = out;
 }
 
 // Reflections replace the environment only where the march found something.

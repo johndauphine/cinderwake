@@ -3,8 +3,10 @@
  * octahedral view normals (rg) and screen motion since the last frame (ba), plus a readable depth texture.
  */
 import * as THREE from 'three';
+import { setView, hideUnseen } from './cull.js';
 
-export const PRE_BIT = 1 << 29; // objects that take part in the prepass
+export const PRE_BIT = 1 << 29; // stand-ins that match the real surface exactly, so their depth is reused by the main pass
+export const LOOSE_BIT = 1 << 27; // stand-ins that only approximate it: drawn later, and never hide anything
 export const LIGHT_BIT = 1 << 28; // all lights, so each pass sees the same light list and programs stay valid
 
 const VERT = /* glsl */`
@@ -96,8 +98,8 @@ export function createPrepass(ctx) {
   const jitter = { value: new THREE.Vector2() };
   const prevVP = new THREE.Matrix4(), mvp = new THREE.Matrix4();
   const cutouts = new WeakMap(), bones = new WeakMap();
-  const objects = [], originals = [];
-  let count = 0, frame = 0, noBones = null;
+  const objects = [], originals = [], solids = [], hidden = [];
+  let count = 0, nSolid = 0, nHidden = 0, frame = 0, noBones = null;
 
   function motion(renderer, _scene, camera, geometry, object) {
     // `object.cwWas` is last frame's world matrix; a gap means the object was culled or has only just appeared.
@@ -144,6 +146,8 @@ export function createPrepass(ctx) {
   function make(side, cut) {
     const m = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG, side, blending: THREE.NoBlending,
+      // A hair further away than the real surface, so rounding can never make a surface hide itself.
+      polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 32,
       uniforms: { uPrevMVP: { value: mvp }, uJitter: jitter, uPrevBones: { value: null } },
       defines: cut ? { CW_CUT: 1 } : {},
     });
@@ -153,11 +157,14 @@ export function createPrepass(ctx) {
     m.onBeforeRender = motion;
     return m;
   }
-  const solid = [make(THREE.FrontSide), make(THREE.BackSide), make(THREE.DoubleSide)];
+  const sides = () => [make(THREE.FrontSide), make(THREE.BackSide), make(THREE.DoubleSide)];
+  // Geometry without normals needs another program, but three does not notice that when it shares a material. With its
+  // own stand-in the program is made on the first frame, not in play when the draw order happens to expose it.
+  const solid = sides(), bare = sides();
 
-  function standIn(material) {
+  function standIn(material, geometry) {
     const tex = material.alphaMap || material.map;
-    if (!(material.alphaTest > 0) || !tex) return solid[material.side];
+    if (!(material.alphaTest > 0) || !tex) return (geometry.attributes.normal ? solid : bare)[material.side];
     let m = cutouts.get(material);
     if (!m) { m = make(material.side, true); cutouts.set(material, m); }
     m.uniforms.uCut.value = tex;
@@ -170,23 +177,24 @@ export function createPrepass(ctx) {
   /** Which stand-in an object gets, or null when it stays out of the prepass. */
   function pick(object) {
     const list = object.material, m = Array.isArray(list) ? list[0] : list;
-    if (!m || !m.visible || object.userData.cwNoPrepass) return null;
+    if (!m || !m.visible || object.userData.cwNoPrepass || flush(object)) return null;
     const own = m.userData.cwPrepass;
     if (own && own.isMaterial) return own;
     if (m.transparent || !m.depthWrite || !m.colorWrite || m.transmission > 0) return null;
     if (m.isShaderMaterial && own !== true) return null;
-    return standIn(m);
+    return standIn(m, object.geometry);
   }
 
   function visit(object) {
     if (!object.visible) return;
     if (object.isMesh) {
+      if (object.frustumCulled && (object.userData.cwProxied || object.children.length === 0)) solids[nSolid++] = object;
       const m = pick(object);
       if (m) {
-        object.layers.mask |= PRE_BIT;
+        object.layers.mask = (object.layers.mask & ~(PRE_BIT | LOOSE_BIT)) | (exact(object, m) ? PRE_BIT : LOOSE_BIT);
         objects[count] = object; originals[count] = object.material; count++;
         object.material = m;
-      } else object.layers.mask &= ~PRE_BIT;
+      } else object.layers.mask &= ~(PRE_BIT | LOOSE_BIT);
     } else if (object.isLight) {
       object.layers.mask |= LIGHT_BIT;
       if (object.castShadow && object.shadow) object.shadow.camera.layers.mask |= 1 << 30;
@@ -198,18 +206,43 @@ export function createPrepass(ctx) {
   return {
     jitter: jitter.value,
     prevVP,
-    /** Tag lights so the shadow-only render sees the same list as the main one. */
-    tagLights() { scene.traverseVisible(tag); },
-    begin(n) { frame = n; count = 0; visit(scene); },
+    /** Tag lights so the shadow-only render sees the same list as the main one; collect skinned casters in `list`. */
+    tagLights(list) { figures = list; scene.traverseVisible(tag); },
+    /** Swap in the stand-ins and hide what the camera cannot see. The hiding lasts until show(). */
+    begin(n, camera) {
+      frame = n; count = 0; nSolid = 0;
+      visit(scene);
+      setView(camera);
+      nHidden = hideUnseen(solids, nSolid, hidden);
+    },
     end() {
       for (let i = 0; i < count; i++) { objects[i].material = originals[i]; originals[i] = null; objects[i] = null; }
       count = 0;
     },
-    materials: solid,
+    show() {
+      for (let i = 0; i < nHidden; i++) { hidden[i].visible = true; hidden[i] = null; }
+      nHidden = 0;
+    },
   };
 }
 
+/** Cut-outs, other systems' stand-ins and anything dithering away can leave holes the stand-in does not have. */
+function exact(object, standIn) {
+  const m = Array.isArray(object.material) ? object.material[0] : object.material, fade = m.userData.uniforms?.uFade;
+  return !m.userData.cwPrepass && !standIn.defines.CW_CUT && !(fade && fade.value < 0.999);
+}
+
+/** Rivets and the like sit so close to the surface behind them that its depth, AO and shadow serve for both. */
+function flush(object) {
+  if (!object.isInstancedMesh) return false;
+  const g = object.geometry;
+  if (!g.boundingSphere) g.computeBoundingSphere();
+  return g.boundingSphere.radius < 0.035;
+}
+
+let figures = null;
 function tag(object) {
+  if (object.isSkinnedMesh && object.castShadow && !object.frustumCulled) figures.push(object);
   if (!object.isLight) return;
   object.layers.mask |= LIGHT_BIT;
   if (object.castShadow && object.shadow) object.shadow.camera.layers.mask |= 1 << 30;

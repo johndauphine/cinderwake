@@ -77,7 +77,7 @@ void main() {
 }`, { tDepth: null, tPre: null, uNF: new THREE.Vector2() }, { SLICES: slices, STEPS: steps });
 
 /** Full size: denoised AO, filtered sun shadow with contact shadows, and linear depth, in one texture. */
-export const screen = (taps) => pass(/* glsl */`
+export const screen = ({ taps, slices, contact }) => pass(/* glsl */`
 ${GEO}
 uniform sampler2D tAo;
 uniform vec3 uSunV;
@@ -100,13 +100,16 @@ float sunShadow(vec3 wp, vec3 n, float nl) {
   float m = 1.0 / ${SHADOW_DEPTH}.0, z = s.z - (0.006 + texel * 0.6) * m;
   vec2 k = vec2(0.5, 1.0) / size;
   // Comparisons at three depths estimate how far away the blocker is, which sets the penumbra width.
+  float pen = texel * 1.4;
+  #ifdef SOFT
   vec3 o = vec3(0.0);
   for (int i = 0; i < 5; i++) {
     vec2 p = s.xy + cwVogel(i, 5.0, phi) * 0.32 * k;
     o += 1.0 - vec3(tap(p, z), tap(p, z - 1.2 * m), tap(p, z - 5.0 * m));
   }
   float far = o.x > 0.01 ? (o.y * 0.45 + o.z * 0.55) / o.x : 0.0;
-  float pen = max(mix(0.014, 0.15, far * far), texel * 1.2);
+  pen = max(mix(0.014, 0.15, far * far), texel * 1.2);
+  #endif
   float lit = 0.0;
   for (int i = 0; i < TAPS; i++) lit += tap(s.xy + cwVogel(i, float(TAPS), phi) * pen * k, z);
   return lit / float(TAPS);
@@ -135,24 +138,30 @@ void main() {
   vec3 P = vpos(vUv, d), N = unoct(texelFetch(tPre, px, 0).rg);
 
   ivec2 hp = px / 2 - 1 + (px & 1), hs = textureSize(tAo, 0) - 1;
-  float sum = 0.0, wsum = 0.0;
+  float sum = 1.0, wsum = 1.0;
+  #ifdef AO
+  sum = wsum = 0.0;
   for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
     vec2 a = texelFetch(tAo, clamp(hp + ivec2(x, y) - 1, ivec2(0), hs), 0).rg;
     float w = exp(-abs(a.g - d) / (0.02 + 0.012 * d)) + 1e-4;
     sum += a.r * w; wsum += w;
   }
+  #endif
 
   float nl = dot(N, uSunV), sun = 0.0;
   if (nl > -0.25) {
     vec3 wp = (cwInvView * vec4(P, 1.0)).xyz, wn = mat3(cwInvView) * N;
     sun = sunShadow(wp, wn, nl);
+    #ifdef CONTACT
     if (sun > 0.01 && nl > 0.02 && d < 40.0) sun *= mix(contact(P, N, d), 1.0, smoothstep(26.0, 40.0, d));
+    #endif
   }
   gl_FragColor = vec4(sum / wsum, sun, d, 1.0);
-}`, { tDepth: null, tPre: null, tAo: null, uNF: new THREE.Vector2(), uSunV: new THREE.Vector3() }, { TAPS: taps });
+}`, { tDepth: null, tPre: null, tAo: null, uNF: new THREE.Vector2(), uSunV: new THREE.Vector3() },
+  { TAPS: taps, ...(taps > 4 && { SOFT: 1 }), ...(slices && { AO: 1 }), ...(contact && { CONTACT: 1 }) });
 
-/** Half-size raymarched haze: shadowed sun, sky fill and unshadowed furnace volumes. a = light kept. */
-export const volume = (steps) => pass(/* glsl */`
+/** Raymarched haze at 1/scale size: shadowed sun, sky fill and unshadowed furnace volumes. a = light kept. */
+export const volume = (steps, scale) => pass(/* glsl */`
 precision highp sampler3D;
 #include <cw_scene>
 uniform sampler2D tHist;
@@ -162,7 +171,7 @@ uniform vec3 uC[${LIGHTS}];
 uniform float uKeep; uniform vec2 uJitUv;
 varying vec2 vUv;
 void main() {
-  ivec2 px = min(ivec2(gl_FragCoord.xy) * 2, ivec2(cwRes.xy) - 1);
+  ivec2 px = min(ivec2(gl_FragCoord.xy) * SCALE, ivec2(cwRes.xy) - 1);
   float d = texelFetch(cwScreen, px, 0).b;
   vec2 uv = (vec2(px) + 0.5) * cwRes.zw;
   vec4 far = cwInvProj * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
@@ -172,7 +181,11 @@ void main() {
   vec3 rd = normalize(mat3(cwInvView) * vd), ro = cameraPosition;
   float end = min(dist, cwFog.w), j = cwBlue(gl_FragCoord.xy, 5.0);
   float mu = dot(rd, cwSunDir);
-  vec3 sun = cwSunCol * (cwPhase(mu, 0.74) * 0.18 + cwPhase(mu, 0.35) * 0.10);
+  vec3 sun = cwSunCol * (cwPhase(mu, 0.70) * 0.10 + cwPhase(mu, 0.35) * 0.08);
+  // Each step looks up the shadow a little to one side of the ray, round in a spiral, so shafts get soft edges. The
+  // offsets are the same for every pixel: neighbours then read neighbouring shadow texels, which is what keeps it cheap.
+  vec3 side = normalize(cross(cwSunDir, vec3(0.0, 1.0, 0.0))), rise = cross(side, cwSunDir);
+  vec2 o = vec2(0.45, 0.0);
   vec3 sum = vec3(0.0); float T = 1.0, t = 0.0;
   for (int i = 0; i < STEPS; i++) {
     float a = (float(i) + 1.0) / float(STEPS), t1 = end * a * (0.35 + 0.65 * a), ds = t1 - t;
@@ -180,7 +193,10 @@ void main() {
     float n = textureLod(tHaze, p * vec3(0.071, 0.11, 0.071) + vec3(cwTime * 0.011, -cwTime * 0.006, cwTime * 0.016), 0.0).r;
     float s = cwFog.x * exp(clamp(-(p.y - cwFog.z) * cwFog.y, -6.0, 2.0)) * (0.35 + 1.3 * n * n * 2.0);
     float k = exp(-s * ds);
-    sum += T * (1.0 - k) * (cwFogCol + sun * cwSunAt(p));
+    // Light scattered more than once still reaches shaded haze, so a shaft's shadow is dim, never empty.
+    float open = mix(0.38, 1.0, cwSunAt(p + (side * o.x + rise * o.y) * (0.3 + a)));
+    o = mat2(-0.737, 0.675, -0.675, -0.737) * o;
+    sum += T * (1.0 - k) * (cwFogCol + sun * open);
     T *= k; t = t1;
   }
   vec4 beyond = cwFogAnalytic(ro, rd, end, min(dist, 170.0));
@@ -197,7 +213,7 @@ void main() {
   }
   vec4 now = vec4(clamp(sum, vec3(0.0), vec3(60.0)), clamp(T, 0.0, 1.0));
 
-  // Reproject at the depth where most of the haze lies, then hold history inside what this area looks like now.
+  // Reproject at the depth where most of the haze lies, and drop history from a different depth.
   vec3 wp = ro + rd * min(dist, 30.0);
   vec4 pc = cwPrevVP * vec4(wp, 1.0);
   vec2 puv = pc.xy / max(pc.w, 1e-3) * 0.5 + 0.5;
@@ -208,32 +224,35 @@ void main() {
     vec4 h = textureLod(tHist, puv, 0.0);
     if (!any(isnan(h)) && !any(isinf(h))) {
       float moved = length((puv - vUv) * cwRes.xy);
-      now = mix(now, h, keep * (1.0 - 0.35 * smoothstep(2.0, 40.0, moved)));
+      // How much light the haze lets through tells near from far. Without this test a figure that stays put on screen
+      // while the view turns wears the bright haze of whatever was behind it a moment ago.
+      float other = smoothstep(0.03, 0.12, abs(h.a - now.a) / max(max(h.a, now.a), 0.05));
+      now = mix(now, h, keep * (1.0 - 0.35 * smoothstep(2.0, 40.0, moved)) * (1.0 - other));
     }
   }
   gl_FragColor = now;
 }`, { tHist: null, tHaze: null, uKeep: 0.9, uJitUv: new THREE.Vector2(),
   uL: Array.from({ length: LIGHTS }, () => new THREE.Vector4()), uC: Array.from({ length: LIGHTS }, () => new THREE.Vector3()),
-}, { STEPS: steps });
+}, { STEPS: steps, SCALE: scale });
 
 /** Drawn inside the main scene, after opaque surfaces and before the first transparent one. */
-export const fogQuad = () => pass(/* glsl */`
+export const fogQuad = (scale) => pass(/* glsl */`
 #include <cw_scene>
 uniform sampler2D tVol;
 void main() {
   float d = cwSceneDepth(gl_FragCoord.xy);
-  vec2 h = gl_FragCoord.xy * 0.5 - 0.5;
+  vec2 h = gl_FragCoord.xy / float(SCALE) - 0.5;
   ivec2 b = ivec2(floor(h)), hs = textureSize(tVol, 0) - 1; vec2 f = fract(h);
   vec4 sum = vec4(0.0); float ws = 0.0;
   for (int i = 0; i < 4; i++) {
     ivec2 o = ivec2(i & 1, i >> 1), p = clamp(b + o, ivec2(0), hs);
-    float pd = texelFetch(cwScreen, min(p * 2, ivec2(cwRes.xy) - 1), 0).b;
+    float pd = texelFetch(cwScreen, min(p * SCALE, ivec2(cwRes.xy) - 1), 0).b;
     float w = (o.x == 0 ? 1.0 - f.x : f.x) * (o.y == 0 ? 1.0 - f.y : f.y);
     w = (w + 0.02) / (0.02 + abs(pd - d) / max(d, 0.1));
     sum += texelFetch(tVol, p, 0) * w; ws += w;
   }
   gl_FragColor = sum / max(ws, 1e-5);
-}`, { tVol: null }, {}, {
+}`, { tVol: null }, { SCALE: scale }, {
   transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor,
   blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
 });
@@ -349,8 +368,9 @@ void main() {
   }
   float d = 1e4;
   for (int i = 0; i < 9; i++) {
-    vec2 o = cwVogel(i, 9.0, 0.0) * 0.018 * vec2(cwRes.y * cwRes.z, 1.0);
-    d = min(d, textureLod(cwScreen, vec2(0.5) + o, 0.0).b);
+    vec2 o = cwVogel(i, 9.0, 0.0) * 0.03 * vec2(cwRes.y * cwRes.z, 1.0);
+    float s = textureLod(cwScreen, vec2(0.5) + o, 0.0).b;
+    if (s > 2.6) d = min(d, s); // never focus on the hero or the weapon in hand
   }
   vec2 now = vec2(sum / max(ws, 1e-4), log2(clamp(d, 0.5, 120.0)));
   vec2 last = texelFetch(tLast, ivec2(0), 0).rg;
@@ -358,13 +378,17 @@ void main() {
   gl_FragColor = vec4(mix(last, now, vec2(uRate, uFocusRate)), 0.0, 1.0);
 }`, { tSmall: null, tLast: null, uRate: 0, uFocusRate: 0, uReset: 1 });
 
-/** Aim depth of field: a gentle gather that never pulls sharp foreground into the blur. */
+/**
+ * Aim depth of field: a gentle gather that never pulls sharp foreground into the blur. The near limit is in metres,
+ * not a share of the focus distance: the weapon sits 1.8 to 2.5 m from the aiming lens and stays sharp from
+ * stock to muzzle, while a shoulder closer than 1.7 m softens by at most 2.5 pixels at 1080p.
+ */
 export const dof = () => pass(/* glsl */`
 #include <cw_scene>
 uniform sampler2D tSrc, tMeter; uniform float uAmount;
 varying vec2 vUv;
 float coc(float d, float f) {
-  float px = cwRes.y / 1080.0, far = smoothstep(1.5, 5.0, d / f) * 6.5, near = smoothstep(0.55, 0.12, d / f) * 5.0;
+  float px = cwRes.y / 1080.0, far = smoothstep(1.7, 5.5, d / (f + 2.0)) * 6.0, near = (1.0 - smoothstep(1.1, 1.7, d)) * 2.5;
   return max(far, near) * px * uAmount;
 }
 void main() {
@@ -380,6 +404,9 @@ void main() {
   }
   gl_FragColor = vec4(c / w, 1.0);
 }`, { tSrc: null, tMeter: null, uAmount: 0 });
+
+/** Plain copy, used to carry the picture over to targets of another size. */
+export const copy = () => pass('uniform sampler2D tSrc; varying vec2 vUv; void main() { gl_FragColor = textureLod(tSrc, vUv, 0.0); }', { tSrc: null });
 
 /** Motion blur along the prepass velocity, plus a radial push for explosions. */
 export const motion = () => pass(/* glsl */`
