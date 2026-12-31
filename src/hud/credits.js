@@ -43,7 +43,7 @@ const clean = (o, name) => {
 function entries(manifest) {
   const out = [];
   for (const [key, o] of Object.entries(manifest || {})) {
-    if (!o || typeof o !== 'object') continue;
+    if (!o || typeof o !== 'object' || o.used === false) continue;
     if (Array.isArray(o.sources)) o.sources.forEach((s) => out.push(clean(s, title(key))));
     else if (o.author || o.authors) out.push(clean(o, title(key)));
   }

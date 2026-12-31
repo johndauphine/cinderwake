@@ -5,7 +5,8 @@
   "license": "CC-BY-4.0",
   "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
   "source": "https://sketchfab.com/3d-models/steampunk-styled-combat-diving-suit-7f246e66cf9549cda7e5a870377023f9",
-  "changes": "Selected parts only, rescaled, re-textured and combined with original armour",
+  "used": false,
+  "changes": "",
   "notes": "Meshes with materials Rebreathers and Oxygenators have broken scale in this file; do not use them"
  }
 }
