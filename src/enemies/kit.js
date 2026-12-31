@@ -118,7 +118,8 @@ export class Sculpt {
    *   u, v ranges; closed: u wraps; nu, nv: grid; t: wall thickness (number or fn(u, v))
    *   disp(u, v, p): offset along the normal; cut(u, v) < 0 removes clay (openings follow the zero line)
    *   lip: 1 rolled rim, 0 raw break; mark: { u, v, size } stamps a maker's mark of that size in metres
-   *   focus: [u, half width, v, half height, loops] adds grid lines around an opening so its outline is smooth
+   *   focus: [u, half width, v, half height, loops] adds grid lines around an opening so its outline is smooth;
+   *          a half width of 0 leaves u alone
    */
   shell(surf, o = {}) {
     const { u0 = 0, u1 = 1, v0 = 0, v1 = 1, closed = false, t = 0.02, disp, cut, lip = 1, mark, wear = 1, flip = false } = o;
@@ -127,7 +128,7 @@ export class Sculpt {
       // One extra loop just inside each free edge keeps rim wear narrow however coarse the grid is.
       const a = Array.from({ length: count + 1 }, (_, i) => i / count);
       if (ends > 0 && ends < 0.7 / count && this.detail > 0.4) { a.splice(1, 0, ends); a.splice(a.length - 1, 0, 1 - ends); }
-      if (loops && this.detail > 0.3) {
+      if (loops && half && this.detail > 0.3) {
         const m = this.segs(loops, 4), lo = at - half, hi = at + half, rest = a.filter((x) => x === 0 || x === 1 || x < lo - 0.2 * half || x > hi + 0.2 * half);
         for (let i = 0; i <= m; i++) rest.push(lo + ((hi - lo) * i) / m);
         return rest.filter((x) => x >= 0 && x <= 1).sort((x, y) => x - y);
@@ -151,41 +152,37 @@ export class Sculpt {
       }
     }
     if (cut) {
-      // Slide vertices just outside the opening onto its edge so cut-outs are smooth, not stair-stepped.
-      const f = new Float32Array(n);
+      // Vertices just inside the opening slide along a grid line to its edge, so cut-outs are smooth, not stepped.
+      const f = new Float32Array(n), turn = u1 - u0;
       for (let k = 0; k < n; k++) f[k] = cut(us[k], vs[k]);
-      for (let j = 0; j <= nv; j++) {
-        for (let i = 0; i <= nu; i++) {
-          const k = j * W + i;
-          if (f[k] >= 0) continue;
-          let near = false;
-          for (let b = -1; b <= 1 && !near; b++) for (let a = -1; a <= 1; a++) {
-            const jj = j + b, ii = closed ? (i + a + nu) % nu : i + a;
-            if (jj < 0 || jj > nv || ii < 0 || ii > nu) continue;
-            if (f[jj * W + ii] >= 0) { near = true; break; }
-          }
-          keep[k] = 0;
-          if (!near) continue;
-          let u = us[k], v = vs[k];
-          for (let it = 0; it < 6; it++) {
-            const c = cut(u, v), e = 1e-3;
-            const gu = (cut(u + e, v) - c) / e, gv = (cut(u, v + e) - c) / e, g = gu * gu + gv * gv || 1;
-            u -= (c * gu) / g * 0.9; v -= (c * gv) / g * 0.9;
-          }
-          const du = Math.max(pu[Math.min(i + 1, nu)] - pu[i], pu[i] - pu[Math.max(i - 1, 0)]) * Math.abs(u1 - u0);
-          const dv = Math.max(pv[Math.min(j + 1, nv)] - pv[j], pv[j] - pv[Math.max(j - 1, 0)]) * Math.abs(top - mid);
-          if (Math.abs(u - us[k]) < du * 1.45 && Math.abs(v - vs[k]) < dv * 1.45) { us[k] = u; vs[k] = v; keep[k] = 2; }
+      for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+        const k = j * W + i;
+        if (f[k] >= 0) continue;
+        keep[k] = 0;
+        let near = Infinity, bu = 0, bv = 0;
+        for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+          const jj = j + b, ii = closed ? (i + a + nu) % nu : i + a;
+          if (jj < 0 || jj > nv || ii < 0 || ii > nu || f[jj * W + ii] < 0) continue;
+          const q = jj * W + ii, ku = us[k], kv = vs[k];
+          let du = us[q] - ku;
+          if (closed) du -= Math.round(du / turn) * turn;
+          let lo = 0, hi = 1;
+          for (let it = 0; it < 9; it++) { const m = (lo + hi) / 2; if (cut(ku + du * m, kv + (vs[q] - kv) * m) < 0) lo = m; else hi = m; }
+          const far = hi * Math.hypot(a, b);
+          if (far < near) { near = far; bu = ku + du * hi; bv = kv + (vs[q] - kv) * hi; }
         }
+        if (near < Infinity) { us[k] = bu; vs[k] = bv; keep[k] = 2; }
       }
     }
     const P = [], tmp = [0, 0, 0];
     for (let k = 0; k < n; k++) { surf(us[k], vs[k], tmp); P.push(V(tmp[0], tmp[1], tmp[2])); }
-    const T = [];
+    const T = [], cells = [];
     for (let j = 0; j < nv; j++) {
       for (let i = 0; i < nu; i++) {
         const a = j * W + i, b = a + 1, c = a + W, d = c + 1;
         const solid = (keep[a] === 1) + (keep[b] === 1) + (keep[c] === 1) + (keep[d] === 1);
         if (!keep[a] || !keep[b] || !keep[c] || !keep[d] || !solid) continue;
+        cells.push(a);
         if (flip) T.push(a, c, b, b, c, d); else T.push(a, b, c, b, d, c);
       }
     }
@@ -216,12 +213,19 @@ export class Sculpt {
     const E = new Float32Array(n), inside = new Float32Array(n);
     // Snapped edges are raw clay; thrown and cut ones keep their glaze and only wear thin.
     const rawAt = (k) => (lip < 0.5 || (typeof v0 === 'function' && k < W) || (typeof v1 === 'function' && k >= n - W) ? 1 : 0.42);
-    const reach = 0.0075;
+    // Border points are hashed into cells the size of the wear band, so each vertex looks only at its neighbours.
+    const reach = 0.0075, cell = 0.04, bins = new Map(), key = (x, y, z) => (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
+    const bin = (p) => [Math.floor(p.x / cell), Math.floor(p.y / cell), Math.floor(p.z / cell)];
+    for (const k of border) { const h = key(...bin(P[k])); if (bins.has(h)) bins.get(h).push(k); else bins.set(h, [k]); }
     for (let k = 0; k < n; k++) {
+      if (!keep[k]) continue;
+      const [bx, by, bz] = bin(P[k]);
       let e = 0;
-      for (let i = 0; i < border.length; i++) {
-        const d2 = P[k].distanceToSquared(P[border[i]]);
-        if (d2 < 0.0016) e = Math.max(e, Math.exp(-Math.sqrt(d2) / reach) * rawAt(border[i]));
+      for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
+        for (const q of bins.get(key(bx + x, by + y, bz + z)) || []) {
+          const d2 = P[k].distanceToSquared(P[q]);
+          if (d2 < cell * cell) e = Math.max(e, Math.exp(-Math.sqrt(d2) / reach) * rawAt(q));
+        }
       }
       E[k] = wear * e * 0.85;
     }
@@ -252,20 +256,21 @@ export class Sculpt {
 
     const Q = P.map((p, k) => p.clone().addScaledVector(N[k], -thick(k)));
     const Tin = [];
-    if (cut) for (let i = 0; i < T.length; i += 3) Tin.push(T[i], T[i + 2], T[i + 1]);
-    else {
-      // Nobody studies the inside: every other row and column is plenty.
-      const thin = (m) => { const a = []; for (let i = 0; i < m; i += 2) a.push(i); a.push(m); return a; };
-      const iu = thin(nu), iv = thin(nv);
-      for (let j = 0; j < iv.length - 1; j++) for (let i = 0; i < iu.length - 1; i++) {
-        const a = iv[j] * W + iu[i], b = iv[j] * W + iu[i + 1], c = iv[j + 1] * W + iu[i], d = iv[j + 1] * W + iu[i + 1];
-        if (flip) Tin.push(a, b, c, b, d, c); else Tin.push(a, c, b, b, c, d);
-      }
+    // Nobody studies the inside: pairs of rows and columns merge, except next to an edge, where the lip must meet it.
+    const whole = new Set();
+    for (let j = 1; j + 2 < nv; j += 2) for (let i = closed ? 0 : 1; closed ? i + 2 <= nu : i + 2 < nu; i += 2) {
+      const a = j * W + i;
+      let all = true;
+      for (let b = 0; b < 3 && all; b++) for (let c = 0; c < 3; c++) if (keep[a + b * W + c] !== 1) { all = false; break; }
+      if (!all) continue;
+      if (flip) Tin.push(a, a + 2, a + 2 * W, a + 2, a + 2 * W + 2, a + 2 * W); else Tin.push(a, a + 2 * W, a + 2, a + 2, a + 2 * W, a + 2 * W + 2);
+      whole.add(a).add(a + 1).add(a + W).add(a + W + 1);
     }
+    cells.forEach((a, i) => { if (!whole.has(a)) for (let k = i * 6; k < i * 6 + 6; k += 3) Tin.push(T[k], T[k + 2], T[k + 1]); });
     this.emitUsed(Q, N.map((x) => x.clone().negate()), UV, E, inside.map(() => 1), Tin);
 
     // The rim itself: a half-round for thrown lips, a flat raw face with a chipped arris for breaks.
-    const rows = this.detail > 0.5 && lip > 0.5 ? 4 : 3, id = new Map(), RP = [], RN = [], RU = [], RE = [], RI = [], RT = [];
+    const rows = 3, id = new Map(), RP = [], RN = [], RU = [], RE = [], RI = [], RT = [];
     for (const k of border) {
       id.set(k, RP.length);
       const h = thick(k) / 2, c = V().addVectors(P[k], Q[k]).multiplyScalar(0.5);
@@ -400,9 +405,9 @@ export class Sculpt {
       const side = V().crossVectors(d, U).normalize(), h = V().crossVectors(side, d);
       rows.push({ c: V(a[0], a[1], a[2]).addScaledVector(d, shift), side, h, w: a[3] * scale, hh: a[4] * scale, e: a[5], d, t });
     };
-    if (cap) { const r = Math.min(sections[0].w, sections[0].h) * 0.35; frame(0, 0.001, -r); frame(0, 0.6, -r * 0.95); frame(0, 0.9, -r * 0.5); }
+    if (cap) { const r = Math.min(sections[0].w, sections[0].h) * 0.35; frame(0, 0.001, -r); frame(0, 0.74, -r * 0.85); }
     for (let j = 0; j <= m; j++) frame(j / m, 1, 0);
-    if (cap) { const s = sections[sections.length - 1], r = Math.min(s.w, s.h) * 0.35; frame(1, 0.9, r * 0.5); frame(1, 0.6, r * 0.95); frame(1, 0.001, r); }
+    if (cap) { const s = sections[sections.length - 1], r = Math.min(s.w, s.h) * 0.35; frame(1, 0.74, r * 0.85); frame(1, 0.001, r); }
     const P = [], UV = [], E = [], T = [], W = n + 1;
     let len = 0;
     rows.forEach((r, j) => {

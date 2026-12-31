@@ -28,11 +28,11 @@ export function sculpt(s) {
 
   // Openwork: staggered leaf-shaped piercings between two plain bands, one side broken out.
   const holes = [];
-  for (let row = 0; row < 3; row++) for (let i = 0; i < 9; i++) {
-    const u = ((i + (row % 2) * 0.5) / 9) % 1;
-    for (const w of u < 0.06 ? [u, u + 1] : u > 0.94 ? [u, u - 1] : [u]) holes.push(oval(w, 0.3 + row * 0.185, 0.031, 0.076));
+  for (let row = 0; row < 3; row++) for (let i = 0; i < 7; i++) {
+    const u = ((i + (row % 2) * 0.5) / 7) % 1;
+    for (const w of u < 0.06 ? [u, u + 1] : u > 0.94 ? [u, u - 1] : [u]) holes.push(oval(w, 0.3 + row * 0.185, 0.042, 0.078));
   }
-  b('jar', 'celadon').pot([[0.15, -0.315], [0.19, -0.29], [0.262, -0.17], [0.285, -0.02], [0.262, 0.14], [0.19, 0.27], [0.155, 0.31], [0.17, 0.335]], { nu: 104, nv: 44, t: 0.016, rings: 5, amp: 0.0016, cut: cuts(...holes, oval(0.13, 0.86, 0.06, 0.15)) });
+  b('jar', 'celadon').pot([[0.15, -0.315], [0.19, -0.29], [0.262, -0.17], [0.285, -0.02], [0.262, 0.14], [0.19, 0.27], [0.155, 0.31], [0.17, 0.335]], { nu: 104, nv: 40, t: 0.016, rings: 5, amp: 0.0016, cut: cuts(...holes, oval(0.13, 0.86, 0.06, 0.15)) });
   s.use('white').pot([[0.172, -0.318], [0.186, -0.33], [0.176, -0.352]], { nu: 36, nv: 4, t: 0.012, rings: 1 });
 
   // Cowl: a wide chimney cap with a snapped brim and a stub flue.
@@ -42,10 +42,10 @@ export function sculpt(s) {
 
   // Gimbals: each ring is pinned to the next on brass trunnions.
   const gimbal = (r, w, mat, weights) => {
-    s.use(mat).hoop(r - 0.011, r + 0.011, -w, w, { segs: 64, bevel: 0.004 });
+    s.use(mat).hoop(r - 0.011, r + 0.011, -w, w, { segs: 72, bevel: 0.004 });
     s.use('brass');
     for (const a of [0, Math.PI]) s.at({ r: [0, a, 0], p: [Math.sin(a) * r, 0, Math.cos(a) * r] }, () => s.at({ r: [HALF, 0, 0] }, () => s.lathe([[0, -0.026], [0.024, -0.026], [0.024, 0.012], [0.013, 0.018], [0.013, 0.046], [0, 0.046]], { segs: 14 })));
-    for (const a of weights) s.at({ p: [Math.sin(a) * r, 0, Math.cos(a) * r], r: [0, a, 0] }, () => { s.use('white').at({ p: [0, -0.055, 0.01] }, () => s.insulators(3, 0.03, 0.036, { segs: 14 })); });
+    for (const a of weights) s.at({ p: [Math.sin(a) * r, 0, Math.cos(a) * r], r: [0, a, 0] }, () => { s.use('white').at({ p: [0, -0.055, 0.01] }, () => s.insulators(2, 0.03, 0.05, { segs: 14 })); });
   };
   b('ringA'); gimbal(0.43, 0.017, 'iron', [HALF]);
   b('ringB'); s.at({ r: [0, 0, 0] }, () => gimbal(0.515, 0.014, 'brass', [0.8, 3.94]));
@@ -56,7 +56,7 @@ export function sculpt(s) {
   for (let i = 0; i < 5; i++) {
     b(`tail${i}`, 'iron').lathe([[0, -0.012], [0.011, -0.012], [0.011, 0.012], [0, 0.012]], { segs: 8 });
     s.drum(0.006, -DIM.tail, 0, { segs: 7 });
-    if (i < 4) s.use(i % 2 ? 'white' : 'celadon').at({ p: [0, -DIM.tail + 0.02, 0] }, () => s.insulators(3, 0.062 - i * 0.008, 0.034, { segs: 18, taper: -0.2 }));
+    if (i < 4) s.use(i % 2 ? 'white' : 'celadon').at({ p: [0, -DIM.tail + 0.02, 0] }, () => s.insulators(2, 0.062 - i * 0.008, 0.05, { segs: 16, taper: -0.2 }));
     else {
       s.use('brass').lathe([[0, -0.27], [0.006, -0.262], [0.036, -0.16], [0.042, -0.12], [0.03, -0.09], [0.014, -0.075], [0, -0.075]], { segs: 18 });
       s.use('iron').hoop(0.04, 0.047, -0.132, -0.118, { segs: 18 });

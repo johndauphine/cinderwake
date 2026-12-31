@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 
 const ACTS = { shard: 'leap', potter: 'aim', bellows: 'gout', lantern: 'veil', saint: 'pour' };
-const HEIGHT = { shard: 1, potter: 1.9, bellows: 2.6, lantern: 2.9, saint: 5 };
+const HEIGHT = { shard: 1.45, potter: 1.9, bellows: 2.6, lantern: 2.9, saint: 5 };
 
 export async function lab(ctx, api) {
   const S = ctx.systems, bench = (ctx.bench = { look, pose, view, report: null });
@@ -23,8 +23,10 @@ export async function lab(ctx, api) {
   const SUNNY = 2.65;
   let opt = {}, cast = [], post = null, samples = [];
 
-  const key = new THREE.DirectionalLight(0xffd0a4, 0);
-  ctx.scene.add(key, key.target);
+  // Systems the bench was not asked to load are absent here, whereas the game puts stubs in their place.
+  for (const name of ['physics', 'vfx', 'audio', 'weapons', 'world']) S[name] ||= { stub: true };
+  // The bench uses long lenses, which would otherwise count as aiming and blur whatever is not at the centre.
+  S.render.setGrade?.({ dof: 0 });
 
   function shoot(from, to, fov = 34) {
     ctx.camera.position.copy(from); ctx.camera.fov = fov; ctx.camera.updateProjectionMatrix();
@@ -85,7 +87,9 @@ export async function lab(ctx, api) {
       e.vel.set(Math.sin(yaw) * sp, 0, Math.cos(yaw) * sp); e.was.copy(e.vel); look(opt.from || 'side', opt.type);
     } else if (name === 'death') {
       opt.type ||= 'potter'; const e = put(opt.type, 0, 0, yaw); look('front', opt.type);
-      setTimeout(() => api.damage(e, { point: v(0, HEIGHT[opt.type] * 0.65, 0), normal: v(0, 0, 1), dir: v(-Math.sin(yaw), 0.1, -Math.cos(yaw)), damage: 1e5, part: 'chest', weapon: 'hullgate', source: 'player' }), Number(opt.delay) || 1500);
+      const kill = (part) => api.damage(e, { point: v(0, HEIGHT[opt.type] * 0.65, 0), normal: v(0, 0, 1), dir: v(-Math.sin(yaw), 0.1, -Math.cos(yaw)), damage: 1e5, part, weapon: 'hullgate', source: 'player' });
+      // The Saint only falls once its three cores are broken.
+      setTimeout(() => (opt.type === 'saint' ? ['core0', 'core1', 'core2', 'body'] : ['chest']).forEach(kill), Number(opt.delay) || 1500);
     } else {
       const type = name === 'shell' ? 'potter' : HEIGHT[name] ? name : 'potter';
       opt.type = type; put(type, 0, 0, yaw); look(name === 'shell' ? 'close' : opt.from || 'front', type);
@@ -114,7 +118,7 @@ export async function lab(ctx, api) {
       samples.push(total); if (samples.length > 240) samples.shift();
       const sorted = [...samples].sort((a, b) => a - b), pick = (q) => +sorted[Math.floor((sorted.length - 1) * q)].toFixed(3);
       bench.report = {
-        alive: api.list.length, drawn: t.drawn, ms: { median: pick(0.5), p95: pick(0.95), max: pick(1) }, last: { think: +t.think.toFixed(3), pose: +t.pose.toFixed(3), write: +t.write.toFixed(3) },
+        load: t.load, alive: api.list.length, drawn: t.drawn, ms: { median: pick(0.5), p95: pick(0.95), max: pick(1) }, last: { think: +t.think.toFixed(3), pose: +t.pose.toFixed(3), write: +t.write.toFixed(3) },
         tris: Object.fromEntries(Object.entries(api.crowds).map(([k, c]) => [k, c.lods.map((m) => m.userData.tris)])), calls: ctx.renderer.info.render.calls,
       };
     },

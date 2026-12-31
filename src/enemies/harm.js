@@ -1,6 +1,7 @@
 /** Taking damage: armour plates, weak points, flinches, staggers, executions, and what is left afterwards. */
 import * as THREE from 'three';
 import { kick } from './motion/common.js';
+import { RAGDOLL, Drum } from './wrecks.js';
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0);
@@ -12,7 +13,7 @@ const GLAZE = /^(dish|jar|bowl|core[FLR]|greave[LR]|hoop\d|capL|padL|sleeveR)$/;
 const SHELL = { head: 1.5, vent: 2.4, belly: 0.5, back: 0.8, body: 1, tail: 0.6, crucible: 0.25 };
 const BARE = 1.9;
 
-export function createHarm(ctx, api) {
+export function createHarm(ctx, api, ground) {
   const S = ctx.systems, { events } = ctx, rng = ctx.rng.fork(41);
   const live = (s) => s && !s.stub;
   const size = { shard: 0.75, potter: 1, bellows: 1.6, lantern: 0.9, saint: 2.6 };
@@ -87,7 +88,7 @@ export function createHarm(ctx, api) {
       gain = part.startsWith('core') ? 1 : shut ? 0.3 : part === 'head' ? 1.4 : 0.85;
       if (part.startsWith('core') && !plate) gain = shut ? 1.3 : 2;
     }
-    const weak = part === 'head' || part === 'vent' || (bare && gain > 1);
+    const weak = part.startsWith('core') || part === 'head' || part === 'vent' || (bare && gain > 1);
     dmg *= gain;
 
     const execution = blade && (e.staggered || dmg >= e.hp) && e.type !== 'saint';
@@ -136,20 +137,23 @@ export function createHarm(ctx, api) {
     else S.vfx.ember?.({ pos: _a, count: 12, speed: 2, spread: 0.4 });
 
     if (e.type === 'saint') e.begin('fall', 4.2);
-    else if (live(S.physics) && S.physics.ragdoll) {
+    else if (live(S.physics) && e.type === 'lantern') {
+      e.doll = new Drum(e, S.physics, ground, new THREE.Vector3(e.vel.x + hit.dir.x * 2.4, 1.4, e.vel.z + hit.dir.z * 2.4), new THREE.Vector3(rng.range(-3, 3), rng.range(-2, 2), rng.range(-3, 3)));
+      e.landed = false;
+    } else if (live(S.physics) && S.physics.ragdoll) {
       const bones = e.skeleton();
       _b.copy(hit.dir).setY(hit.dir.y + 0.25).multiplyScalar(push * (e.type === 'bellows' ? 1.6 : 0.8));
       const top = new THREE.Vector3(e.vel.x, -e.fall, e.vel.z);
-      e.doll = S.physics.ragdoll({ bones, owner: e, surface: 'ceramic', mass: e.spec.mass, velocity: top }, { impulse: _b.clone(), point: hit.point, radius: 0.6 * k + 0.2, velocity: top });
+      e.doll = S.physics.ragdoll({ bones, owner: e, surface: 'ceramic', mass: e.spec.mass, velocity: top, ragdollDef: RAGDOLL[e.type] }, { impulse: _b.clone(), point: hit.point, radius: 0.6 * k + 0.2, velocity: top });
       e.still = false; e.landed = false;
     }
     events.emit('kill', { ...hit, enemy: e, type: e.type, pos: e.pos, weapon: hit.weapon, source: hit.source });
   }
 
-  /** Longshore bolts carry light machines back and leave them hanging. */
+  /** Deepline bolts carry light machines back and leave them hanging. */
   function pin(e, o) {
     if (!e?.dead || !e.doll || e.type === 'bellows' || e.type === 'saint') return;
-    const name = e.type === 'shard' ? 'chest' : 'chest', i = e.doll.ids?.indexOf(name) ?? -1;
+    const i = e.doll.ids?.indexOf('chest') ?? -1;
     if (i < 0) return;
     const at = e.doll.at(i, new THREE.Vector3());
     e.pinned = { i, from: at, to: o.point.clone().addScaledVector(o.normal, 0.2), time: Math.max(0.05, o.time || 0.1), t: 0 };
@@ -165,7 +169,7 @@ export function createHarm(ctx, api) {
       d.V[i] = d.V[i + 1] = d.V[i + 2] = 0;
     }
     if (d) {
-      e.readDoll();
+      e.readDoll(dt);
       if (!e.landed && (d.contact > 0.12 || e.deadT > 1.2)) {
         e.landed = true;
         for (const p of e.plates) if (!p.state && rng() < 0.55) shed(e, p, null, 1.6);

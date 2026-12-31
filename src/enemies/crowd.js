@@ -12,6 +12,7 @@ export class Crowd {
     // Two textures take turns, so last frame's pose is always at hand for motion vectors.
     this.tex = [0, 1].map(() => { const t = new THREE.DataTexture(new Float32Array(bones * 16 * max), bones * 4, max, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; });
     this.turn = 0;
+    this.age = 0;
     this.uBones = { value: this.tex[0] };
     this.uPrev = { value: this.tex[1] };
     this.free = Array.from({ length: max }, (_, i) => max - 1 - i);
@@ -64,9 +65,11 @@ export class Crowd {
   }
   end() {
     let any = false;
+    this.age++;
     for (const m of [...this.lods, this.shadow]) {
       const u = m.userData;
-      m.visible = u.count > 0;
+      // Kept visible (with nothing in them) for the first frames so that buffers upload during loading, not in play.
+      m.visible = u.count > 0 || this.age < 4;
       if (u.count) { u.rows.needsUpdate = true; any = true; }
     }
     if (any) this.tex[this.turn].needsUpdate = true;

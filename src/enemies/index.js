@@ -7,6 +7,7 @@
  *         { hpScale, damageScale, accuracy, aggression }   difficulty, all 1 by default
  *         { puppet: true, yaw }         no mind of its own; used by the bench
  * Also:      stun(e, seconds), lure(e, fort), pin(e, { point, normal, time }), executable(pos, dir, reach), stats
+ *            harm   weapons look for this and then leave part multipliers to damage(); do not rename or remove it
  *
  * An enemy: { type, pos (feet), vel, yaw, hp, maxHp, dead, staggered, radius, height, guard (its Lantern) }.
  * `list` holds only the living. Wrecks cool, burn away and return to the pool by themselves.
@@ -24,6 +25,12 @@ import { createHarm } from './harm.js';
 import { createBrain } from './brain.js';
 import { createSlag } from './slag.js';
 import { loadCapture, bake } from './motion/clips.js';
+import { FOOT } from './motion/common.js';
+import { createFooting } from './footing.js';
+
+/** Footsteps: how far off they carry (m), loudness, and the time within which two feet count as one landing. */
+const STEPS = { shard: { reach: 14, gain: 0.45, pair: 0.075 }, potter: { reach: 24, gain: 0.8, pair: 0 }, bellows: { reach: 38, gain: 1.8, pair: 0 } };
+const DOWN = new THREE.Vector3(0, -1, 0);
 
 export async function create(ctx) {
   const S = ctx.systems, rng = ctx.rng.fork(40), live = (s) => s && !s.stub;
@@ -37,13 +44,13 @@ export async function create(ctx) {
     clips.bellows = bake(src, SPECIES.bellows.DIM);
   } catch (e) { console.warn('enemies: no captured motion, using the procedural gait:', e.message); }
 
-  const env = { clips, ground, step: footfall };
-  const crowds = await fire(ctx, surfaces, SPECIES, env);
+  const env = { clips, ground, step: footfall, foothold: createFooting(ctx, ground) };
+  const { crowds, ms } = await fire(ctx, surfaces, SPECIES, env);
   const list = [], wrecks = [], pools = Object.fromEntries(Object.keys(SPECIES).map((k) => [k, []]));
   const slag = createSlag(ctx, ground);
   ctx.scene.add(slag.mesh);
 
-  const stats = { think: 0, pose: 0, write: 0, drawn: 0 };
+  const stats = { load: ms, think: 0, pose: 0, write: 0, drawn: 0 };
   const api = {
     list, stats, crowds, release: (e) => brain.release(e),
     spawn, clear,
@@ -64,18 +71,31 @@ export async function create(ctx) {
     harm: null, update, lateUpdate,
     dispose() { clear(); for (const c of Object.values(crowds)) ctx.scene.remove(c.group); ctx.scene.remove(slag.mesh); },
   };
-  const harm = (api.harm = createHarm(ctx, api)), brain = createBrain(ctx, api, slag, ground);
+  const harm = (api.harm = createHarm(ctx, api, ground)), brain = createBrain(ctx, api, slag, ground);
 
-  function footfall(e) {
+  /** Foot i of an enemy has just landed. Called once per plant by the gaits. */
+  function footfall(e, i) {
     if (e.puppet && !e.act.name && !e.pace) return;
-    const far = e.pos.distanceToSquared(ctx.camera.position);
-    if (far > 900 && e.type !== 'saint') return;
+    const k = i * FOOT, f = e.feet, now = ctx.time.t, chatter = now - f[k + 7] < 0.18;
+    f[k + 7] = now;
+    // A foot that lifts and lands again at once is settling, not stepping.
+    if (chatter) return;
+    _foot.set(f[k], f[k + 1], f[k + 2]);
+    const far = _foot.distanceToSquared(ctx.camera.position);
     if (e.type === 'saint') {
-      S.audio.play?.('saint_slam', { pos: e.pos, gain: 0.35 }); S.render.addShake?.(0.14 / (1 + far * 0.004), 0.25); e.springs[17] -= 1.2;
-    } else if (e.type === 'bellows') {
-      S.audio.play?.('step_metal', { pos: e.pos, gain: 2.4, rate: 0.55 }); S.render.addShake?.(0.05 / (1 + far * 0.02), 0.16); e.springs[17] -= 1.4;
-      S.vfx.footstep?.(e.pos, { strength: 1.7 });
-    } else S.audio.play?.('step_stone', { pos: e.pos, gain: e.type === 'shard' ? 0.5 : 0.9, rate: e.type === 'shard' ? 1.6 : 0.85 });
+      S.audio.play?.('saint_slam', { pos: _foot.clone(), gain: 0.35 }); S.render.addShake?.(0.14 / (1 + far * 0.004), 0.25); e.springs[17] -= 1.2;
+      if (live(S.physics)) S.physics.explode?.(_foot, 1.3, 90);
+      return;
+    }
+    const o = STEPS[e.type];
+    if (e.type === 'bellows') e.springs[17] -= 1.4;
+    if (far > o.reach * o.reach || now - e.stepAt < o.pair) return;
+    e.stepAt = now;
+    if (e.type === 'bellows') { S.render.addShake?.(0.05 / (1 + far * 0.02), 0.16); S.vfx.footstep?.(_foot, { strength: 1.7 }); }
+    _foot.y += 0.4;
+    const floor = live(S.physics) ? S.physics.raycast(_foot, DOWN, 1, 1) : null;
+    _foot.y -= 0.4;
+    S.audio.footstep?.(floor?.surface || 'stone', _foot.clone(), o.gain);
   }
 
   function spawn(type, pos, o = {}) {
@@ -88,7 +108,7 @@ export async function create(ctx) {
     e.goal ||= new THREE.Vector3(); e.lastSeen ||= new THREE.Vector3(); e.jump ||= new THREE.Vector3();
     const p = S.player?.pos, yaw = o.yaw ?? (p ? Math.atan2(p.x - pos.x, p.z - pos.z) : 0);
     e.reset(pos, yaw, o, rng, ground);
-    e.pounce = 0; e.freeAt = 0; e.charge = 0; e.friend = null; e.veilFx = null; e.gout = null; e.pourFx = null; e.pickT = 0; e.coverT = 0; e.landed = false;
+    e.pounce = 0; e.freeAt = 0; e.charge = 0; e.friend = null; e.veilFx = null; e.gout = null; e.pourFx = null; e.pickT = 0; e.coverT = 0; e.landed = false; e.stepAt = -1;
     if (!e.puppet) brain.enter(e, o);
     // Settle into the pose before it is seen, and give motion vectors a sensible last frame.
     for (let i = 0; i < 4; i++) e.animate(1 / 60, { ...env, step: null });
@@ -131,6 +151,7 @@ export async function create(ctx) {
       if (!e.puppet && active) brain.step(e, dt);
       veil(e);
     }
+    if (active) brain.resolve(dt);
     for (let i = list.length - 1; i >= 0; i--) if (list[i].dead) { wrecks.push(list[i]); list.splice(i, 1); }
     slag.update(dt);
     const t1 = performance.now();
@@ -183,16 +204,15 @@ export async function create(ctx) {
     for (const t of [0.2, 0.55, 0.7]) if (at(t)) { e.bonePos('body', _p); _p.x += rng.range(-0.8, 0.8); _p.y += rng.range(0, 1); S.vfx.shatter?.({ pos: _p, count: 24, scale: 1.7, power: 7 }); }
     if (at(0.92)) { e.bonePos('body', _p); S.vfx.coreBurst?.(_p, { scale: 2.6 }); S.render.addShake?.(1, 1.1); for (const p of e.plates) harm.shed(e, p, null, 8); }
   }
-  const _p = new THREE.Vector3();
+  const _p = new THREE.Vector3(), _foot = new THREE.Vector3();
 
   await warm();
   return api;
 
-  /** Compiles every shader and uploads every buffer now, so the first wave does not hitch. */
+  /** Compiles every shader now, so the first wave does not hitch. */
   async function warm() {
-    const all = new THREE.Group();
-    for (const c of Object.values(crowds)) for (const m of [...c.lods, c.shadow]) m.visible = true;
-    if (live(S.render) && S.render.prewarm) { for (const c of Object.values(crowds)) await S.render.prewarm(c.group); await S.render.prewarm(slag.mesh); }
-    all.clear();
+    if (!live(S.render) || !S.render.prewarm) return;
+    for (const c of Object.values(crowds)) await S.render.prewarm(c.group);
+    await S.render.prewarm(slag.mesh);
   }
 }

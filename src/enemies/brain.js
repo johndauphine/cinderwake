@@ -10,6 +10,9 @@ import { clamp, damp, kick, wrap } from './motion/common.js';
 const TOKENS = { rifle: 3, blade: 2, heavy: 1 };
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+/** Footprints: circles along the body, [distance ahead, radius]. A Shard is far longer than it is wide. */
+const PRINT = { shard: [[0.55, 0.36], [-0.4, 0.36]], potter: [[0, 0.45]], bellows: [[0, 0.85]] };
+const HERO = 0.42;
 
 export function createBrain(ctx, api, slag, ground) {
   const S = ctx.systems, rng = ctx.rng.fork(43), list = api.list;
@@ -98,7 +101,7 @@ export function createBrain(ctx, api, slag, ground) {
     e.vel.x += dx * k; e.vel.z += dz * k; e.vel.y = 0;
     const speed = Math.hypot(e.want.x, e.want.z);
     const x = e.pos.x, z = e.pos.z;
-    if (e.capsule && live(S.physics) && S.physics.moveCapsule && !e.rise) {
+    if (e.capsule && live(S.physics) && S.physics.moveCapsule && !(e.mood === 'enter' && e.rise > 0)) {
       e.fall = e.capsule.grounded ? 1 : Math.min(25, e.fall + 13 * dt);
       _a.set(e.vel.x, -e.fall, e.vel.z);
       S.physics.moveCapsule(e.capsule, _a, dt);
@@ -116,6 +119,44 @@ export function createBrain(ctx, api, slag, ground) {
     }
   }
 
+  /** After everyone has moved: no body may stand in another, nor in the player. */
+  function resolve(dt) {
+    const n = nav(), most = 8 * dt;
+    const shift = (e, x, z) => {
+      const l = Math.hypot(x, z), k = l > most ? most / l : 1;
+      if (n?.isWalkable && !n.isWalkable(e.pos.x + x * k, e.pos.z + z * k)) return;
+      e.pos.x += x * k; e.pos.z += z * k;
+    };
+    const down = (e) => PRINT[e.type] && !e.dead && !e.puppet && !(e.mood === 'enter' && e.rise > 0);
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (!down(e)) continue;
+      for (const [az, ar] of PRINT[e.type]) {
+        const ax = Math.sin(e.yaw) * az, ac = Math.cos(e.yaw) * az;
+        for (let j = i + 1; j < list.length; j++) {
+          const o = list[j];
+          if (!down(o) || Math.abs(o.pos.y - e.pos.y) > 1.2 || flat(o.pos, e.pos) > 3) continue;
+          for (const [bz, br] of PRINT[o.type]) {
+            let dx = e.pos.x + ax - o.pos.x - Math.sin(o.yaw) * bz, dz = e.pos.z + ac - o.pos.z - Math.cos(o.yaw) * bz;
+            let d = Math.hypot(dx, dz);
+            const deep = ar + br - d;
+            if (deep <= 0) continue;
+            // Exactly on top of each other: any direction will do, as long as both agree on it.
+            if (d < 1e-3) { dx = 1; dz = 0; d = 1; }
+            const share = o.spec.mass / (e.spec.mass + o.spec.mass), k = deep / d;
+            shift(e, dx * k * share, dz * k * share); shift(o, -dx * k * (1 - share), -dz * k * (1 - share));
+            // Take away the speed at which they close, or they would press together again next frame.
+            const nx = dx / d, nz = dz / d, close = (e.vel.x - o.vel.x) * nx + (e.vel.z - o.vel.z) * nz;
+            if (close < 0) { e.vel.x -= nx * close * share; e.vel.z -= nz * close * share; o.vel.x += nx * close * (1 - share); o.vel.z += nz * close * (1 - share); }
+          }
+        }
+        if (e.pounce && e.rise > 1) continue;
+        const dx = e.pos.x + ax - target.x, dz = e.pos.z + ac - target.z, d = Math.hypot(dx, dz) || 1, deep = ar + HERO - d;
+        if (deep > 0 && Math.abs(target.y - e.pos.y) < 1.6) shift(e, (dx / d) * deep, (dz / d) * deep);
+      }
+    }
+  }
+
   // ---- entrances ---------------------------------------------------------------------------------------------------
 
   function enter(e, o) {
@@ -129,7 +170,7 @@ export function createBrain(ctx, api, slag, ground) {
     const d = s.dir || _a.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
     e.yaw = Math.atan2(d.x, d.z);
     if (s.kind === 'gantry' && !e.spec.flies) {
-      e.rise = Math.max(3, ((o.from || s.from)?.y ?? e.pos.y + 6) - e.pos.y); e.drop = 0;
+      e.rise = Math.max(3, ((o.from || s.from)?.y ?? e.pos.y + 6) - e.pos.y); e.drop = 4;
       e.entry = { kind: 'gantry', x: e.pos.x + d.x * 2, z: e.pos.z + d.z * 2, from: e.pos.y + e.rise };
     } else {
       e.entry = { kind: s.kind, x: e.pos.x + d.x * 4.2, z: e.pos.z + d.z * 4.2 };
@@ -261,9 +302,9 @@ export function createBrain(ctx, api, slag, ground) {
   }
 
   /** Sidestep at a comfortable distance. */
-  function strafe(e, d, dt, k = 1) {
+  function strafe(e, d, dt, k = 1, keep = 10) {
     if ((e.sideT = (e.sideT || 0) - dt) <= 0) { e.sideT = 1.4 + rng() * 2; e.side = rng() < 0.5 ? -1 : 1; }
-    const dx = (target.x - e.pos.x) / d, dz = (target.z - e.pos.z) / d, r = clamp((d - 10) * 0.25, -1, 1), v = e.spec.stroll * k;
+    const dx = (target.x - e.pos.x) / d, dz = (target.z - e.pos.z) / d, r = clamp((d - keep) * (keep < 6 ? 0.8 : 0.25), -1, 1), v = e.spec.stroll * k;
     const x = (dx * r - dz * e.side) * v, z = (dz * r + dx * e.side) * v, n = nav();
     if (n?.isWalkable && !n.isWalkable(e.pos.x + x * 0.6, e.pos.z + z * 0.6)) { e.side = -e.side; e.want.set(0, 0, 0); } else e.want.set(x, 0, z);
   }
@@ -285,14 +326,14 @@ export function createBrain(ctx, api, slag, ground) {
       if (a.k < 0.42) { e.want.set(0, 0, 0); faceTarget(e, dt); return; }
       if (!a.fired) {
         a.fired = 1;
-        const v = Math.min(10.5, (d + 0.3) / 0.36), dx = target.x + targetVel.x * 0.25 - e.pos.x, dz = target.z + targetVel.z * 0.25 - e.pos.z, l = Math.hypot(dx, dz) || 1;
+        const v = clamp((d - 1.4) / 0.375, 2, 10.5), dx = target.x + targetVel.x * 0.25 - e.pos.x, dz = target.z + targetVel.z * 0.25 - e.pos.z, l = Math.hypot(dx, dz) || 1;
         e.jump.set((dx / l) * v, 0, (dz / l) * v); e.yaw = Math.atan2(dx, dz); e.turn = 0;
         S.audio.play?.('shard_voice', { pos: e.pos, rate: 1.25 });
       }
       const f = clamp((a.k - 0.42) / 0.3);
       e.want.copy(e.jump).multiplyScalar(f < 1 ? 1 : 0); e.vel.x = e.want.x; e.vel.z = e.want.z;
       e.pounce = Math.sin(f * Math.PI) * 0.85;
-      if (a.fired === 1 && f > 0.55 && hitPlayer(e, 1.35, 1.2, 15)) a.fired = 2;
+      if (a.fired === 1 && f > 0.55 && hitPlayer(e, 1.95, 1.2, 15)) a.fired = 2;
       if (f >= 1 && !e.touched) { e.touched = true; kick(e, 8, -4); S.vfx.footstep?.(e.pos, { strength: 1.6 }); }
       return;
     }
@@ -300,7 +341,7 @@ export function createBrain(ctx, api, slag, ground) {
     if (a.name === 'slash') {
       e.want.set(0, 0, 0);
       if (a.k < 0.5) faceTarget(e, dt);
-      if (a.k > 0.54 && !a.fired) { a.fired = 1; e.want.set(Math.sin(e.yaw) * 5, 0, Math.cos(e.yaw) * 5); hitPlayer(e, 2.0, 0.95, 12); S.audio.play?.('impact_ceramic', { pos: e.pos, gain: 0.5, rate: 1.5 }); }
+      if (a.k > 0.54 && !a.fired) { a.fired = 1; e.want.set(Math.sin(e.yaw) * 5, 0, Math.cos(e.yaw) * 5); hitPlayer(e, 2.25, 0.95, 12); S.audio.play?.('impact_ceramic', { pos: e.pos, gain: 0.5, rate: 1.5 }); }
       return;
     }
     if (e.mood === 'away') {
@@ -311,16 +352,17 @@ export function createBrain(ctx, api, slag, ground) {
       if ((e.moodT -= dt) <= 0) e.mood = 'hunt';
       return;
     }
-    const wary = d < 9 && !held.blade.has(e) && held.blade.size >= TOKENS.blade;
-    if (wary) { strafe(e, d, dt, 1.5); e.want.multiplyScalar(1.1); } else {
+    // Without a turn to strike, or still recovering, it prowls round the player just out of reach.
+    const wary = d < 7 && (e.cool > 0.25 || (!held.blade.has(e) && held.blade.size >= TOKENS.blade));
+    if (wary) strafe(e, d, dt, 1.5, 3.9 + e.seed * 1.3); else if (d < 1.7) e.want.set(0, 0, 0); else {
       // Come in on a curve; a straight charge is easy to read and dull to watch.
       const w = d > 6 ? Math.sin(e.time * 0.9 + e.seed * 6) * Math.min(4, d * 0.3) : 0;
       go(e, _c.set(target.x - ((target.z - e.pos.z) / (d || 1)) * w, target.y, target.z + ((target.x - e.pos.x) / (d || 1)) * w), s.speed);
     }
     if (d > 4 && !wary) face(e, e.vel.x + (target.x - e.pos.x) * 0.05, e.vel.z + (target.z - e.pos.z) * 0.05, dt); else faceTarget(e, dt);
     if (e.cool > 0 || Math.abs(target.y - e.pos.y) > 1.2) return;
-    if (d < 1.75 && claim(e, 'blade')) { e.begin('slash', 1.0, rng() < 0.5 ? -1 : 1); done(e, 0.9 + rng()); }
-    else if (d > 2.6 && d < 5.6 && e.sees && claim(e, 'blade')) { e.begin('leap', 1.25); done(e, 1.6 + rng() * 1.2); }
+    if (d < 2.1 && claim(e, 'blade')) { e.begin('slash', 1.0, rng() < 0.5 ? -1 : 1); done(e, 0.9 + rng()); }
+    else if (d > 3 && d < 5.8 && e.sees && claim(e, 'blade')) { e.begin('leap', 1.25); done(e, 1.6 + rng() * 1.2); }
   }
   const done = (e, cool) => { e.cool = e.act.dur + cool / e.aggression; e.mood = 'away'; e.moodT = 0.7 + rng() * 0.7; e.side = rng() < 0.5 ? -1 : 1; e.freeAt = ctx.time.t + e.act.dur; };
 
@@ -441,11 +483,10 @@ export function createBrain(ctx, api, slag, ground) {
     if (d < 4.6) e.want.set(0, 0, 0);
     faceTarget(e, dt);
     if (e.cool > 0 || Math.abs(e.lookYaw) > 0.6 || left > 40) return;
-    const dur = 1 / Math.sqrt(rage);
-    if (d < 5.6) e.begin(rng() < 0.6 ? 'stamp' : 'pour', e.act.name === 'pour' ? 4.6 : 2.4 * Math.max(0.85, dur));
-    else if (d < 9 && rng() < 0.55) e.begin('pour', 4.6);
-    else e.begin('lob', 2.6 * Math.max(0.85, dur));
-    if (e.act.name === 'pour') e.act.dur = 4.6;
+    const roll = rng(), haste = Math.max(0.85, 1 / Math.sqrt(rage));
+    if (d < 5.6 && roll < 0.6) e.begin('stamp', 2.4 * haste);
+    else if (d < 5.6 || (d < 9 && roll < 0.55)) e.begin('pour', 4.6);
+    else e.begin('lob', 2.6 * haste);
     e.cool = e.act.dur + 1.6;
     S.audio.play?.('saint_voice', { pos: e.look, gain: 0.8 });
   }
@@ -453,14 +494,18 @@ export function createBrain(ctx, api, slag, ground) {
   const think = { potter: thinkPotter, shard: thinkShard, bellows: thinkBellows, lantern: thinkLantern, saint: thinkSaint };
 
   return {
-    begin, enter, release, claim,
+    begin, enter, release, claim, resolve,
     lure(e, fort) { if (e && !e.dead && e.type !== 'saint') e.lured = { fort, t: 5 }; },
     /** One enemy, one frame: senses, decision, movement. */
     step(e, dt) {
       e.routeT -= dt;
       if (e.mood === 'enter') arrive(e, dt);
-      else if (e.busy('stagger')) e.want.set(0, 0, 0);
-      else {
+      else if (e.busy('stagger')) {
+        e.want.set(0, 0, 0);
+        // The stagger took its token away, so it has to ask again before it fires or spits.
+        if (e.mood === 'fire') { e.mood = e.back; e.burst = 0; e.cool = 1; e.wait = 1; }
+        e.charge = 0;
+      } else {
         look(e, dt);
         const f = e.lured;
         if (f && ((f.t -= dt) <= 0 || !f.fort?.alive)) e.lured = null;

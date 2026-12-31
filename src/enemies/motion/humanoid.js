@@ -3,7 +3,7 @@
  * aim, weapon handling, attacks, flinches and staggers are layered on top. Joints lag and overshoot like machinery.
  */
 import { BONES, sampler } from './clips.js';
-import { clamp, damp, ease, gait, mix, notch, pulse, spring, wrap, FOOT } from './common.js';
+import { clamp, ease, gait, mix, notch, pulse, spring, wrap, FOOT } from './common.js';
 
 const GAITS = ['stroll', 'walk', 'walkfast', 'run', 'sprint'];
 const out = { root: null, back: false };
@@ -37,18 +37,26 @@ function carriage(e, dt, clips, o) {
 function legs(e, dt, S, o, ground, onStep) {
   const p = e.pose, id = o.id, D = o.dim, c = Math.cos(e.yaw), s = Math.sin(e.yaw), f = e.feet;
   const tc = Math.cos(e.travel), ts = Math.sin(e.travel);
-  if (!S) gait(e, dt, { homes: o.homes, offsets: [0, 0.5], swing: 0.42, lift: 0.09 * o.size, hz: clamp(Math.hypot(e.vel.x, e.vel.z) / (0.9 * o.size), 0.7, 2.6), slack: 0.06 * o.size }, ground, onStep);
+  const air = e.rise > 0.05, landed = e.airborne && !air;
+  e.airborne = air;
+  if (!S && !air) gait(e, dt, { homes: o.homes, offsets: [0, 0.5], swing: 0.42, lift: 0.09 * o.size, hz: clamp(Math.hypot(e.vel.x, e.vel.z) / (0.9 * o.size), 0.7, 2.6), slack: 0.06 * o.size }, ground, onStep);
   for (let n = 0; n < 2; n++) {
     const k = n * FOOT, sign = n ? -1 : 1, side = n ? 'R' : 'L';
     let x, y, z, toe = 0;
-    if (S) {
-      const ax = S.ankle[n * 4], ay = S.ankle[n * 4 + 1], az = S.ankle[n * 4 + 2] * e.stride + (1 - e.moving) * o.homes[n][1], on = S.ankle[n * 4 + 3];
+    if (landed) { f[k + 1] = ground(f[k], f[k + 2]); f[k + 6] = -1; onStep?.(e, n); }
+    if (air) {
+      // Dropping from the gantry: knees drawn up, one foot ahead of the other, ready for the ground.
+      const hx = o.homes[n][0], hz = (n ? 0.2 : -0.12) * o.size;
+      f[k] = e.pos.x + hx * c + hz * s; f[k + 2] = e.pos.z - hx * s + hz * c; f[k + 1] = e.pos.y + e.rise + (n ? 0.3 : 0.16) * o.size; f[k + 6] = -1; toe = 0.4;
+    } else if (S) {
+      const ax = S.ankle[n * 4], ay = S.ankle[n * 4 + 1], az = S.ankle[n * 4 + 2] * e.stride + (1 - e.moving) * o.homes[n][1] + o.ahead * e.moving * (e.backwards ? -1 : 1), on = S.ankle[n * 4 + 3];
       const hx = o.homes[n][0] + sign * ax * 0.6 * e.moving + az * ts * e.moving, hz = az * mix(1, tc, e.moving);
       const wx = e.pos.x + hx * c + hz * s, wz = e.pos.z - hx * s + hz * c, g = ground(wx, wz);
       if (f[k + 6] === -1) {
         const off = Math.hypot(wx - f[k], wz - f[k + 2]);
         if (on < 0.5) { f[k + 6] = -2; f[k + 3] = f[k] - wx; f[k + 4] = f[k + 1] - g - ay; f[k + 5] = f[k + 2] - wz; }
-        else if (off > o.slack && f[(1 - n) * FOOT + 6] < 0) { f[k + 6] = 0; f[k + 3] = f[k]; f[k + 4] = f[k + 1]; f[k + 5] = f[k + 2]; }
+        // Only a standing figure shuffles, and only with its other foot down; a walking one waits for the next step.
+        else if (off > o.slack * (1 + 4 * e.moving) && f[(1 - n) * FOOT + 6] === -1) { f[k + 6] = 0; f[k + 3] = f[k]; f[k + 4] = f[k + 1]; f[k + 5] = f[k + 2]; }
       }
       if (f[k + 6] >= 0) {
         // Shuffle step: used when turning or settling on the spot.
@@ -210,11 +218,11 @@ export function bellows(body) {
     p.shift(id.lid, 0, Math.abs(Math.sin(e.time * 27)) * 0.035 * press + Math.max(0, jolt) * 0.03, 0);
     p.rot(id.lid, Math.sin(e.time * 31) * 0.13 * press, 0, Math.sin(e.time * 23 + 1) * 0.12 * press + jolt * 0.1);
 
-    const breath = Math.sin(e.time * 1.25 + e.seed * 6) * 0.018, puff = spring(e, 15, inhale * 0.27 - blow * 0.05 + breath, 3.2, 0.42, dt);
+    const breath = Math.sin(e.time * 1.25 + e.seed * 6) * 0.018, puff = spring(e, 15, inhale * 0.17 - blow * 0.04 + breath, 3.2, 0.42, dt);
     e.puff = puff;
-    p.shift(id.bowl, 0, 0, puff); p.scale[id.bowl] = 1 + Math.max(0, puff) * 0.22;
+    p.shift(id.bowl, 0, 0, puff); p.scale[id.bowl] = 1 + Math.max(0, puff) * 0.35;
     p.shift(id.hoop1, 0, 0, puff * 0.72); p.shift(id.hoop2, 0, 0, puff * 0.4); p.shift(id.hoop3, 0, 0, puff * 0.1);
-    for (const [n, m] of [['hoop1', 0.3], ['hoop2', 0.38], ['hoop3', 0.26]]) p.scale[id[n]] = 1 + Math.max(0, puff) * m;
+    for (const [n, m] of [['hoop1', 0.5], ['hoop2', 0.62], ['hoop3', 0.42]]) p.scale[id[n]] = 1 + Math.max(0, puff) * m;
 
     // Horn arm: swings at the walk, then levels along the aim. Crusher: overhead and down.
     const level = spring(e, 11, gout && k < 0.93 ? 1 : 0, 2.3, 0.62, dt);

@@ -160,7 +160,7 @@ function limb(s, b, i) {
   s.use('brass').hoop(0.074, 0.098, -2.31, -2.24, { segs: 22, bevel: 0.006 });
 
   b(`ram${i}`); ram(s, 0.05, 0.42);
-  b(`rod${i}`); rod(s, 0.026, 0.46);
+  b(`rod${i}`); rod(s, 0.026, 0.64);
 
   // Roof-tile apron between the limbs, hung on its own pin so it can sway.
   s.on(rig.id[`tile${i}`]).at({ r: [0, LEGS[i] + 0.5, 0] }, () => {

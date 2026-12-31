@@ -30,12 +30,11 @@ export function ram(s, r, len) {
 /** Hinge barrel across the X axis with bolted brass caps. */
 export function hinge(s, r, half) {
   s.use('iron').at({ r: [0, 0, HALF] }, () => {
-    s.lathe([[0, -half], [r * 0.7, -half], [r * 0.7, -half * 0.8], [r, -half * 0.8], [r, -half * 0.25], [r * 0.82, -half * 0.2], [r * 0.82, half * 0.2],
-      [r, half * 0.25], [r, half * 0.8], [r * 0.7, half * 0.8], [r * 0.7, half], [0, half]], { segs: 18, bevel: r * 0.09 });
+    s.lathe([[0, -half], [r * 0.7, -half], [r * 0.7, -half * 0.8], [r, -half * 0.8], [r, half * 0.8], [r * 0.7, half * 0.8], [r * 0.7, half], [0, half]], { segs: 34, bevel: r * 0.09 });
     s.use('brass');
     for (const k of [-1, 1]) {
       s.at({ p: [0, half * k, 0], r: [k > 0 ? 0 : Math.PI, 0, 0] }, () => {
-        s.drum(r * 0.46, 0, r * 0.12, { segs: 14, bevel: r * 0.04 });
+        s.lathe([[r * 0.46, 0], [r * 0.46, r * 0.12], [0, r * 0.12]], { segs: 20, bevel: r * 0.04 });
         s.at({ p: [0, r * 0.12, 0] }, () => s.bolt(r * 0.2));
       });
     }

@@ -21,7 +21,7 @@ export function shard(e, dt, env) {
   facing(e, 0.8, 1.0, 0.7);
   const speed = Math.hypot(e.vel.x, e.vel.z), gallop = ease((speed - 2.4) / 1.6);
   for (let i = 0; i < 4; i++) off[i] = gallop > 0.5 ? GALLOP[i] : TROT[i];
-  shardGait.hz = clamp(speed / (0.75 + speed * 0.17), 0.9, 3.1); shardGait.swing = 0.42 + gallop * 0.14; shardGait.lift = 0.11 + gallop * 0.12;
+  shardGait.hz = clamp(speed / (1.05 + speed * 0.2), 0.9, 2.8); shardGait.swing = 0.42 + gallop * 0.14; shardGait.lift = 0.11 + gallop * 0.12;
   const air = e.rise > 0.03 || (act.name === 'leap' && k > 0.42 && k < 0.8);
   if (!air) gait(e, dt, shardGait, env.ground, env.step);
 
@@ -117,6 +117,12 @@ export function saint(e, dt, env) {
   facing(e, 3.6, 0.8, 0.6);
   const speed = Math.hypot(e.vel.x, e.vel.z);
   saintGait.hz = clamp(speed / 1.9 + Math.abs(e.turn) * 0.35, 0.3, 0.85);
+  saintGait.choose = (i, x, z, T, out) => env.foothold(e, i, x, z, e.pos.x + e.vel.x * T, e.pos.z + e.vel.z * T, e.yaw + LEGS[i], SA.hipR, out);
+  if (!e.holds) {
+    // First pose: stand it on footholds rather than on the plan.
+    e.holds = LEGS.map(() => ({ x: 0, y: 0, z: 0, dx: 0, dz: 0, over: 0 }));
+    e.holds.forEach((h, i) => { const o = i * FOOT, x = e.feet[o], z = e.feet[o + 2]; saintGait.choose(i, x, z, 0, h); e.feet[o] = h.x; e.feet[o + 1] = h.y; e.feet[o + 2] = h.z; h.dx = h.x -= x; h.dz = h.z -= z; });
+  }
   gait(e, dt, saintGait, env.ground, env.step);
   // Pour: lift, tilt, hold the stream, settle. Stamp: front pair up, long hang, down together. Lob: scoop and fling.
   const pour = act.name === 'pour' ? pulse(k, 0, 0.24, 0.8, 1) : 0, tip = act.name === 'pour' ? pulse(k, 0.22, 0.36, 0.78, 0.9) : 0;

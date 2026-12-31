@@ -13,15 +13,15 @@ import * as saintModel from './models/saint.js';
 import { createHumanoid, potter, bellows } from './motion/humanoid.js';
 import { shard, lantern, saint } from './motion/creatures.js';
 
-const potterBody = createHumanoid(potterModel.rig, { dim: potterModel.DIM, homes: [[0.17, 0.09], [-0.17, -0.1]], stride: 1, cadence: 1.1, idleRate: 0.8, slack: 0.13, shuffle: 0.34, lift: 1, size: 1 });
-const bellowsBody = createHumanoid(bellowsModel.rig, { dim: bellowsModel.DIM, homes: [[0.4, 0.14], [-0.4, -0.12]], stride: 1.12, cadence: 1.55, idleRate: 0.5, slack: 0.22, shuffle: 0.6, lift: 1.35, size: 1.5 });
+const potterBody = createHumanoid(potterModel.rig, { dim: potterModel.DIM, homes: [[0.17, 0.09], [-0.17, -0.1]], stride: 1, cadence: 1.1, idleRate: 0.8, slack: 0.13, shuffle: 0.34, lift: 1, ahead: 0.1, size: 1 });
+const bellowsBody = createHumanoid(bellowsModel.rig, { dim: bellowsModel.DIM, homes: [[0.4, 0.14], [-0.4, -0.12]], stride: 1.12, cadence: 1.55, idleRate: 0.5, slack: 0.22, shuffle: 0.6, lift: 1.35, ahead: 0.04, size: 1.5 });
 
 const pair = (f) => [...f('L', 1), ...f('R', -1)];
 const S = shardModel.DIM, P = potterModel.DIM, B = bellowsModel.DIM, T = saintModel.DIM;
 
 export const SPECIES = {
   shard: {
-    ...shardModel, animate: shard, homes: shard.homes, max: 24, lod: [8, 18],
+    ...shardModel, animate: shard, homes: shard.homes, max: 24, detail: 0.46, lod: [8, 18],
     hp: 60, radius: 0.42, height: 1.15, eye: 0.9, mass: 60, speed: 6.4, stroll: 2.2, accel: 20, turn: 7.5, poise: 30, stagger: 1.0, glow: 0.12,
     heat: { chest: 1, ribs: 1, body: 0.9, head: 1, mask: 0.9, rump: 0.6 }, core: { rump: 'bowl', body: null },
     volumes: [
@@ -33,7 +33,7 @@ export const SPECIES = {
     doll: ['body', 'chest', 'rump', 'neck', 'head', ...pair((k) => [`fore${k}`, `blade${k}`, `thigh${k}`, `shin${k}`, `toe${k}`])],
   },
   potter: {
-    ...potterModel, animate: potter(potterBody), homes: potterBody.o.homes, max: 24, lod: [9, 21],
+    ...potterModel, animate: potter(potterBody), homes: potterBody.o.homes, max: 24, detail: 0.47, lod: [9, 21],
     hp: 140, radius: 0.4, height: 1.9, eye: 1.6, mass: 120, speed: 3.9, stroll: 1.5, accel: 9, turn: 5, poise: 55, stagger: 1.5, glow: 0.1,
     heat: { chest: 1, chestPlate: 1, backPlate: 0.7, head: 1, mask: 1, gun: 1, spine: 0.7 }, core: { chest: 'chestPlate', head: 'mask', back: 'backPlate' },
     volumes: [

@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Pose } from './pose.js';
 import { FOOT, plantAll } from './motion/common.js';
+import { TIPS } from './wrecks.js';
 
 const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _r = new THREE.Quaternion(), _v = new THREE.Vector3();
 const HIDDEN = 1e-4;
@@ -49,7 +50,7 @@ export class Being {
     this.springs.fill(0);
     this.act.name = ''; this.act.hold = false;
     this.dead = false; this.staggered = false; this.poise = s.poise; this.calm = 0; this.deadT = 0; this.gone = 0; this.lag = 0;
-    this.doll = null; this.pinned = null; this.collapse = 0; this.flare = 0; this.hurt = 0;
+    this.holds = null; this.doll = null; this.pinned = null; this.collapse = 0; this.flare = 0; this.hurt = 0;
     this.pose.reset();
     this.pose.heat.set(this.rest);
     for (const p of this.plates) { p.hp = p.max * this.hpScale; p.state = 0; p.body = null; }
@@ -105,6 +106,10 @@ export class Being {
     if (!this.nodes) {
       this.nodes = bones.map((b) => { const n = new THREE.Bone(); n.name = b.name; return n; });
       bones.forEach((b, i) => { if (b.parent >= 0) this.nodes[b.parent].add(this.nodes[i]); });
+      this.tips = Object.entries(TIPS[this.type] || {}).map(([name, [bone, p]]) => {
+        const n = new THREE.Object3D(); n.name = name; n.position.set(...p); this.nodes[this.spec.rig.id[bone]].add(n);
+        return [name, n];
+      });
     }
     bones.forEach((b, i) => {
       const n = this.nodes[i];
@@ -115,11 +120,12 @@ export class Being {
     });
     this.nodes[0].updateMatrixWorld(true);
     const names = this.spec.doll || bones.map((b) => b.name).filter((n) => /^(hips|spine|chest|head|(upper|lower)(Arm|Leg)[LR]|(hand|foot)[LR])$/.test(n));
-    return Object.fromEntries(names.map((n) => [n, this.nodes[this.spec.rig.id[n]]]));
+    return Object.fromEntries([...names.map((n) => [n, this.nodes[this.spec.rig.id[n]]]), ...this.tips]);
   }
 
   /** Copies the ragdoll back into the pose. */
-  readDoll() {
+  readDoll(dt) {
+    if (this.doll.read) { this.doll.read(dt); return; }
     if (this.doll.frozen && this.still) return;
     this.still = this.doll.frozen;
     this.nodes[0].updateMatrixWorld(true);

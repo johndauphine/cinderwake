@@ -5,8 +5,8 @@
  * Humanoid skeleton with an identity bind pose.
  */
 import { Rig } from '../pose.js';
-import { throwing } from '../kit.js';
-import { HALF, forward, arch, oval, cuts, snapped, rod, ram, hinge, cable, thumbed } from './parts.js';
+import { throwing, curve } from '../kit.js';
+import { HALF, forward, oval, snapped, rod, ram, hinge, cable, thumbed } from './parts.js';
 
 export const DIM = { hip: 0.33, thigh: 0.46, shin: 0.45, ankle: 0.17, upper: 0.5, fore: 0.52, stand: 1.12 };
 
@@ -14,9 +14,9 @@ export const rig = new Rig()
   .bone('hips', null)
   .bone('spine', 'hips', [0, 0.14, 0])
   .bone('chest', 'spine', [0, 0.34, 0])
-  .bone('neck', 'chest', [0, 0.5, 0.14])
+  .bone('neck', 'chest', [0, 0.45, 0.2])
   .bone('head', 'neck', [0, 0.06, 0.04])
-  .bone('lid', 'head', [0, 0.235, 0]);
+  .bone('lid', 'head', [0, 0.215, 0]);
 for (const [k, x] of [['L', 1], ['R', -1]]) {
   rig.bone(`upperArm${k}`, 'chest', [0.72 * x, 0.32, -0.02])
     .bone(`lowerArm${k}`, `upperArm${k}`, [0, -DIM.upper, 0])
@@ -64,11 +64,11 @@ export function sculpt(s) {
 
   // Front bowl with the kiln mouth: brick-toothed arch, iron door bars, a rolled brass sill.
   const front = (prof, o) => forward(s, [0, 0, 0], () => s.pot(prof, o));
-  b('bowl', 'white'); front([[0.585, 0.1], [0.592, 0.15], [0.56, 0.25], [0.46, 0.37], [0.29, 0.45], [0.09, 0.476], [0.012, 0.478]],
-    { nu: 92, nv: 34, t: 0.036, rings: 13, amp: 0.0035, v0: snapped(0, 0.13, 26, 5, 1), mark: { u: 0.61, v: 0.5, size: 0.17 },
-      // u = 0 points down here, so the arch is measured in the plane of the bowl instead.
-      cut: (u, v) => { const r = v < 0.5 ? 9 : Math.max(0, 0.46 * Math.sqrt(Math.max(0, 1 - ((v - 0.45) / 0.55) ** 1.35))), a = u * Math.PI * 2, x = Math.sin(a) * r, y = -Math.cos(a) * r; const q = y < -0.02 ? Math.max(Math.abs(x) / 0.17, (-0.02 - y) / 0.14) : Math.hypot(x / 0.17, (y + 0.02) / 0.19); return (q - 1) * 0.5; } });
-  s.use('brass').tube([[-0.18, -0.16, 0.452], [-0.19, -0.02, 0.458], [-0.14, 0.12, 0.456], [0, 0.185, 0.452], [0.14, 0.12, 0.456], [0.19, -0.02, 0.458], [0.18, -0.16, 0.452]], 0.021, { sides: 12, steps: 5 });
+  const bowl = [[0.585, 0.1], [0.592, 0.15], [0.56, 0.25], [0.46, 0.37], [0.29, 0.45], [0.09, 0.476], [0.012, 0.478]], wall = curve(bowl), ring = [];
+  b('bowl', 'white'); front(bowl, { nu: 92, nv: 34, t: 0.036, focus: [0, 0, 0.74, 0.17, 18], rings: 13, amp: 0.0035, v0: snapped(0, 0.13, 26, 5, 1), mark: { u: 0.61, v: 0.5, size: 0.17 },
+    // u = 0 points down here, so the mouth is measured in the plane of the bowl instead.
+    cut: (u, v) => { const r = wall(v, ring)[0], w = u * Math.PI * 2, x = Math.sin(w) * r, y = -Math.cos(w) * r; return Math.hypot(x / 0.2, (y + 0.02) / (y < -0.02 ? 0.17 : 0.22)) * 0.5 - 0.5; } });
+  s.use('iron').tube([[-0.15, -0.15, 0.462], [-0.205, -0.02, 0.466], [-0.15, 0.14, 0.462], [0, 0.205, 0.462], [0.15, 0.14, 0.462], [0.205, -0.02, 0.466], [0.15, -0.15, 0.462]], 0.023, { sides: 12, steps: 6 });
   s.use('iron').loft([{ p: [-0.21, -0.175, 0.445], w: 0.022, h: 0.03, e: 4 }, { p: [0, -0.18, 0.475], w: 0.022, h: 0.034, e: 4 }, { p: [0.21, -0.175, 0.445], w: 0.022, h: 0.03, e: 4 }], { segs: 10, up: [0, 1, 0] });
   for (const x of [-0.11, -0.037, 0.037, 0.11]) s.loft([{ p: [x, -0.17, 0.44], w: 0.011, h: 0.015, e: 3.4 }, { p: [x, 0.0, 0.462], w: 0.011, h: 0.015, e: 3.4 }, { p: [x, 0.16 - Math.abs(x) * 0.55, 0.445], w: 0.011, h: 0.015, e: 3.4 }], { segs: 8, steps: 3 });
   s.loft([{ p: [-0.17, 0.02, 0.455], w: 0.01, h: 0.012, e: 3.4 }, { p: [0, 0.02, 0.478], w: 0.01, h: 0.012, e: 3.4 }, { p: [0.17, 0.02, 0.455], w: 0.01, h: 0.012, e: 3.4 }], { segs: 8, up: [0, 1, 0] });
@@ -80,7 +80,7 @@ export function sculpt(s) {
 
   // Chest bar, smoke stack and feed pipes.
   b('chest', 'iron').loft([{ p: [-0.72, 0.32, -0.02], w: 0.085, h: 0.095, e: 4 }, { p: [-0.35, 0.36, -0.06], w: 0.075, h: 0.12, e: 4 }, { p: [0.35, 0.36, -0.06], w: 0.075, h: 0.12, e: 4 }, { p: [0.72, 0.32, -0.02], w: 0.085, h: 0.095, e: 4 }], { segs: 20, steps: 4 });
-  s.use('armature').lathe([[0, 0.3], [0.2, 0.3], [0.2, 0.38], [0.15, 0.4], [0.15, 0.5], [0, 0.5]], { segs: 26, bevel: 0.008 });
+  s.use('armature').lathe([[0, 0.3], [0.2, 0.3], [0.2, 0.38], [0.15, 0.4], [0.15, 0.44], [0, 0.44]], { segs: 26, bevel: 0.008 });
   s.at({ p: [0.24, 0.3, -0.3], r: [-0.22, 0, -0.1] }, () => {
     s.use('white').pot([[0.14, 0], [0.128, 0.1], [0.1, 0.28], [0.088, 0.44], [0.1, 0.5], [0.112, 0.52]], { nu: 36, nv: 24, t: 0.02, rings: 11, v1: snapped(1, 0.16, 7, 12), mark: { u: 0.55, v: 0.4, size: 0.09 } });
     s.use('iron').hoop(0.118, 0.136, 0.12, 0.15, { segs: 26 }).hoop(0.096, 0.112, 0.34, 0.365, { segs: 26 });
@@ -102,14 +102,16 @@ export function sculpt(s) {
   s.use('iron').at({ r: [-HALF, 0, 0] }, () => { s.hoop(0.135, 0.185, -0.04, 0.05, { segs: 30, bevel: 0.008 }); s.at({ p: [0, 0.05, 0] }, () => s.bolts(8, 0.16, 0.012)); });
   for (let i = -2; i <= 2; i++) s.use('armature').at({ p: [0, i * 0.05, -0.048], r: [0.6, 0, 0] }, () => s.loft([{ p: [-0.13 * Math.cos(i * 0.42), 0, 0], w: 0.005, h: 0.024, e: 4 }, { p: [0.13 * Math.cos(i * 0.42), 0, 0], w: 0.005, h: 0.024, e: 4 }], { segs: 8, steps: 2 }));
 
-  // Head: a small storage jar, two round spyholes and a mouth slot, under a knobbed lid.
-  b('neck', 'iron').lathe([[0, -0.04], [0.11, -0.04], [0.11, 0], [0.085, 0.01], [0.1, 0.025], [0.085, 0.04], [0.1, 0.055], [0, 0.07]], { segs: 24 });
-  b('head', 'molten').lathe([[0, 0.02], [0.09, 0.04], [0.115, 0.12], [0.09, 0.2], [0, 0.215]], { segs: 22 });
-  b('mask', 'white').pot([[0.135, 0], [0.152, 0.03], [0.176, 0.1], [0.172, 0.17], [0.146, 0.215], [0.14, 0.235]], { nu: 60, nv: 24, t: 0.018, rings: 7,
-    cut: cuts(oval(0.065, 0.55, 0.026, 0.12), oval(-0.065, 0.55, 0.026, 0.12), oval(0.935, 0.55, 0.026, 0.12), arch(0, 0.2, 0.012, 0.09), arch(1, 0.2, 0.012, 0.09)), mark: { u: 0.25, v: 0.5, size: 0.08 } });
-  for (const x of [-1, 1]) s.tube([[0.15 * x, 0.19, -0.03], [0.215 * x, 0.2, -0.03], [0.235 * x, 0.13, -0.03], [0.17 * x, 0.075, -0.03]], 0.018, { sides: 10, steps: 4 });
-  b('lid', 'celadon').pot([[0.158, -0.012], [0.166, 0.006], [0.13, 0.044], [0.06, 0.07], [0.014, 0.076]], { nu: 44, nv: 12, t: 0.016, rings: 4, v0: snapped(0, 0.14, 9, 26, 1) });
-  s.lathe([[0.02, 0.066], [0.024, 0.09], [0.042, 0.105], [0.046, 0.125], [0.03, 0.145], [0, 0.15]], { segs: 18, wear: 0.4 });
+  // Head: a squat firing jar sunk between the shoulders, one barred slit across it, under a wide iron-shod lid.
+  b('neck', 'iron').lathe([[0, -0.04], [0.13, -0.04], [0.13, 0], [0.105, 0.01], [0.12, 0.025], [0.105, 0.04], [0.12, 0.055], [0, 0.07]], { segs: 24 });
+  b('head', 'molten').lathe([[0, 0.02], [0.1, 0.04], [0.128, 0.1], [0.1, 0.17], [0, 0.185]], { segs: 22 });
+  s.use('iron').hoop(0.15, 0.176, 0.0, 0.03, { segs: 28 });
+  for (const w of [-0.62, -0.31, 0, 0.31, 0.62]) s.at({ r: [0, w, 0] }, () => s.loft([{ p: [0, 0.05, 0.166], w: 0.008, h: 0.011, e: 4 }, { p: [0, 0.115, 0.182], w: 0.008, h: 0.011, e: 4 }, { p: [0, 0.18, 0.176], w: 0.008, h: 0.011, e: 4 }], { segs: 8, steps: 2 }));
+  b('mask', 'white').pot([[0.15, 0], [0.172, 0.03], [0.2, 0.09], [0.204, 0.14], [0.19, 0.185], [0.182, 0.205]], { u0: -0.5, u1: 0.5, nu: 60, nv: 24, t: 0.02, rings: 7,
+    focus: [0, 0.16, 0.52, 0.16, 20], cut: oval(0, 0.52, 0.15, 0.13), v0: snapped(0, 0.12, 12, 27, 1), mark: { u: 0.27, v: 0.5, size: 0.08 } });
+  b('lid', 'celadon').pot([[0.262, -0.052], [0.25, -0.03], [0.19, 0.012], [0.11, 0.045], [0.05, 0.056]], { nu: 52, nv: 14, t: 0.018, rings: 5, v0: snapped(0, 0.24, 11, 26, 1) });
+  s.use('iron').lathe([[0.03, 0.03], [0.062, 0.05], [0.062, 0.066], [0.045, 0.07], [0.045, 0.1], [0.054, 0.104], [0.054, 0.12], [0, 0.12]], { segs: 18 });
+  for (const w of [0.8, 2.37, 3.95, 5.5]) s.at({ r: [0, w, 0] }, () => s.loft([{ p: [0, 0.066, 0.05], w: 0.013, h: 0.007, e: 4 }, { p: [0, 0.03, 0.17], w: 0.013, h: 0.007, e: 4 }, { p: [0, -0.02, 0.25], w: 0.013, h: 0.007, e: 4 }], { segs: 8, steps: 3, up: [0, 1, 0] }));
 
   for (const [k, x] of [['L', 1], ['R', -1]]) { leg(s, b, k, x); arm(s, b, k, x); }
 }
@@ -126,7 +128,7 @@ function leg(s, b, k, x) {
   b(`foot${k}`, 'iron').lathe([[0, -0.17], [0.19, -0.17], [0.2, -0.15], [0.2, -0.12], [0.15, -0.09], [0.1, -0.02], [0.1, 0.03], [0, 0.04]], { segs: 26, bevel: 0.012 });
   s.use('white'); s.ring(4, 0.17, () => s.at({ p: [0, -0.105, 0], r: [0.18, 0, 0] }, () => s.pot([[0.058, -0.056], [0.056, -0.02], [0.038, 0.03], [0.012, 0.05]], { nu: 16, nv: 7, t: 0.012, rings: 2 })), { start: 0.4 });
   b(`ram${k}`); ram(s, 0.034, 0.18);
-  b(`rod${k}`); rod(s, 0.018, 0.2);
+  b(`rod${k}`); rod(s, 0.018, 0.39);
 }
 
 function arm(s, b, k, x) {
@@ -142,7 +144,7 @@ function arm(s, b, k, x) {
   b(`sleeve${k}`, x > 0 ? 'white' : 'celadon').pot([[0.15, -0.46], [0.165, -0.42], [0.158, -0.3], [0.132, -0.16], [0.146, -0.1]], { u0: -0.42, u1: 0.42, nu: 44, nv: 18, t: 0.024, rings: 8, amp: 0.003, v1: snapped(1, 0.18, 12, 61 + x) });
   if (x > 0) crusher(s, b); else horn(s, b);
   b(`armRam${k}`); ram(s, 0.03, 0.2);
-  b(`armRod${k}`); rod(s, 0.016, 0.24);
+  b(`armRod${k}`); rod(s, 0.016, 0.37);
 }
 
 /** Left hand: a drum of stoneware between iron tongs. */

@@ -21,19 +21,21 @@ function plateBoxes(geo, rig) {
 }
 
 export async function fire(ctx, surfaces, species, env) {
-  const out = {};
+  const out = {}, ms = {};
   for (const [type, spec] of Object.entries(species)) {
+    const t0 = performance.now();
     // Occlusion is baked in the standing pose, so let the figure settle into it first.
     const model = new Being(type, spec), flat = { ...env, ground: () => 0, step: null };
     model.reset(new THREE.Vector3(), 0, {}, () => 0.5, flat.ground);
     for (let i = 0; i < 40; i++) model.animate(1 / 30, flat);
     const rest = matrices(model.pose);
-    const lods = LODS.map((d) => { const s = new Sculpt(d); spec.sculpt(s); const g = s.build(); bakeAO(g, rest, d === LODS[0] ? 84 : 56); return g; });
+    const lods = [spec.detail || LODS[0], LODS[1], LODS[2]].map((d, i) => { const s = new Sculpt(d); spec.sculpt(s); const g = s.build(); bakeAO(g, rest, i ? 56 : 84); return g; });
     plateBoxes(lods[2], spec.rig);
     out[type] = new Crowd(ctx, surfaces, lods, spec.rig.bones.length, spec.max);
     ctx.scene.add(out[type].group);
+    ms[type] = Math.round(performance.now() - t0);
     // Let the page breathe between species.
     await new Promise((r) => setTimeout(r));
   }
-  return out;
+  return { crowds: out, ms };
 }
