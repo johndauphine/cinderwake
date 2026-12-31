@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>GPU probe</title>
+<style>body{margin:0;background:#000}</style>
+<script type="importmap">{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+const r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+r.setSize(innerWidth, innerHeight);
+r.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.append(r.domElement);
+const gl = r.getContext();
+const ext = gl.getExtension('WEBGL_debug_renderer_info');
+const s = new THREE.Scene();
+s.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment()).texture;
+const c = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, .1, 100);
+c.position.set(3, 2, 4); c.lookAt(0, 0, 0);
+s.add(new THREE.Mesh(new RoundedBoxGeometry(2, 1, 1, 6, .1),
+  new THREE.MeshPhysicalMaterial({ color: 0x6b7f78, metalness: .9, roughness: .3 })));
+let n = 0;
+window.__INFO = {
+  rev: THREE.REVISION, gpu: ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL),
+  halfFloat: !!gl.getExtension('EXT_color_buffer_float'), maxTex: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+  units: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), webgpu: !!navigator.gpu,
+};
+r.setAnimationLoop(() => { r.render(s, c); if (++n > 5) window.__READY = true; });
+</script>

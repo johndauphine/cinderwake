@@ -1,0 +1,262 @@
+"""Drive the game in headless Edge on the real GPU and save screenshots.
+
+Usage:
+  python tools/capture.py --url "/index.html?x=1" --out shots/a.png
+  python tools/capture.py --url "/lab.html" --steps steps.json
+
+steps.json is a list run in order; every key is optional:
+  [{"js": "expression (may be async)", "wait": 500, "until": "expr", "out": "shots/b.png"}]
+
+The page is ready when window.__READY is truthy (override with --ready).
+Prints JSON: js results, console errors, page exceptions, files written.
+Exit code 1 if the page raised errors or never became ready.
+Captures are serialised by a lock, so many agents can call this at once.
+Standard library only.
+"""
+import argparse
+import base64
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOCK = os.path.join(tempfile.gettempdir(), "cinderwake_capture.lock")
+EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+
+
+class Lock:
+    """Exclusive file lock; released by the OS if this process dies."""
+
+    def __enter__(self):
+        import msvcrt
+        self.f = open(LOCK, "a+")
+        end = time.time() + 900
+        while True:
+            try:
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+                return self
+            except OSError:
+                if time.time() > end:
+                    raise TimeoutError("capture lock busy for 15 minutes")
+                time.sleep(0.4)
+
+    def __exit__(self, *exc):
+        import msvcrt
+        self.f.seek(0)
+        msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+        self.f.close()
+
+
+class WS:
+    def __init__(self, url):
+        host, path = url[5:].split("/", 1)
+        name, port = host.split(":")
+        self.s = socket.create_connection((name, int(port)), timeout=30)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.s.sendall((
+            f"GET /{path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += self.s.recv(1)
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            raise RuntimeError(head.decode(errors="replace"))
+
+    def send(self, text):
+        data = text.encode()
+        n = len(data)
+        head = b"\x81"
+        if n < 126:
+            head += bytes([0x80 | n])
+        elif n < 65536:
+            head += b"\xfe" + struct.pack(">H", n)
+        else:
+            head += b"\xff" + struct.pack(">Q", n)
+        # A zero mask is valid and keeps the payload as is.
+        self.s.sendall(head + b"\0\0\0\0" + data)
+
+    def _read(self, n):
+        out = bytearray()
+        while len(out) < n:
+            part = self.s.recv(min(1 << 20, n - len(out)))
+            if not part:
+                raise ConnectionError("browser closed the connection")
+            out += part
+        return bytes(out)
+
+    def recv(self, timeout):
+        self.s.settimeout(timeout)
+        first = self._read(2)
+        self.s.settimeout(60)
+        buf = b""
+        while True:
+            fin, op, n = first[0] & 0x80, first[0] & 15, first[1] & 127
+            if n == 126:
+                n = struct.unpack(">H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._read(8))[0]
+            body = self._read(n)
+            if op in (0, 1, 2):
+                buf += body
+                if fin:
+                    return buf.decode()
+            elif op == 8:
+                raise ConnectionError("browser closed the connection")
+            first = self._read(2)
+
+
+class Page:
+    def __init__(self, ws):
+        self.ws, self.id = ws, 0
+        self.errors, self.logs = [], []
+
+    def _event(self, m):
+        p = m.get("params", {})
+        if m.get("method") == "Runtime.exceptionThrown":
+            d = p["exceptionDetails"]
+            self.errors.append(d.get("exception", {}).get("description") or d.get("text"))
+        elif m.get("method") == "Runtime.consoleAPICalled":
+            text = " ".join(str(a.get("value", a.get("description", ""))) for a in p["args"])
+            (self.errors if p["type"] == "error" else self.logs).append(f"{p['type']}: {text}"[:3000])
+        elif m.get("method") == "Log.entryAdded" and p["entry"]["level"] == "error":
+            e = p["entry"]
+            if "favicon" not in e.get("url", ""):
+                self.errors.append(f"{e['text']} {e.get('url', '')}")
+
+    def call(self, method, timeout=120, **params):
+        self.id += 1
+        me = self.id
+        self.ws.send(json.dumps({"id": me, "method": method, "params": params}))
+        end = time.time() + timeout
+        while True:
+            m = json.loads(self.ws.recv(max(0.1, end - time.time())))
+            if m.get("id") == me:
+                if "error" in m:
+                    raise RuntimeError(m["error"])
+                return m["result"]
+            self._event(m)
+
+    def js(self, expr, timeout=120):
+        r = self.call("Runtime.evaluate", timeout, expression=expr, awaitPromise=True,
+                      returnByValue=True, userGesture=True, replMode=True)
+        if "exceptionDetails" in r:
+            d = r["exceptionDetails"]
+            text = d.get("exception", {}).get("description") or d["text"]
+            self.errors.append("step: " + text)
+            return {"error": text}
+        return r["result"].get("value")
+
+    def until(self, expr, timeout):
+        end = time.time() + timeout
+        while time.time() < end:
+            v = self.js(f"!!({expr})")
+            if v is True:
+                return True
+            if isinstance(v, dict):
+                return False
+            time.sleep(0.15)
+        return False
+
+    def shot(self, path):
+        path = path if os.path.isabs(path) else os.path.join(ROOT, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fmt = "jpeg" if path.lower().endswith((".jpg", ".jpeg")) else "png"
+        extra = {"quality": 92} if fmt == "jpeg" else {}
+        data = self.call("Page.captureScreenshot", format=fmt, **extra)["data"]
+        with open(path, "wb") as f:
+            f.write(base64.b64decode(data))
+        return path
+
+
+def run(a):
+    steps = [{"out": a.out}] if a.out else []
+    if a.steps:
+        with open(a.steps, encoding="utf-8-sig") as f:
+            steps = json.load(f) + steps
+    w, h = (int(v) for v in a.size.split("x"))
+    url = a.url if a.url.startswith("http") else f"http://localhost:{a.port}{a.url}"
+    profile = tempfile.mkdtemp(prefix="cw_edge_")
+    proc = subprocess.Popen([
+        EDGE, "--headless=new", f"--user-data-dir={profile}", "--remote-debugging-port=0",
+        "--remote-allow-origins=*", "--no-first-run", "--no-default-browser-check",
+        "--disable-extensions", "--disable-sync", "--mute-audio", "--hide-scrollbars",
+        "--use-angle=d3d11", "--force-high-performance-gpu", "--ignore-gpu-blocklist",
+        "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+        "--autoplay-policy=no-user-gesture-required", "--force-device-scale-factor=1",
+        f"--window-size={w},{h}", "about:blank",
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    report = {"ready": False, "steps": [], "errors": [], "files": []}
+    try:
+        port_file = os.path.join(profile, "DevToolsActivePort")
+        end = time.time() + 30
+        while not (os.path.exists(port_file) and os.path.getsize(port_file)):
+            if time.time() > end:
+                raise TimeoutError("Edge did not start")
+            time.sleep(0.1)
+        with open(port_file) as f:
+            port = f.readline().strip()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=10) as r:
+            target = next(t for t in json.load(r) if t["type"] == "page")
+        page = Page(WS(target["webSocketDebuggerUrl"]))
+        for domain in ("Runtime", "Page", "Log"):
+            page.call(domain + ".enable")
+        page.call("Emulation.setDeviceMetricsOverride", width=w, height=h,
+                  deviceScaleFactor=1, mobile=False)
+        t0 = time.time()
+        page.call("Page.navigate", url=url)
+        time.sleep(0.3)
+        report["ready"] = page.until(a.ready, a.timeout)
+        report["load_s"] = round(time.time() - t0, 1)
+        for s in steps:
+            out = {}
+            if "js" in s:
+                out["js"] = page.js(s["js"])
+            if "until" in s:
+                out["until"] = page.until(s["until"], s.get("timeout", 60))
+            if s.get("wait"):
+                time.sleep(s["wait"] / 1000)
+            if s.get("out"):
+                report["files"].append(page.shot(s["out"]))
+            report["steps"].append(out)
+        page.js("1")
+        report["errors"] = page.errors[:20]
+        if a.logs:
+            report["logs"] = page.logs[-60:]
+        try:
+            page.call("Browser.close", timeout=5)
+        except Exception:
+            pass
+    finally:
+        try:
+            proc.wait(8)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        time.sleep(0.3)
+        shutil.rmtree(profile, ignore_errors=True)
+    return report
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--url", required=True)
+    p.add_argument("--out")
+    p.add_argument("--steps")
+    p.add_argument("--size", default="1920x1080")
+    p.add_argument("--port", type=int, default=8123)
+    p.add_argument("--ready", default="window.__READY")
+    p.add_argument("--timeout", type=float, default=120)
+    p.add_argument("--logs", action="store_true")
+    args = p.parse_args()
+    with Lock():
+        result = run(args)
+    print(json.dumps(result, indent=1))
+    sys.exit(0 if result["ready"] and not result["errors"] else 1)
