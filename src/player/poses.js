@@ -1,6 +1,6 @@
 /**
- * Hand-keyed motion, baked to the clip format of motion.js at load. Covers what no clip provides (vault, splitter-wedge
- * melee, wounded kneel) and a plain version of everything else, so the Warden still moves if the files are missing.
+ * Hand-keyed motion, baked to the clip format of motion.js at load. Covers what no clip provides (vault and the
+ * splitter-wedge melee) and a plain version of everything else, so the Warden still moves if the files are missing.
  *
  * Key fields, metres and degrees, in model space (feet at y = 0, facing +Z, left is +X):
  *   h  [x, y, z] pelvis        hr [pitch, yaw, roll] pelvis: + is forward, left, lean right
@@ -9,7 +9,7 @@
  *   local: true  feet follow the pelvis rotation too (tucked rolls)
  */
 import * as THREE from 'three';
-import { B, Clip, N, BONES, quatAt } from './motion.js';
+import { B, Clip, N, quatAt } from './motion.js';
 import { Limb } from './solve.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion, D = Math.PI / 180;
@@ -93,26 +93,17 @@ export function keyedClips(rest) {
   const still = (name, pose, breath = 0.006) => keyed(name, 3, [[0, pose], [0.45, { ...pose, h: [pose.h[0] + 0.006, pose.h[1] - breath, pose.h[2]], c: [(pose.c || BASE.c)[0] - 1.5, (pose.c || BASE.c)[1], 0] }], [1, pose]], { loop: true });
   const stand = { h: [0, 0.965, 0], fl: [0.17, 0.1, 0.05, 0, 14], fr: [-0.17, 0.1, -0.06, 0, -18], hr: [2, -8, 0], s: [2, 3, 0], c: [2, 4, 0] };
   const squat = { h: [0, 0.52, -0.06], fl: [0.17, 0.1, 0.18, 0, 12], fr: [-0.15, 0.15, -0.2, 34, -12], hr: [16, -8, 0], s: [8, 4, 0], c: [6, 4, 0], n: [-22, 0, 0], al: [0.32, 0.12, 0.26], ar: [-0.32, 0.12, 0.26] };
-  const hunch = { h: [0, 0.78, -0.02], hr: [18, 0, 0], s: [10, 0, 0], c: [8, 0, 0], n: [-14, 0, 0], fl: [0.15, 0.1, 0.12, 0, 8], fr: [-0.16, 0.1, -0.12, 0, -12] };
-  const prone = { h: [0, 0.17, -0.1], hr: [84, 6, 6], s: [2, 0, 0], c: [2, 0, 0], n: [-10, 24, 0], fl: [0.2, 0.12, -0.92, 80, 20], fr: [-0.22, 0.16, -0.74, 80, -20], al: [0.42, 0.5, -0.02], ar: [-0.4, 0.66, 0] };
   const kneel = { h: [0, 0.5, -0.04], hr: [24, -10, 5], s: [14, 0, 4], c: [12, 4, 3], n: [-6, 0, -4], fl: [0.16, 0.1, 0.24, 0, 10], fr: [-0.15, 0.13, -0.42, 62, -8], al: [0.3, -0.05, 0.42], ar: [-0.24, 0.1, 0.34] };
   const tuck = (pitch, y, z = 0) => ({ h: [0, y, z], hr: [pitch, 0, 0], s: [30, 0, 0], c: [26, 0, 0], n: [28, 0, 0], fl: [0.13, y - 0.42, 0.26, 20, 6], fr: [-0.13, y - 0.4, 0.16, 25, -6], al: [0.3, 0.12, 0.36], ar: [-0.3, 0.12, 0.36] });
-  const flinch = (name, dur, c, h) => keyed(name, dur, [[0, stand], [0.22, { ...stand, h: [h[0], 0.92, h[1]], c, s: c.map((q) => q * 0.6), n: c.map((q) => -q * 0.4) }], [0.6, { ...stand, h: [h[0] * 0.3, 0.94, h[1] * 0.3] }], [1, stand]]);
 
   return {
-    idle: still('idle', stand), look: still('look', stand), crouch: still('crouch', squat, 0.004), wounded: still('wounded', kneel, 0.012),
+    idle: still('idle', stand), crouch: still('crouch', squat, 0.004),
     stroll: gait('stroll', 0.9, 1.4, 0.62, { lift: 0.06, swing: 0.1, kick: 30 }), walk: gait('walk', 1.27, 1.2, 0.6, { lift: 0.07, swing: 0.13, kick: 34 }),
     walkfast: gait('walkfast', 1.6, 1.05, 0.58, { lift: 0.08, kick: 38 }), run: gait('run', 3.1, 0.72, 0.42, { hip: 0.91, bob: 0.035, lean: 9, lift: 0.17, swing: 0.24 }),
     sprint: gait('sprint', 6.3, 0.6, 0.27, { hip: 0.87, bob: 0.045, lean: 17, lift: 0.27, swing: 0.32, kick: 60 }),
-    crouchwalk: gait('crouchwalk', 0.8, 1.2, 0.62, { hip: 0.66, bob: 0.015, lean: 18, lift: 0.08, swing: 0.06, kick: 30 }), crouchFwd: gait('crouchFwd', 0.8, 1.2, 0.62, { hip: 0.66, bob: 0.015, lean: 18, lift: 0.08, swing: 0.06, kick: 30 }),
+    crouchwalk: gait('crouchwalk', 0.8, 1.2, 0.62, { hip: 0.66, bob: 0.015, lean: 18, lift: 0.08, swing: 0.06, kick: 30 }),
     roll: keyed('roll', 1.1, [[0, tuck(20, 0.82)], [0.18, tuck(95, 0.5)], [0.4, tuck(190, 0.36)], [0.62, tuck(285, 0.42)], [0.8, tuck(345, 0.55)], [1, tuck(372, 0.8)]], { local: true }),
-    land: keyed('land', 0.7, [[0, { ...stand, h: [0, 0.98, 0] }], [0.22, squat], [0.5, hunch], [1, stand]]),
-    slide: keyed('slide', 0.5, [[0, { ...stand, hr: [12, 0, 0] }], [0.5, { ...squat, hr: [-6, 0, 0], h: [0, 0.6, -0.12] }], [1, squat]]),
-    hitChest: flinch('hitChest', 0.4, [-12, 14, 0], [0, -0.07]), hitHead: flinch('hitHead', 0.4, [-9, -10, 5], [0.03, -0.05]), knock: flinch('knock', 0.8, [-22, 10, 0], [0, -0.22]),
-    death: keyed('death', 1.6, [[0, stand], [0.2, { ...stand, h: [0, 0.86, -0.06], c: [-14, 10, 0] }], [0.5, kneel], [0.82, prone], [1, prone]]),
-    getUp: keyed('getUp', 1.4, [[0, prone], [0.4, kneel], [0.7, hunch], [1, stand]]),
-    kneel: still('kneel', kneel), climb: keyed('climb', 0.7, [[0, stand], [0.5, hunch], [1, stand]]),
-    throw: keyed('throw', 1.1, [[0, stand], [0.35, { ...stand, h: [-0.04, 0.92, -0.08], hr: [-4, -28, 0], c: [-8, -24, 0], ar: [-0.42, 0.7, -0.3], al: [0.24, 0.5, 0.4] }], [0.52, { ...stand, h: [0.03, 0.92, 0.1], hr: [12, 14, 0], c: [12, 18, 0], ar: [-0.12, 0.72, 0.52], al: [0.34, 0.1, 0] }], [0.75, { ...stand, hr: [10, 16, 0], c: [12, 16, 0], ar: [0.05, 0.2, 0.42] }], [1, stand]]),
+    kneel: still('kneel', kneel),
     // Left hand on the coping, both legs swung over on the right, landing on the lead foot.
     vault: keyed('vault', 0.86, [
       [0, { h: [0, 0.88, 0.02], hr: [18, 0, 0], s: [8, 0, 0], c: [6, 0, 0], n: [-18, 0, 0], fl: [0.12, 0.1, 0.22, 0, 4], fr: [-0.13, 0.2, -0.3, 40, -6], al: [0.34, 0.22, 0.44] }],
@@ -133,5 +124,3 @@ export function keyedClips(rest) {
     ]),
   };
 }
-
-export { BONES };

@@ -1,7 +1,7 @@
 /**
  * Turns movement state into a pose. From the bottom up:
  *   1. locomotion   captured gaits mixed by speed at a shared phase; the pelvis turns toward the direction of travel
- *   2. actions      full-body clips (roll, vault, melee, down ...) over the locomotion
+ *   2. actions      full-body clips (roll, vault, melee, down) over the locomotion
  *   3. feet         planted feet are held in the world, everything else is solved from the ankles up
  *   4. torso        looks and leans where the player aims, with hit and landing springs
  *   5. weapon       floats between carrying poses and the aim line; both hands are solved on to it
@@ -32,7 +32,7 @@ const CARRY = {
   run: { p: [-0.15, -0.03, 0.25], e: [-0.42, 0.95, 0.3] },
   cover: { p: [-0.13, 0.08, 0.25], e: [-1.0, 0.25, 0.1] },
   tuck: { p: [-0.1, -0.02, 0.24], e: [-0.5, 0.9, 0.2] },
-  low: { p: [-0.2, -0.3, 0.16], e: [1.0, 0.4, 0.2] },
+  low: { p: [-0.24, -0.3, 0.2], e: [0.75, 0.35, 0.2] },
 };
 for (const k of Object.values(CARRY)) { k.p = new V(...k.p); k.q = new Q().setFromEuler(new THREE.Euler(...k.e, 'YXZ')); }
 
@@ -56,7 +56,7 @@ export function createAnimator(ctx, rig, clips) {
 
   let phase = 0, back = false, pelvisYaw = 0, travel = 0, fade = 1, fadeTime = 0.2, action = null, actionW = 0, first = true, time = 0;
   let groundDrop = 0, wasAir = false, idleT = 0;
-  const w = { low: 0, run: 0, aim: 0, cover: 0, blind: 0, vent: 0, tuck: 0, left: 1, head: 1, move: 0, hurt: 0 };
+  const w = { low: 0, run: 0, aim: 0, cover: 0, blind: 0, vent: 0, tuck: 0, left: 1, head: 1, move: 0 };
   const spring = {
     dip: new Spring(2.6, 0.62), leanF: new Spring(1.8, 0.8), leanS: new Spring(1.8, 0.8), kick: new Spring(7.5, 0.6), rise: new Spring(6, 0.55), side: new Spring(6, 0.55),
     hitP: new Spring(3.2, 0.5), hitY: new Spring(3.2, 0.5), hitR: new Spring(3.2, 0.5), swayX: new Spring(2.2, 0.55), swayY: new Spring(2.2, 0.55),
@@ -68,7 +68,7 @@ export function createAnimator(ctx, rig, clips) {
   function createFoot(side, slot) {
     return {
       side, slot, sign: side === 'L' ? 1 : -1, want: new V(), prev: new V(), lock: new V(), off: new V(), at: new V(), pole: new V(), quat: new Q(),
-      yaw: 0, lockYaw: 0, offYaw: 0, down: false, step: 1, stepFrom: new V(), stepYaw: 0, h: 0,
+      yaw: 0, lockYaw: 0, offYaw: 0, down: false, step: 1, stepFrom: new V(), stepYaw: 0, ball: off(`foot${side}`, `toe${side}`),
     };
   }
 
@@ -146,9 +146,11 @@ export function createAnimator(ctx, rig, clips) {
 
   function plant(f, dt, s, speed, free) {
     const o = f.slot, c = Math.cos(s.facing), n = Math.sin(s.facing);
-    f.want.set(s.pos.x + F[o] * c + F[o + 2] * n, 0, s.pos.z - F[o] * n + F[o + 2] * c);
     f.pole.copy(Z).applyQuaternion(get(F, `upperLeg${f.side}`, q));
     get(F, `foot${f.side}`, f.quat);
+    // The ball of the foot is what stays put: the ankle travels as the heel comes up.
+    const ball = v.copy(f.ball).applyQuaternion(f.quat), bx = F[o] + ball.x, bz = F[o + 2] + ball.z, height = F[o + 1] + ball.y;
+    f.want.set(s.pos.x + bx * c + bz * n, 0, s.pos.z - bx * n + bz * c);
     v.copy(Z).applyQuaternion(f.quat);
     const yaw = s.facing + Math.atan2(v.x, v.z);
     const drift = dt > 0 ? Math.hypot(f.want.x - f.prev.x, f.want.z - f.prev.z) / dt : 0;
@@ -156,9 +158,11 @@ export function createAnimator(ctx, rig, clips) {
     if (first) { f.lock.copy(f.want); f.lockYaw = yaw; f.off.set(0, 0, 0); f.offYaw = 0; }
 
     // In stance the clip carries the foot backward exactly as fast as the body moves on, so it stands still.
-    const height = F[o + 1], slow = drift < 0.3 + speed * (f.down ? 0.55 : 0.32);
-    const down = !free && height < 0.24 && (speed < 0.15 || slow);
-    if (down && !f.down) { f.lock.copy(f.want).add(f.off); f.lockYaw = yaw + f.offYaw; }
+    const slow = drift < 0.3 + speed * (f.down ? 0.55 : 0.32), down = !free && height < 0.1 && (speed < 0.15 || slow);
+    if (down && !f.down) {
+      f.lock.copy(f.want).add(f.off); f.lockYaw = yaw + f.offYaw;
+      if (speed > 0.4 && !first) s.onStep?.(f.lock, clamp(speed / 5, 0.35, 1));
+    }
     f.down = down;
     let lift = 0;
     if (down) {
@@ -180,12 +184,8 @@ export function createAnimator(ctx, rig, clips) {
       const k = Math.exp(-dt * (free ? 20 : 11));
       f.off.multiplyScalar(k); f.offYaw *= k;
     }
-    // Footfall: the moment the ankle comes back down.
-    if (!free && speed > 0.4 && f.h > 0.135 && height <= 0.135) s.onStep?.(f.want, clamp(speed / 5, 0.35, 1));
-    f.h = height;
-
-    const gx = f.want.x + f.off.x, gz = f.want.z + f.off.z, g = free ? 0 : clamp(s.ground(gx, gz) - s.pos.y, -0.4, 0.4);
-    f.at.set((gx - s.pos.x) * c - (gz - s.pos.z) * n, height + lift + g, (gx - s.pos.x) * n + (gz - s.pos.z) * c);
+    const g = free ? 0 : clamp(s.ground(f.want.x + f.off.x, f.want.z + f.off.z) - s.pos.y, -0.4, 0.4);
+    f.at.set(F[o] + f.off.x * c - f.off.z * n, F[o + 1] + lift + g, F[o + 2] + f.off.x * n + f.off.z * c);
     q.setFromAxisAngle(Y, f.offYaw);
     f.quat.premultiply(q); f.pole.applyQuaternion(q);
     get(F, `toe${f.side}`, M[B[`toe${f.side}`]]).premultiply(q);
@@ -253,7 +253,7 @@ export function createAnimator(ctx, rig, clips) {
       if (thigh) {
         v.set(0, -1, 0).applyQuaternion(q.copy(M[B.hips]).invert().multiply(M[B[`upperLeg${thigh[2]}`]]));
         const swing = Math.atan2(v.z, -v.y), out = Math.atan2(v.x, -v.y);
-        if (thigh[1] === 'flap') l.lead.setFromAxisAngle(X, Math.max(0, -swing) * 0.85); else euler(l.lead, -swing * 0.35, 0, thigh[2] === 'L' ? Math.max(0, out) : Math.min(0, out));
+        if (thigh[1] === 'flap') l.lead.setFromAxisAngle(X, Math.max(0, -swing) * 0.85 + 0.75 * w.low); else euler(l.lead, -swing * 0.35, 0, thigh[2] === 'L' ? Math.max(0, out) : Math.min(0, out));
       } else if (l.name === 'apron') {
         let most = 0;
         for (const s of ['L', 'R']) { v.set(0, -1, 0).applyQuaternion(q.copy(M[B.hips]).invert().multiply(M[B[`upperLeg${s}`]])); most = Math.max(most, Math.atan2(v.z, -v.y)); }
@@ -279,13 +279,13 @@ export function createAnimator(ctx, rig, clips) {
 
   /**
    * s: pos (feet, drawn), facing, vel, ground(x, z), grounded, aimYaw, aimPitch, aim, firing, run, low, cover, coverSide,
-   * lean, blind, vent (0..1), wounded, weapon (Object3D or null), trigger, onStep(pos, gain)
+   * lean, blind, vent (0..1), weapon (Object3D or null), trigger, onStep(pos, gain)
    */
   function update(dt, s) {
     time += dt;
     const to = (key, goal, rate) => { w[key] += (goal - w[key]) * ease(rate, dt); return w[key]; };
     to('low', s.low, 11); to('run', s.run ? 1 : 0, 7); to('aim', s.aim ? 1 : s.firing ? 0.92 : 0, s.aim || s.firing ? 16 : 7);
-    to('cover', s.cover && !s.aim && !s.blind ? 1 : 0, 10); to('blind', s.blind ? 1 : 0, 15); to('vent', s.vent > 0 ? 1 : 0, 10); to('hurt', s.wounded ? 1 : 0, 4);
+    to('cover', s.cover && !s.aim && !s.blind ? 1 : 0, 10); to('blind', s.blind ? 1 : 0, 15); to('vent', s.vent > 0 ? 1 : 0, 10);
 
     const speed = locomotion(dt, s);
     if (action) {
@@ -333,7 +333,7 @@ export function createAnimator(ctx, rig, clips) {
     const steer = calm * mix(mix(0.62, 0.22, w.run), 1, Math.max(w.aim, w.blind * 0.6)) * (1 - 0.35 * w.cover);
     const chest = get(F, 'chest', M[B.chest]);
     const crouchLean = 0.2 * w.low * (1 - w.aim);
-    euler(q, -pitch * mix(0.25, 0.62, w.aim) + 0.09 + 0.2 * w.run + crouchLean + 0.3 * w.hurt, aimYaw * 0.88 + BLADE * (1 - 0.35 * w.run), (s.lean || 0) * -0.16);
+    euler(q, -pitch * mix(0.25, 0.62, w.aim) + 0.09 + 0.2 * w.run + crouchLean, aimYaw * 0.88 + BLADE * (1 - 0.35 * w.run), (s.lean || 0) * -0.16);
     chest.slerp(q, steer);
     chest.multiply(euler(q, spring.hitP.x + spring.leanF.x * calm, spring.hitY.x, spring.hitR.x + spring.leanS.x * calm));
     M[B.spine].copy(M[B.hips]).slerp(chest, 0.52);
@@ -359,14 +359,17 @@ export function createAnimator(ctx, rig, clips) {
     first = false;
   }
 
-  const frameQ = new Q(), aimQ = new Q(), pivot = new V(), tmpQ = new Q(), tmpP = new V(), clipWrist = new V();
+  const frameQ = new Q(), levelQ = new Q(), aimQ = new Q(), pivot = new V(), tmpQ = new Q(), tmpP = new V(), clipWrist = new V();
   function hold(dt, s, aimYaw, pitch, speed) {
     const chest = M[B.chest];
     frameQ.copy(chest).multiply(q.setFromAxisAngle(Y, -BLADE));
+    // Hung at the side, the gun keeps level with the ground however far the chest folds.
+    v.copy(Z).applyQuaternion(frameQ);
+    levelQ.setFromAxisAngle(Y, Math.atan2(v.x, v.z));
     const pose = (name, weight) => {
       if (weight < 0.001) return;
-      const k = CARRY[name];
-      tmpP.copy(k.p).applyQuaternion(frameQ).add(P[2]); tmpQ.copy(frameQ).multiply(k.q);
+      const k = CARRY[name], base = name === 'low' ? levelQ : frameQ;
+      tmpP.copy(k.p).applyQuaternion(base).add(P[2]); tmpQ.copy(base).multiply(k.q);
       gun.pos.lerp(tmpP, weight); gun.quat.slerp(tmpQ, weight);
     };
     pose('ready', 1); pose('run', w.run); pose('cover', w.cover);
@@ -382,7 +385,7 @@ export function createAnimator(ctx, rig, clips) {
       tmpP.set(0, 0.015, 0.33).applyQuaternion(aimQ).add(pivot);
       if (w.blind > 0.001) {
         // Over the top of low cover, or round the side of high cover, with the head kept down.
-        v.set(s.cover?.high ? s.coverSide * 0.34 : -0.06, s.cover?.high ? 0.12 : 0.56, 0.3).applyQuaternion(q.setFromAxisAngle(Y, aimYaw)).add(P[2]);
+        v.set(s.cover?.high ? s.coverSide * 0.34 : -0.06, s.cover?.high ? 0.12 : 0.47, 0.3).applyQuaternion(q.setFromAxisAngle(Y, aimYaw)).add(P[2]);
         tmpP.lerp(v, w.blind);
       }
       gun.pos.lerp(tmpP, steady); gun.quat.slerp(aimQ, steady);

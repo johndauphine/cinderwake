@@ -218,7 +218,7 @@ export function bevel(pts, r = 0.002, { closed = false, seg = 2 } = {}) {
 
 /** Turn a profile [[radius, y, bevel?], ...] listed bottom to top around +Y. */
 export function lathe(profile, n = 32, { r = 0.002, seg = 1, arc = TAU, wobble = null, ...o } = {}) {
-  if (n > 12) n = Math.max(12, Math.round(n * 0.7));
+  if (n > 12) n = Math.max(12, Math.round(n * 0.6));
   const pr = bevel(profile, r, { seg });
   return grid((u, j) => {
     const q = pr[j], w = wobble ? wobble(u, q[1]) : 1;
@@ -227,8 +227,8 @@ export function lathe(profile, n = 32, { r = 0.002, seg = 1, arc = TAU, wobble =
 }
 
 /** Rounded polygon outline, long edges subdivided to `step`. Corners may carry their own radius. */
-export function outline(pts, r = 0.01, step = 0.022, seg = 2) {
-  step *= 1.75;
+export function outline(pts, r = 0.01, step = 0.022, seg = r < 0.0125 ? 1 : 2) {
+  step *= 2.6;
   const c = bevel(pts, r, { closed: true, seg }), out = [];
   for (let i = 0; i < c.length; i++) {
     const a = c[i], b = c[(i + 1) % c.length], d = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -258,8 +258,11 @@ export function plate(map, line, { t = 0.006, b = 0.0018, face = [], crown = 0, 
   let cx = 0, cy = 0;
   for (const p of line) { cx += p[0] / n; cy += p[1] / n; }
   const inset = (i, d) => [line[i][0] + nrm[i][0] * d, line[i][1] + nrm[i][1] * d];
+  // Insets may not cross the middle of a small plate.
+  let room = Infinity;
+  for (let i = 0; i < n; i++) room = Math.min(room, Math.abs((cx - line[i][0]) * nrm[i][0] + (cy - line[i][1]) * nrm[i][1]));
   const rings = [];
-  const add = (d, h, e, k = 0) => rings.push({ d, h, e, k });
+  const add = (d, h, e, k = 0) => rings.push({ d: Math.min(d, room * 0.6), h, e, k });
   loops = Math.max(1, Math.round(loops * 0.55));
   if (back) add(0.004, -t, 0, 0.98);
   add(back ? b : Math.min(0.012, t * 2), -t, 0.2);
@@ -350,11 +353,11 @@ export const strapProfile = (w, t) => bevel([[-w / 2, 0], [-w / 2, t], [w / 2, t
 
 /** Corrugated or plain hose. `rib` is ridge depth, `pitch` ridge spacing in metres. */
 export function hose(path, r, { rib = 0, pitch = 0.012, seg = 10, step = 0.012, taper = null } = {}) {
-  const n = rib ? Math.round(path.length / pitch) * 3 : Math.max(4, Math.round(path.length / step));
+  const n = rib ? Math.round(path.length / pitch) * 2 : Math.max(4, Math.round(path.length / step));
   const f = path.frames(n);
-  const prof = [0, 1, 1];
+  const prof = [0, 1];
   return grid((u, j) => {
-    const g = f[j], k = rib ? prof[j % 3] : 1;
+    const g = f[j], k = rib ? prof[j % 2] : 1;
     const R = (r + rib * k) * (taper ? taper(j / n) : 1);
     const p = g.p.clone().addScaledVector(g.x, Math.cos(u) * R).addScaledVector(g.y, -Math.sin(u) * R);
     return [p.x, p.y, p.z, rib ? (k === 1 ? 0.5 : 0) : 0];
@@ -371,7 +374,7 @@ export function fitting(r, len = 0.03, n = 18) {
 
 // ---------------------------------------------------------------- fasteners, all +Y up, base at y = 0
 
-export const rivet = (r = 0.005, h = 0.6) => lathe([[r * 1.15, -0.001, 0], [r, r * h * 0.45, r * 0.4], [r * 0.55, r * h, r * 0.4], [0.0001, r * h * 1.08, 0]], 6, { r: 0 });
+export const rivet = (r = 0.005, h = 0.6) => lathe([[r * 1.15, -0.001, 0], [r, r * h * 0.45, 0], [r * 0.55, r * h, 0], [0.0001, r * h * 1.08, 0]], 6, { r: 0 });
 
 export const bolt = (r = 0.008, h = 0.006) => join(
   lathe([[r * 1.5, -0.001, 0], [r * 1.45, h * 0.24, 0], [r * 1.05, h * 0.26, 0]], 9, { r: 0 }),

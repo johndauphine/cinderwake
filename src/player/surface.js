@@ -9,15 +9,17 @@ export const LAYER = { steel: 0, quilt: 1, rubber: 2, web: 3, hide: 4, cast: 5, 
 
 /** tile: metres covered by one repeat of the detail layer. wear: how readily edges chip to bare metal or thread. */
 export const SURF = {
-  plate: { color: 0x3d4245, rough: 0.52, metal: 0.72, layer: LAYER.steel, tile: 0.34, wear: 0.9 },
-  plateDark: { color: 0x2b2f32, rough: 0.58, metal: 0.72, layer: LAYER.steel, tile: 0.27, wear: 0.75 },
+  plate: { color: 0x474e51, rough: 0.52, metal: 0.55, layer: LAYER.steel, tile: 0.34, wear: 0.9 },
+  plateDark: { color: 0x32383b, rough: 0.58, metal: 0.55, layer: LAYER.steel, tile: 0.27, wear: 0.75 },
+  /** Faded hull paint on the salvaged hatch cover: the palest large shape on her. */
+  hatch: { color: 0x84968d, rough: 0.6, metal: 0.52, layer: LAYER.steel, tile: 0.34, wear: 0.95 },
   steel: { color: 0x8b8a86, rough: 0.36, metal: 1, layer: LAYER.turned, tile: 0.16, wear: 0.3 },
   iron: { color: 0x55555a, rough: 0.52, metal: 0.95, layer: LAYER.cast, tile: 0.2, wear: 0.6 },
-  brass: { color: 0x9c7a4a, rough: 0.4, metal: 1, layer: LAYER.cast, tile: 0.22, wear: 0.65, patina: 0.55 },
-  copper: { color: 0xa8654a, rough: 0.42, metal: 1, layer: LAYER.turned, tile: 0.12, wear: 0.4, patina: 0.8 },
-  quilt: { color: 0x5a564a, rough: 0.9, metal: 0, layer: LAYER.quilt, tile: 0.125, wear: 0.18 },
-  canvas: { color: 0x6b6450, rough: 0.88, metal: 0, layer: LAYER.canvas, tile: 0.11, wear: 0.3 },
-  rubber: { color: 0x24272a, rough: 0.62, metal: 0, layer: LAYER.rubber, tile: 0.1, wear: 0.2 },
+  brass: { color: 0x86704f, rough: 0.42, metal: 1, layer: LAYER.cast, tile: 0.22, wear: 0.65, patina: 0.55 },
+  copper: { color: 0xc67a52, rough: 0.42, metal: 1, layer: LAYER.turned, tile: 0.12, wear: 0.4, patina: 0.8 },
+  quilt: { color: 0x736b57, rough: 0.9, metal: 0, layer: LAYER.quilt, tile: 0.125, wear: 0.18 },
+  canvas: { color: 0x625c4a, rough: 0.88, metal: 0, layer: LAYER.canvas, tile: 0.11, wear: 0.3 },
+  rubber: { color: 0x2d3134, rough: 0.62, metal: 0, layer: LAYER.rubber, tile: 0.1, wear: 0.2 },
   web: { color: 0x4a4434, rough: 0.86, metal: 0, layer: LAYER.web, tile: 0.05, wear: 0.35 },
   hide: { color: 0x4b3a2b, rough: 0.66, metal: 0, layer: LAYER.hide, tile: 0.09, wear: 0.4 },
   hideDark: { color: 0x302a26, rough: 0.64, metal: 0, layer: LAYER.hide, tile: 0.08, wear: 0.35 },
@@ -219,7 +221,7 @@ vSurf = aSurf; vMask = aMask; vBind = position; vBindN = normal; vDUv = uv;
 
 const FRAG_HEAD = /* glsl */`
 uniform mediump sampler2DArray tDetail; uniform sampler2D tSuit;
-uniform float uWet, uFade, uHeat, uHurt; uniform vec3 uStripe;
+uniform float uWet, uFade, uHeat; uniform vec3 uStripe, uRim;
 varying vec4 vSurf; varying vec4 vMask; varying vec3 vBind; varying vec3 vBindN; varying vec2 vDUv;
 vec3 suitAlb; vec4 suitDet; float suitRough, suitMetal, suitCav, suitHot;
 // Two planar lookups in the bind pose, blended by facing: never swims and has no seams at uv edges.
@@ -322,7 +324,7 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
   const { detail, noise } = textures(ctx.renderer);
   const u = {
     tDetail: { value: detail }, tSuit: { value: noise }, uWet: { value: wet }, uFade: { value: 1 },
-    uHeat: { value: 0 }, uHurt: { value: 0 }, uStripe: { value: new THREE.Color(stripe) },
+    uHeat: { value: 0 }, uRim: { value: new THREE.Color(0.36, 0.38, 0.38) }, uStripe: { value: new THREE.Color(stripe) },
   };
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
   m.name = 'warden-suit';
@@ -335,13 +337,20 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = suitRough;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = suitMetal;')
       .replace('#include <normal_fragment_maps>', FRAG_NORMAL)
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vec3(1.0, 0.24, 0.04) * suitHot * suitHot * 2.2;')
+      .replace('#include <emissivemap_fragment>', `totalEmissiveRadiance += vec3(1.0, 0.24, 0.04) * suitHot * suitHot * 2.2;
+        // A cool edge from above and a little fill keep her readable against dark ground and backlight.
+        {
+          vec3 vd = normalize(vViewPosition);
+          float sky = 0.35 + 0.65 * clamp(dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz) * 0.5 + 0.5, 0.0, 1.0);
+          float rim = pow(1.0 - clamp(dot(normal, vd), 0.0, 1.0), 3.5);
+          totalEmissiveRadiance += uRim * suitCav * sky * (suitAlb * 0.27 + rim * 0.07);
+        }`)
       .replace('#include <aomap_fragment>', `
         reflectedLight.indirectDiffuse *= suitCav;
         reflectedLight.indirectSpecular *= clamp(pow(suitCav, 1.4) + 0.05, 0.0, 1.0);
         reflectedLight.directSpecular *= mix(0.55, 1.0, suitCav);`);
   };
-  m.customProgramCacheKey = () => 'warden-suit-1';
+  m.customProgramCacheKey = () => 'warden-suit-5';
   return m;
 }
 
@@ -366,9 +375,9 @@ export function visorMaterial() {
         // A faint filament low in the slot that falls off fast: smoked glass, not a light strip.
         float line = exp(-pow((up - 0.42) * 7.0, 2.0)) * pow(across, 1.6);
         float hot = exp(-pow((vV.x - 0.5 + vd.x * 0.3) * 4.2, 2.0));
-        totalEmissiveRadiance += (vec3(0.16, 0.05, 0.008) * g + vec3(0.42, 0.13, 0.018) * line * (0.18 + 0.82 * hot)) * uGlow;`)}`;
+        totalEmissiveRadiance += (vec3(0.03, 0.009, 0.0014) * g + vec3(0.13, 0.038, 0.005) * line * (0.12 + 0.88 * hot)) * uGlow;`)}`;
   };
-  m.customProgramCacheKey = () => 'warden-visor-1';
+  m.customProgramCacheKey = () => 'warden-visor-2';
   return m;
 }
 

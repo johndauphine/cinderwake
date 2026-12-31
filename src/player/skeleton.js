@@ -8,7 +8,7 @@ const V = THREE.Vector3;
 
 export const ARM_ANGLE = 42 * Math.PI / 180;
 export const UPPER_ARM = 0.30, FOREARM = 0.275;
-export const SHOULDER = new V(0.245, 1.495, -0.015);
+export const SHOULDER = new V(0.28, 1.495, -0.015);
 const armDir = new V(Math.sin(ARM_ANGLE), -Math.cos(ARM_ANGLE), 0);
 /** Left arm hanging straight down from the origin -> bind pose. Arm parts are modelled in that simpler space. */
 export const ARM_MATRIX = new THREE.Matrix4().makeRotationZ(ARM_ANGLE).setPosition(SHOULDER);
@@ -39,7 +39,7 @@ const DEFS = [
   ['footL', 'lowerLegL', new V(0.166, 0.1, -0.012)],
   ['toeL', 'footL', new V(0.166, 0.04, 0.095)],
   // Helpers driven by the animator, not by the physics rig.
-  ['pauldronL', 'chest', new V(0.195, 1.5, -0.01)],
+  ['pauldronL', 'chest', new V(0.228, 1.5, -0.01)],
   ['fauldL', 'hips', new V(0.2, 1.0, 0)],
   ['flapL', 'hips', new V(0.085, 0.985, -0.14)],
   ['pouchL', 'hips', new V(0.1, 1.0, -0.14)],

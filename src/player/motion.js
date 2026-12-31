@@ -1,7 +1,7 @@
 /**
  * Motion library. Everything becomes one clip format on the Warden skeleton, whatever it came from:
  *   captured  assets/motion/captured.bin   looped locomotion (motion capture)
- *   shots     assets/motion/ual1|2.glb     one-shot actions
+ *   shots     assets/motion/ual1.glb       roll and kneel
  *   keyed     poses.js                     cover, vault, melee, and a complete fallback for all of the above
  *
  * A frame is N floats: pelvis xyz, left ankle xyz, right ankle xyz, then one model-space quaternion per bone in BONES,
@@ -161,24 +161,14 @@ function readCaptured(buffer, restJson, rest) {
 
 // ---------------------------------------------------------------- one-shot actions from GLB
 
-const RIG_A = {
+const RIG = {
   hips: 'DEF-hips', spine: 'DEF-spine002', chest: 'DEF-spine003', head: 'DEF-head',
   clavicleL: 'DEF-shoulderL', upperArmL: 'DEF-upper_armL', lowerArmL: 'DEF-forearmL', handL: 'DEF-handL',
   upperLegL: 'DEF-thighL', lowerLegL: 'DEF-shinL', footL: 'DEF-footL', toeL: 'DEF-toeL',
 };
-const RIG_B = {
-  hips: 'pelvis', spine: 'spine_02', chest: 'spine_03', head: 'Head',
-  clavicleL: 'clavicle_l', upperArmL: 'upperarm_l', lowerArmL: 'lowerarm_l', handL: 'hand_l',
-  upperLegL: 'thigh_l', lowerLegL: 'calf_l', footL: 'foot_l', toeL: 'ball_l',
-};
-for (const [rig, l, r] of [[RIG_A, /L$/, 'R'], [RIG_B, /_l$/, '_r']]) {
-  for (const k of Object.keys(rig)) if (/L$/.test(k)) rig[k.replace(/L$/, 'R')] = rig[k].replace(l, r);
-}
+for (const k of Object.keys(RIG)) if (/L$/.test(k)) RIG[k.replace(/L$/, 'R')] = RIG[k].replace(/L$/, 'R');
 
-const WANT = {
-  'ual1.glb': [RIG_A, { roll: 'Roll', land: 'Jump_Land', hitChest: 'Hit_Chest', hitHead: 'Hit_Head', death: 'Death01', kneel: 'Fixing_Kneeling', crouchFwd: ['Crouch_Fwd_Loop', true] }],
-  'ual2.glb': [RIG_B, { throw: 'OverhandThrow', knock: 'Hit_Knockback', getUp: 'LayToIdle', climb: 'ClimbUp_1m_RM', slide: 'Slide_Start' }],
-};
+const WANT = { 'ual1.glb': [RIG, { roll: 'Roll', kneel: 'Fixing_Kneeling' }] };
 
 function readActions(gltf, [map, want], rest) {
   const scene = gltf.scene, clips = {};
@@ -196,11 +186,10 @@ function readActions(gltf, [map, want], rest) {
   });
   const hip0 = at('hips'), scale = rest.upperLegL.y / at('upperLegL').y;
   const mixer = new THREE.AnimationMixer(scene), q = new Q(), p = new V();
-  for (const [name, spec] of Object.entries(want)) {
-    const [src, loop] = Array.isArray(spec) ? spec : [spec, false];
+  for (const [name, src] of Object.entries(want)) {
     const anim = gltf.animations.find((a) => a.name === src);
     if (!anim) { console.warn(`motion: no clip ${src}`); continue; }
-    const fps = 30, frames = Math.max(2, Math.round(anim.duration * fps) + (loop ? 0 : 1)), data = new Float32Array(frames * N);
+    const fps = 30, frames = Math.max(2, Math.round(anim.duration * fps) + 1), data = new Float32Array(frames * N);
     const action = mixer.clipAction(anim).play();
     for (let f = 0; f < frames; f++) {
       // Just short of the end, or the mixer wraps to the first frame.
@@ -214,7 +203,7 @@ function readActions(gltf, [map, want], rest) {
     }
     action.stop();
     mixer.uncacheClip(anim);
-    clips[name] = new Clip(name, data, frames, fps, { loop });
+    clips[name] = new Clip(name, data, frames, fps);
   }
   scene.traverse((n) => { if (n.isMesh) { n.geometry.dispose(); [n.material].flat().forEach((m) => m.dispose()); } });
   return clips;
