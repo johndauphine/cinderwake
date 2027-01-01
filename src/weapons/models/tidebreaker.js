@@ -173,7 +173,9 @@ export function tidebreaker(kit) {
     }
     K(plate(rect(-0.036, 0.23, 0.036, 0.512, 0.004).map(([x, z, r]) => [z, x, r]), 0.005, { plane: 'top', bevel: 0.0016 }), 'blackIron', { at: [0, 0.0795, 0] });
     // Spine: raised strip with vent slots, stencilled.
-    K(plate(rect(0.224, -0.026, 0.51, 0.026, 0.008), 0.0045, { plane: 'top', bevel: 0.0016, holes: Array.from({ length: 7 }, (_, i) => slot(0.253 + i * 0.038, -0.013, 0.253 + i * 0.038, 0.013, 0.0046, 3)) }), 'paintedSteel', { at: [0, 0.1595, 0], tone: 0.6 });
+    K(plate(rect(0.224, -0.026, 0.51, 0.026, 0.008), 0.0045, { plane: 'top', bevel: 0.0016, holes: Array.from({ length: 7 }, (_, i) => slot(0.253 + i * 0.038, -0.013, 0.253 + i * 0.038, 0.013, 0.007, 3)) }), 'paintedSteel', { at: [0, 0.1595, 0], tone: 0.6 });
+    // Hot core just under the slots: from behind they are seen at a low angle, where anything deeper would be hidden by their edges.
+    K(plate(rect(0.24, -0.0215, 0.494, 0.0215, 0.001), 0.006, { plane: 'top', bevel: 0.0006, lo: true }), 'verdigrisCopper', { at: [0, 0.1575, 0], glow: (x, y, z) => Math.min(0.9, 0.4 + 0.54 * hot(x, y, z)) });
     kit.fasten(G.slotScrew(0.0034), 'brass', [[-0.02, 0.1617, 0.234], [0.02, 0.1617, 0.234], [-0.02, 0.1617, 0.501], [0.02, 0.1617, 0.501]], [0, 1, 0]);
 
     // Muzzle: a rivet-setting anvil. Hex collar, thrust ports between three rings, and a plain rounded nose.

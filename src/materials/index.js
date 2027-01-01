@@ -34,7 +34,7 @@ const STONE = { under: ['#5d676d', 0.88, 0], edge: 0.3, soft: 0.14, porous: 1, d
 /** Runtime defaults per material, merged over BASE and under the caller's opts. */
 const SPEC = {
   basaltBlock: { ...STONE, map: 'world', wetness: 0.55, macro: [0.34, 0.06, 0.1, 0.42], flags: { MT_BLOCKS: 1, MT_ROWS: 1 }, rows: [8, 0] },
-  basaltFloor: { ...STONE, map: 'world', wetness: 0.75, macro: [0.34, 0.06, 0.1, 0.36], flags: { MT_BLOCKS: 1, MT_ROWS: 1, MT_PUDDLE: 1 }, rows: [5, 0] },
+  basaltFloor: { ...STONE, map: 'world', wetness: 0.75, macro: [0.34, 0.06, 0.1, 0], flags: { MT_PUDDLE: 1 } },
   wetConcrete: { ...STONE, map: 'world', wetness: 0.7, macro: [0.36, 0.06, 0.12, 0], flags: { MT_ROWS: 1, MT_PUDDLE: 1 }, rows: [1, 0] },
   rubble: { ...STONE, wetness: 0.6, macro: [0.4, 0.06, 0.12, 0], flags: { MT_STOCH: 1 } },
   blackIron: { under: ['#777a79', 0.32, 0.96], edge: 0.42, wetness: 0.5, flags: { MT_STOCH: 1, MT_EDGE: 1 }, macro: [0.28, 0.1, 0.2, 0], fine: [7.7, 0.9, 0.35, 0.014], patina: ['#46301f', 0.69, 0.45, 0.07, 0.9, 0.75, 0.0018, 1, 0.12] },
@@ -138,6 +138,8 @@ export async function create(ctx) {
   const shared = {
     mtNoise: { value: noise.value }, mtRipple: { value: ripple.texture }, mtRain: { value: 1 }, mtTime: { value: 0 },
     mtShore: { value: new THREE.Vector2(-1e4, 0) },
+    mtYard: { value: new THREE.Vector3(32, 24, 9) }, mtGap: { value: new THREE.Vector3(-13, 15, 1.3) },
+    mtRidge: { value: new THREE.Vector2(40, 24) },
   };
   const stats = {
     ms: Math.round(performance.now() - t0), loadMs: Math.round(tLoad - t0), scans: Object.keys(scans).length, wantedScans: ids.length,
@@ -252,6 +254,10 @@ export async function create(ctx) {
     setRain(v) { shared.mtRain.value = v; },
     get rain() { return shared.mtRain.value; },
     setWaterline(y, band = 0.35) { shared.mtShore.value.set(y, band); },
+    /** What puddles mirror beyond the screen: half sizes and height of the walls, the breach in the north one, and the cliffs behind the others. */
+    setYard(x, z, top, gap0, gap1, sill, back = 40, crest = 24) {
+      shared.mtYard.value.set(x, z, top); shared.mtGap.value.set(gap0, gap1, sill); shared.mtRidge.value.set(back, crest);
+    },
     update(dt) {
       shared.mtTime.value = (shared.mtTime.value + dt) % 3600;
       if (shared.mtRain.value > 0) {

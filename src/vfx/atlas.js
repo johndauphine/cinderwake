@@ -329,30 +329,46 @@ function decalTarget(size, depth) {
   rt.texture.anisotropy = 8; rt.texture.mipmapsAutoUpdate = false;
   return rt;
 }
+
+/**
+ * Compiles materials without drawing. three keys programs by the bound target's colour space and by the vertex attributes, so
+ * both must match the real draw (a full-screen triangle without normals), or every shader is built twice.
+ */
+async function precompile(renderer, target, materials) {
+  const scene = new THREE.Scene(), plane = new THREE.PlaneGeometry(2, 2).deleteAttribute('normal'), before = renderer.getRenderTarget();
+  for (const m of materials) scene.add(new THREE.Mesh(plane, m));
+  renderer.setRenderTarget(target);
+  const done = renderer.compileAsync(scene, new THREE.OrthographicCamera());
+  renderer.setRenderTarget(before);
+  await done; plane.dispose();
+}
+
 /** Loads the clips, draws the rest and returns { a, b, motion, reach, decals, noise }. */
 export async function bakeAtlas(renderer) {
-  const clips = await loadClips(CLIPS);
   const quad = new FullScreenQuad(), saved = { target: renderer.getRenderTarget(), auto: renderer.autoClear };
-  renderer.autoClear = false;
   const draw = (mat, target, layer) => { quad.material = mat; renderer.setRenderTarget(target, layer); quad.render(renderer); };
 
   const noise = volumeTarget(64, THREE.RepeatWrapping);
   const mNoise = pass(NOISE_FRAG, { uZ: { value: 0 } });
-  for (let z = 0; z < 64; z++) { mNoise.uniforms.uZ.value = (z + 0.5) / 64; draw(mNoise, noise, z); }
-
-  const packer = new LayerPacker(renderer, layers);
-  CLIPS.forEach(([name, n], i) => packer.addClip(clips.images[i], n, SPRITE[name].base));
-
-  const vol = volumeTarget(VOL, THREE.ClampToEdgeWrapping);
+  const packer = new LayerPacker(renderer, layers), vol = volumeTarget(VOL, THREE.ClampToEdgeWrapping);
   const mDensity = pass(DENSITY_FRAG, { uNoise: { value: noise.texture }, uZ: { value: 0 }, uT: { value: 0 }, uSeed: { value: 5 } });
   const mMarch = pass(MARCH_FRAG, { uVol: { value: vol.texture }, uSigma: { value: 5.5 } });
+  const mShape = pass(SHAPE_FRAG, { uNoise: { value: noise.texture }, uKind: { value: 0 }, uIndex: { value: 0 } });
+  const mDecal = pass(DECAL_FRAG, { uNoise: { value: noise.texture }, uKind: { value: 0 }, uIndex: { value: 0 } });
+
+  // The shaders compile side by side while the clips download, instead of one after another at their first draw.
+  const [clips] = await Promise.all([loadClips(CLIPS), precompile(renderer, noise, [mNoise, mDensity, mMarch, mShape, mDecal, ...packer.materials])]);
+  renderer.autoClear = false;
+  for (let z = 0; z < 64; z++) { mNoise.uniforms.uZ.value = (z + 0.5) / 64; draw(mNoise, noise, z); }
+
+  CLIPS.forEach(([name, n], i) => packer.addClip(clips.images[i], n, SPRITE[name].base));
+
   for (let f = 0; f < WISP_FRAMES; f++) {
     mDensity.uniforms.uT.value = f / (WISP_FRAMES - 1);
     for (let z = 0; z < VOL; z++) { mDensity.uniforms.uZ.value = (z + 0.5) / VOL; draw(mDensity, vol, z); }
     packer.add(mMarch, SPRITE.wisp.base + f);
   }
 
-  const mShape = pass(SHAPE_FRAG, { uNoise: { value: noise.texture }, uKind: { value: 0 }, uIndex: { value: 0 } });
   for (const [name, kind, n] of SHAPES) for (let i = 0; i < n; i++) {
     mShape.uniforms.uKind.value = kind; mShape.uniforms.uIndex.value = i;
     packer.add(mShape, SPRITE[name].base + i);
@@ -360,7 +376,6 @@ export async function bakeAtlas(renderer) {
   const sprites = packer.finish();
 
   const decals = decalTarget(256, decalLayers);
-  const mDecal = pass(DECAL_FRAG, { uNoise: { value: noise.texture }, uKind: { value: 0 }, uIndex: { value: 0 } });
   for (const [name, kind, n] of DECALS) for (let i = 0; i < n; i++) {
     mDecal.uniforms.uKind.value = kind; mDecal.uniforms.uIndex.value = i;
     const layer = DECAL[name].base + i;

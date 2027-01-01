@@ -26,7 +26,7 @@ export function createMover(ctx, anim) {
   const body = { pos: new V(), radius: 0.38, height: TUNE.tall, stepHeight: 0.35, mass: 140, solid: true, grounded: true, stepOffset: 0 };
   const vel = new V(), wish = new V(), fwd = new V(), right = new V(), v = new V(), v2 = new V(), dir = new V(), start = new V(), goal = new V();
   const m = {
-    body, vel, state: 'free', t: 0, facing: 0, running: false, cover: null, aiming: false, blind: false, turning: false, low: 0, crouch: false, lean: 0, coverSide: 1, fall: 0, slow: 1, plant: null,
+    body, vel, state: 'free', t: 0, facing: 0, running: false, cover: null, aiming: false, blind: false, turning: false, low: 0, crouch: false, lean: 0, coverSide: 1, fall: 0, slow: 1, plant: null, over: null,
   };
   let leave = 0, struck = false, out = 0, runT = 0, buffered = 0;
   const live = () => S.physics && !S.physics.stub && S.physics.moveCapsule;
@@ -181,9 +181,17 @@ export function createMover(ctx, anim) {
     v.copy(body.pos).addScaledVector(dir, TUNE.stand + 0.16); v.x += dir.z * 0.22; v.z -= dir.x * 0.22; v.y += 1.7;
     const top = live() ? S.physics.raycast(v, DOWN, 1.5, 1, null, hit) : null;
     if (top) m.plant = top.point.clone();
+    // The wall itself, for the legs: a point at the foot of its near face, the way over, its depth and its height.
+    m.over = { face: body.pos.clone().addScaledVector(dir, TUNE.stand), dir: dir.clone(), depth: 0.5, top: top ? top.point.y - body.pos.y : 1.05 };
+    if (top) for (let d = 0.1; d < 2; d += 0.08) {
+      v.copy(m.over.face).addScaledVector(dir, d); v.y += 1.7;
+      const h = S.physics.raycast(v, DOWN, 1.5, 1, null, hit);
+      if (!h || h.point.y < body.pos.y + 0.5) { m.over.depth = d; break; }
+      m.over.top = Math.max(m.over.top, h.point.y - body.pos.y);
+    }
     exit(true);
     m.state = 'vault'; m.t = 0;
-    anim.play('vault', { dur: TUNE.vault.time, blend: 0.1, gun: 'tuck', left: false });
+    anim.play('vault', { dur: TUNE.vault.time, blend: 0.19, gun: 'tuck', left: false });
     S.audio?.play?.('vault', { pos: body.pos });
     return true;
   }
@@ -307,7 +315,8 @@ export function createMover(ctx, anim) {
       const k = m.t / TUNE.roll.time, s = TUNE.roll.speed * (k < 0.6 ? 1 : 1 - 0.55 * (k - 0.6) / 0.4) * m.slow;
       vel.x = dir.x * s; vel.z = dir.z * s;
       turn(Math.atan2(dir.x, dir.z), 22, dt);
-      if (k >= 1) { m.state = 'free'; anim.stop(0.2); }
+      // Up on her feet again, she may bring the gun to bear before the tumble has quite run out.
+      if (k >= 1 || (k > 0.86 && (i.aim || i.fire))) { m.state = 'free'; anim.stop(0.2); }
     } else if (m.state === 'vault') {
       // Half linear, half eased: a push off the coping, not a slide over it.
       const k = Math.min(1, m.t / TUNE.vault.time), e = 0.5 * k + 0.5 * k * k * (3 - 2 * k), x = body.pos.x, z = body.pos.z;

@@ -51,7 +51,7 @@ export class Being {
     this.look.set(pos.x + Math.sin(yaw) * 9, pos.y + s.eye, pos.z + Math.cos(yaw) * 9);
     this.seed = rng(); this.phase = rng(); this.idleT = rng(); this.time = rng() * 20;
     this.travel = 0; this.stride = 0; this.moving = 0; this.pace = 0; this.backwards = false; this.level = undefined;
-    this.aimW = 0; this.crouchW = 0; this.veil = 0; this.puff = 0; this.primed = 0; this.perch = 0; this.lookYaw = this.lookPitch = 0;
+    this.aimW = 0; this.crouchW = 0; this.brace = 0; this.heel = 0; this.falls = null; this.veil = 0; this.puff = 0; this.primed = 0; this.perch = 0; this.lookYaw = this.lookPitch = 0;
     this.ringA = rng() * 6; this.ringB = rng() * 6;
     this.springs.fill(0);
     this.knock.t = 9;
@@ -103,11 +103,11 @@ export class Being {
 
   /** Heat follows the core: flares when hurt, gathers in the weapon before it fires, and dies away after death. */
   glow(dt) {
-    const p = this.pose, cool = this.dead ? (1 - ease(this.deadT / 5)) * (0.9 + 0.1 * Math.sin(this.time * 23 + this.seed * 9)) : 1;
+    const p = this.pose, cool = this.dead ? (1 - ease(this.deadT / (this.type === 'saint' ? 10 : 5))) * (0.9 + 0.1 * Math.sin(this.time * 23 + this.seed * 9)) : 1;
     this.flare *= Math.exp(-4 * dt);
     this.primed *= Math.exp(-6 * dt);
     if (this.dead) this.deadT += dt;
-    const charge = this.dead ? 0 : Math.max(0, this.puff) * 1.8 + this.flare;
+    const charge = (this.dead ? 0 : Math.max(0, this.puff) * 1.8) + this.flare;
     for (let i = 0; i < p.n; i++) p.heat[i] = Math.min(1.6, (this.rest[i] + charge * Math.min(1, this.rest[i] * 1.2) + this.primed * this.fuse[i]) * cool);
     for (const s of this.plates) if (s.state === 1) { s.loose += dt; p.heat[s.i] *= Math.exp(-1.6 * s.loose); }
   }

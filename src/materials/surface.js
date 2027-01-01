@@ -90,6 +90,10 @@ uniform vec4 mtMisc;   // normal strength, heat, porosity, wetness
   uniform vec3 mtPatC; // height of the layer in metres, share of broad noise in its placement, how far rims are rubbed clean
 #endif
 uniform float mtRain, mtTime;
+#ifdef MT_PUDDLE
+  uniform vec3 mtYard, mtGap; // half width, half depth and wall height of the yard; breach in its north wall: from x, to x, sill
+  uniform vec2 mtRidge; // cliffs on the other three sides: metres behind the wall, height of the crest
+#endif
 uniform vec4 mtFlow;   // direction xy, speed, opacity
 #ifdef MT_WET
   uniform sampler2D mtRipple;
@@ -219,6 +223,9 @@ void mtSurface( inout vec4 diffuseColor ) {
   vec4 lo = texture2D( mtNoise, mp * 0.071 ), mi = texture2D( mtNoise, mp * 0.43 + 0.2 );
   float broad = lo.r * 0.65 + mi.g * 0.45;
   float close = ( 1.0 - smoothstep( 1.4, 4.2, dist ) ) * clamp( 0.8 + mi.a * 0.7, 0.4, 1.3 );
+  // Seen almost edge on, grit is squeezed into upright fibres and stone passes for timber. Let it fade with the angle.
+  float edgeOn = ( 1.0 - smoothstep( 0.12, 0.5, abs( dot( normalize( vViewPosition ), normalize( MT_VIEW_N ) ) ) ) ) * step( 0.95, mtMisc.z ) * ( 1.0 - smoothstep( 0.6, 0.9, abs( normalize( MT_WORLD_N ).y ) ) );
+  near *= 1.0 - 0.85 * edgeOn; close *= 1.0 - 0.9 * edgeOn;
   #ifdef MT_WATER
     // Water has no use for the packed maps here: its waves and foam are read below.
   #elif MT_MAP == 2
@@ -236,7 +243,9 @@ void mtSurface( inout vec4 diffuseColor ) {
     mtSlope *= mix( 0.25, 1.0, flush );
   #endif
 
+  mtSlope *= 1.0 - 0.55 * edgeOn;
   vec3 col = s.a.rgb; float h = s.a.a, keep = s.m.a;
+  col = mix( col, vec3( dot( col, vec3( 0.3333 ) ) * 0.5 + 0.055 ), edgeOn * 0.45 );
   mtRough = s.b.b; mtAO = s.b.a; mtMetal = s.m.r;
   #ifdef MT_BLOCKS
     float id = abs( fract( s.m.r + lo.g * 0.8 ) * 2.0 - 1.0 ) - 0.5;
@@ -419,12 +428,16 @@ void mtSurface( inout vec4 diffuseColor ) {
     float puddle = 0.0;
     #ifdef MT_PUDDLE
       // Broad smooth noise, blind to the slabs: water finds its own level, so a pool lies across joints and never frays.
-      float bowl = lo.a + mi.a * 0.16 + ( 0.62 - h ) * 0.05;
-      float level = mix( 0.9, -0.02, wet ), lies = smoothstep( 0.93, 0.985, wn.y ) * step( 0.02, wet );
-      puddle = smoothstep( level, level + 0.03, bowl ) * lies;
-      // The stone around it has drunk its fill: dark and dull, which is what sets off the shine.
-      float damp = smoothstep( level - 0.14, level - 0.015, bowl ) * lies;
-      col *= 1.0 - 0.42 * damp; mtRough = mix( mtRough, 0.72, damp * 0.7 ); film = max( film, damp ); mtPool = smoothstep( 0.5, 0.9, puddle );
+      float bowl = lo.a + mi.a * 0.16 - mix( 0.9, -0.02, wet ), lies = smoothstep( 0.93, 0.985, wn.y ) * step( 0.02, wet );
+      // Divided by its own slope the noise becomes metres from the shore, so margins keep one width everywhere.
+      vec3 wx = dFdx( vMtW ), wy = dFdy( vMtW ); float bx = dFdx( bowl ), by = dFdy( bowl ), area = wx.x * wy.z - wx.z * wy.x;
+      vec2 slant = vec2( bx * wy.z - by * wx.z, by * wx.x - bx * wy.x ) / ( abs( area ) < 1e-9 ? 1e-9 : area );
+      float shore = bowl / clamp( length( slant ), 0.08, 0.6 ) + ( 0.62 - h ) * 0.03, px1 = max( fwidth( shore ), 0.004 );
+      puddle = smoothstep( 0.0, max( 0.015, px1 ), shore ) * lies;
+      float deepness = smoothstep( 0.0, 0.3, shore ) * lies, damp = smoothstep( -0.17 - mi.r * 0.08, -0.02, shore ) * lies;
+      // The stone around it has drunk its fill, and under water it is darker still but never hidden.
+      col *= 1.0 - 0.3 * damp - 0.08 * deepness; mtRough = mix( mtRough, 0.72, damp * 0.7 ); film = max( film, damp );
+      mtPool = puddle * ( 0.35 + 0.65 * smoothstep( 0.0, 0.09, shore ) );
     #endif
     // Splash zone above standing water: soaked dark, ragged along its top.
     float tide = 1.0 - smoothstep( 0.55, 1.0, ( vMtW.y - mtShore.x ) / max( mtShore.y * ( 1.0 + mi.r * 0.7 + mi.b * 0.3 ), 1e-3 ) );
@@ -440,7 +453,6 @@ void mtSurface( inout vec4 diffuseColor ) {
     // Standing water: flat, smooth and dimpled by drops.
     mtSlope *= 1.0 - puddle * 0.97;
     mtRough = mix( mtRough, 0.045, smoothstep( 0.3, 0.45, puddle ) ); // a quick step: half-rough water would mirror the sky through walls
-    col = mix( col, col * 0.85 + vec3( 0.004, 0.006, 0.007 ), puddle );
     mtAO = mix( mtAO, 1.0, puddle * 0.8 );
     if ( up > 0.8 && near > 0.0 ) {
       vec2 r = texture2D( mtRipple, vMtW.xz * 0.72 ).rg + 0.6 * texture2D( mtRipple, vMtW.zx * 1.17 + 0.37 ).gr;
@@ -495,6 +507,29 @@ vec3 mtPerturb( vec3 n, float face ) {
 }
 `;
 
+/**
+ * What a pool mirrors. The march over the screen finds what is in view. For the rest the ray is followed to the walls
+ * round the yard: below their tops it meets dark stone, above them the cliffs inland, and beyond those or through the
+ * breach the sky, as bright as it looks.
+ * Water also throws back half of what stone does when seen from above, so there the floor shows through.
+ */
+const POOL = /* glsl */`
+#if defined( STANDARD ) && defined( OPAQUE ) && defined( ENVMAP_TYPE_PMREM ) && defined( CW_SCENE )
+  if ( mtPool > 0.0 ) {
+    vec3 mr = inverseTransformDirection( reflect( -geometryViewDir, geometryNormal ), viewMatrix );
+    vec2 mt2 = ( sign( mr.xz ) * mtYard.xy - vMtW.xz ) / ( abs( mr.xz ) + 1e-4 ) * sign( mr.xz );
+    float mt = max( min( mt2.x, mt2.y ), 0.0 ), mx = vMtW.x + mr.x * mt;
+    float gap = mr.z < 0.0 && mt2.y < mt2.x ? smoothstep( mtGap.x - 1.0, mtGap.x + 1.0, mx ) * ( 1.0 - smoothstep( mtGap.y - 1.0, mtGap.y + 1.0, mx ) ) : 0.0;
+    float top = mix( mtYard.z, mtGap.z, gap ), open = smoothstep( top - 1.5, top + 1.5, vMtW.y + mr.y * mt );
+    float land = 1.0 - smoothstep( 0.5, 0.7, -mr.z / max( length( mr.xz ), 1e-4 ) );
+    float crest = mix( 1.0, smoothstep( mtRidge.y - 8.0, mtRidge.y + 8.0, vMtW.y + mr.y * ( mt + mtRidge.x ) ), land );
+    vec3 seen = getIBLRadiance( geometryViewDir, geometryNormal, 0.2 ) * mix( 0.13, mix( 0.18, 0.44, crest ), open );
+    seen = mix( seen, cwHit.rgb, cwHit.a );
+    float mf = pow( 1.0 - saturate( dot( geometryNormal, geometryViewDir ) ), 5.0 );
+    radiance = mix( radiance, seen * ( 0.024 + 0.976 * mf ) / ( 0.04 + 0.96 * mf ), mtPool );
+  }
+#endif`;
+
 const after = (src, chunk, code) => src.replace(`#include <${chunk}>`, `#include <${chunk}>\n${code}`);
 
 /** Rewrites a standard or physical shader. `flags` are MT_* defines, `uniforms` this material's values. */
@@ -510,12 +545,9 @@ export function patchSurface(shader, flags, uniforms) {
   f = f.replace('#include <metalnessmap_fragment>', '#define metalness mtMetal\n#include <metalnessmap_fragment>\n#undef metalness');
   f = after(f, 'normal_fragment_maps', 'normal = mtPerturb( normal, faceDirection );');
   f = after(f, 'emissivemap_fragment', 'totalEmissiveRadiance += mtEmis;');
+  if (flags.MT_PUDDLE) f = after(f, 'lights_fragment_maps', POOL);
   f = after(f, 'aomap_fragment', `
     reflectedLight.indirectDiffuse *= mtAO;
-    #if defined( MT_PUDDLE ) && defined( CW_SCENE )
-      // In shade a pool has only the sky to show, and the renderer dims that for floors, so give it back there.
-      if ( cwOn > 0.5 ) reflectedLight.indirectSpecular *= 1.0 + mtPool * mix( 1.4, 0.2, texelFetch( cwScreen, ivec2( gl_FragCoord.xy ), 0 ).g );
-    #endif
     reflectedLight.indirectSpecular *= clamp( pow( mtAO, 1.0 + 1.5 * ( 1.0 - mtRough ) ) + 0.04, 0.0, 1.0 );
     reflectedLight.directDiffuse *= mix( 1.0, mtAO, 0.3 );
     reflectedLight.directSpecular *= mix( 1.0, mtAO, 0.5 );`);

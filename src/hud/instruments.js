@@ -24,15 +24,18 @@ const A0 = -2.36, A1 = 2.36, angle = (v) => A0 + (A1 - A0) * v;
 /** Pieces of the ring on the overheated face. */
 const BLOCKS = 14;
 
+/** Size of the dial's canvas in em, and how much its drawing (made for 5.8) is enlarged to fill it. */
+const DIAL_EM = 7.4, DIAL_K = DIAL_EM / 5.8;
+
 /**
- * Heat dial. The needle shows heat. A fixed brass band, thicker toward the top, marks the heat worth keeping: inside it
+ * Heat dial, beside the weapon at the lower right. The needle shows heat. A fixed brass band, thicker toward the top, marks the heat worth keeping: inside it
  * the needle glows and the tag below gives the damage it adds. An overheated gun has a face of its own, a ring of blocks
  * around a shut valve, and the blocks go out one by one as it cools.
  */
 export function createDial(parent) {
   const root = el('div', 'dial', parent);
   el('div', 'back', root);
-  const face = el('div', 'faces', root), c = canvas(face, '', 5.8);
+  const face = el('div', 'faces', root), c = canvas(face, '', DIAL_EM);
   const needle = el('div', 'needle', face, '<i></i><i class="glow"></i>'), glow = needle.lastChild;
   const flash = el('div', 'flash', root), cue = el('div', 'cue', root), key = el('b', '', cue), tag = el('div', 'tag', root);
   let px = 0, shown = '';
@@ -58,16 +61,15 @@ export function createDial(parent) {
       flash.style.borderColor = kind === 'cold' ? '#b6d8c2' : EMBER;
       play(flash, [{ opacity: calm ? 0.5 : 1, transform: 'scale(1)' }, { opacity: 0, transform: `scale(${kind === 'cold' ? 1.4 : 1.2})` }], { duration: 420 });
     },
-    /** @param hidden true while something else needs the space */
-    update(st, usingPad, hidden = false) {
-      setOpacity(root, hidden ? 0 : 1);
+    /** @param cap name of the key that vents */
+    update(st, cap) {
       const { heat, locked, banked } = st, open = !!st.vent;
       setTransform(needle, `rotate(${angle(heat).toFixed(3)}rad)`);
       setOpacity(needle, locked ? 0 : 1);
       setOpacity(glow, banked > 0 ? 0.45 + 0.55 * banked : 0);
       // At rest the linework dims, but the dark backing stays, so the dial can always be found.
       setOpacity(face, open || heat > 0.02 ? 1 : 0.72);
-      setText(key, usingPad ? 'RB' : 'R');
+      setText(key, cap.length > 3 ? '' : cap);
       setOpacity(cue, !open && (locked || heat > 0.8) ? 1 : 0);
       setText(tag, locked ? 'Overheated' : open ? 'Venting' : banked > 0 ? `Banked +${Math.round(banked * BANK.gain * 100)}%` : '');
       setClass(tag, 'bad', locked);
@@ -77,6 +79,7 @@ export function createDial(parent) {
       shown = sig;
       const g = c.g;
       c.fit(px); c.clear();
+      g.scale(DIAL_K, DIAL_K);
       if (locked) { drawLocked(g, Math.ceil(heat * BLOCKS)); return; }
       ticks(g, 2.5, 30, A0, A1, 0.16, 0.3, 5);
       wedge(g, angle(BANK.from), angle(BANK.full), 2.66, 0.1, 0.5, banked > 0 ? '#f0cf8e' : 'rgba(217,172,92,.62)');
@@ -88,6 +91,43 @@ export function createDial(parent) {
         arc(g, 1.72, A0, angle(heat), 0.24, open ? '#b6d8c2' : grad);
       }
       g.fillStyle = INK; g.beginPath(); g.arc(0, 0, 0.13, 0, TAU); g.fill();
+    },
+  };
+}
+
+/** Radius of the arc at the reticle, in em. The damage arcs stay outside it. */
+const ARC_R = 4.3;
+/**
+ * The hot part of the dial, drawn as a hairline round the reticle at the same angles, so heat can be read without looking
+ * away. It has no backing and is gone below the Banked band. An overheated gun adds its warning under the reticle.
+ */
+export function createHeatArc(parent) {
+  const root = el('div', 'heat', parent), c = canvas(root, '', 10), warn = el('div', 'hot', parent, '<i class="key"></i><b>Overheated</b>'), key = warn.firstChild;
+  let px = 0, sig = '';
+  return {
+    scale(p) { px = p; sig = ''; },
+    update(st, cap, hidden) {
+      const on = !hidden && st.heat > BANK.from;
+      setOpacity(root, on ? 1 : 0);
+      setOpacity(warn, st.locked && !hidden ? 1 : 0);
+      setText(key, cap);
+      setClass(warn, 'venting', !!st.vent);
+      if (!on) return;
+      const s = `${Math.round(st.heat * 160)}|${st.locked}|${!!st.vent}|${px}`;
+      if (s === sig) return;
+      sig = s;
+      const g = c.g, a0 = angle(BANK.from), a1 = angle(BANK.full), a = angle(st.heat), tone = st.vent ? '#b6d8c2' : st.locked || st.heat > BANK.full ? EMBER : HOT;
+      c.fit(px); c.clear();
+      arc(g, ARC_R, a0 - 0.02, A1 + 0.02, 0.36, 'rgba(6,9,10,.78)');
+      arc(g, ARC_R, a0, a1, 0.09, 'rgba(240,207,142,.85)');
+      arc(g, ARC_R, a1 + 0.03, A1, 0.16, EMBER);
+      arc(g, ARC_R, a0, a, 0.18, tone);
+      // The hand: a short stroke across the line.
+      const s1 = Math.sin(a), c1 = -Math.cos(a);
+      for (const [w, style, q] of [[0.36, 'rgba(6,9,10,.9)', 0.46], [0.18, '#fff3d6', 0.36]]) {
+        g.lineWidth = w; g.strokeStyle = style;
+        g.beginPath(); g.moveTo(s1 * (ARC_R - q), c1 * (ARC_R - q)); g.lineTo(s1 * (ARC_R + q * 0.5), c1 * (ARC_R + q * 0.5)); g.stroke();
+      }
     },
   };
 }

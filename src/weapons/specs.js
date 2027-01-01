@@ -23,7 +23,7 @@ export const SPECS = {
     heat: 0.17, coolDelay: 0.7, vent: { time: 1.6, jam: 0.5 },
     spread: { hip: 0.062, aim: 0.044, bloom: 0.012, max: 0.02, settle: 0.05 }, falloff: [7, 18, 0.12],
     recoil: { steps: [[0.03, 0.004], [0.036, -0.005]], loop: 0, noise: 0.003, kick: 1 },
-    kick: { back: 0.048, rise: 0.055, roll: 0.035, settle: 8 },
+    kick: { back: 0.064, rise: 0.11, roll: 0.05, settle: 13 },
     shake: [0.085, 0.16], heavy: 70, push: 95, eject: 'casing', flash: 1,
   },
   deepline: {

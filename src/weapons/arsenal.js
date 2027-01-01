@@ -11,7 +11,7 @@ import { collar, casing } from './models/spent.js';
 const MODELS = { tidebreaker, hullgate, deepline, flask, harpoon, collar, casing };
 
 /** Yard colours, so a gun can be told apart at a glance: harbour green, oxide red and lifeboat blue. */
-const PAINT = { tidebreaker: '#3f8a83', hullgate: '#8a2c18', deepline: '#235a94' };
+const PAINT = { tidebreaker: '#3f8a83', hullgate: '#8a2c18', deepline: '#2b69a8' };
 
 export function createArsenal(ctx) {
   const finisher = createFinisher(ctx), baked = new Map();

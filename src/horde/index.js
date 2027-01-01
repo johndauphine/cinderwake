@@ -6,22 +6,23 @@
  * Beyond it, for the HUD and other systems:
  *   timer, untimed (the first build waits for the player), remaining, total, rules, boss, prompt, choices, choosePerk(i), rerollCost, reroll(), perks, stats, best,
  *   bleed (0..1 of the down window), bleedLeft (seconds), canBuild, summary, forts (each with pos, hp, damage(n, from)), lureAt(pos), marked(),
- *   toMenu(), GOAL
- * Extra events: perk:offer, perk:taken, horde:note { title, text, tone }, down:end, cover:changed, strike.
+ *   toMenu(), holdOn(), canReroll, GOAL
+ * Extra events: game:won (the goal is held; the run waits for holdOn or toMenu), perk:offer, perk:taken, horde:note { title, text, tone }, down:end, cover:changed, strike.
  */
 import * as THREE from 'three';
-import { composeWave, rulesFor, clearPay, payScale, isBossWave, FOES, ACTIVE_CAP, GOAL_WAVE, HOT_PAY } from './composer.js';
+import { composeWave, rulesFor, clearPay, payScale, isBossWave, FOES, ACTIVE_CAP, GOAL_WAVE, hotPayFor } from './composer.js';
 import { createPerkSet } from './perks.js';
-import { createForts, FORTS, FORT_TYPES, foePos, foeDead } from './forts.js';
+import { createForts, gainsOf, FORTS, FORT_TYPES, foePos, foeDead } from './forts.js';
+import { FLASK } from '../weapons/specs.js';
 import { createPress } from './press.js';
 import { createPalette } from './kit.js';
 import { loadBest, saveBest } from './records.js';
 import { systemsOf } from './systems.js';
 
-const BUILD_S = 30, CLEAR_S = 3.6, HOLD_S = 0.45, SALVAGE_S = 1, START_ALLOY = 320;
+const BUILD_S = 30, CLEAR_S = 3.6, GOAL_S = 2.2, HOLD_S = 0.45, SALVAGE_S = 1, START_ALLOY = 320;
 const REACH = 2.5;
 /** The opening banner. Low Tide's own rule is about banked heat, which a new player has not met yet. */
-const OPENING = 'Clear air. Raise your works, then start the wave when you are ready.';
+const OPENING = 'The sea is out and the air is clear.';
 /** Heat from which a vent down to cold counts as coming off the red line. */
 const RED_LINE = 0.8;
 /** Seconds after the last breath at which the HUD has faded to black. */
@@ -43,7 +44,7 @@ export async function create(ctx) {
   // ---------------------------------------------------------------- state
   let phase = 'menu', wave = 0, alloy = 0, timer = 0, plan = null, queue = [], nextGroup = 0, trickle = [], trickleT = 0;
   let foes = [], paid = new WeakSet(), depth = 0, lastHit = null, cover = false, downs = 0, bleed = 0, bleedMax = 1, autoUp = false;
-  let choices = [], rerolls = 0, slowT = 0, hone = 0, summary = null, strikeT = 0, surgeT = 0, bossFoe = null, waveT = 0, openT = 0;
+  let choices = [], rerolls = 0, slowT = 0, hone = 0, temper = 0, summary = null, strikeT = 0, surgeT = 0, bossFoe = null, waveT = 0, openT = 0;
   let stats = freshStats();
   let best = loadBest();
 
@@ -115,6 +116,15 @@ export async function create(ctx) {
     hpFrac: () => (S.player?.hp ?? 100) / maxHp(),
     inCover: () => cover,
     playerPos,
+    flasks: (n) => S.weapons?.addFlasks?.(n),
+    temper() { temper += 0.05; },
+    /** Mends every defence and raises the lowest one a level. */
+    refit() {
+      const up = forts.slots.filter((f) => f.state === 'up');
+      for (const f of up) forts.repair(f, 1);
+      const low = up.filter((f) => f.level < 3).sort((a, b) => a.level - b.level)[0];
+      if (low) forts.upgrade(low);
+    },
     slow(scale, seconds) { slowT = seconds; ctx.time.scale = scale; S.render.pulse?.({ kind: 'cleanVent', strength: 0.6, dur: seconds }); },
     nearestFort(pos, r) {
       let hit = null, bd = r * r;
@@ -153,17 +163,15 @@ export async function create(ctx) {
   const prompt = { id: '', kind: '', title: '', options: [], sel: 0, hold: 0, rev: 0, brief: false };
   let near_ = null, listed = '', holdArmed = false, lastSel = 0, turn = 0;
 
-  // Previous and next: Z and X or the wheel, and left and right on the d-pad. While a list is open the d-pad belongs to
-  // it, so browsing does not also change the weapon.
+  // Previous and next: their keys, the wheel, or left and right on the d-pad. While a list is open the d-pad belongs to it,
+  // so browsing does not also change the weapon.
   const browsing = () => (prompt.options.length > 1 || (prompt.sel < 0 && prompt.options.length > 0)) && !ctx.loop?.paused;
-  const onKey = (e) => { if (browsing() && !e.repeat) { if (e.code === 'KeyZ') turn = -1; else if (e.code === 'KeyX') turn = 1; } };
   const onWheel = (e) => { if (browsing() && e.deltaY) turn = Math.sign(e.deltaY); };
-  addEventListener('keydown', onKey);
   addEventListener('wheel', onWheel, { passive: true });
   const input = ctx.systems.input, pressed = input?.pressed;
   if (pressed) input.pressed = (a) => !((a === 'weapon2' || a === 'weapon3') && input.usingPad && browsing()) && pressed(a);
   function takeTurn() {
-    const d = turn || (pressed && input.usingPad ? (pressed('weapon3') ? 1 : 0) - (pressed('weapon2') ? 1 : 0) : 0);
+    const by = (a, b) => (pressed?.(a) ? 1 : 0) - (pressed?.(b) ? 1 : 0), d = turn || by('next', 'prev') || (input?.usingPad ? by('weapon3', 'weapon2') : 0);
     turn = 0;
     return d;
   }
@@ -174,11 +182,14 @@ export async function create(ctx) {
   function optionsFor(target) {
     if (target === press) {
       const w = S.weapons, list = [];
-      list.push({ id: 'patch', glyph: 'heart', label: 'Re-pressurise suit', text: 'Back to full pressure', none: 'Your suit is at full pressure', cost: 90, ok: (S.player?.hp ?? 0) < maxHp() - 0.5 });
-      list.push({ id: 'hone', glyph: 'rivet', label: `Hone rounds ${['I', 'II', 'III', 'IV', 'V'][hone] || ''}`, text: 'All your weapons hit 10% harder', none: 'Honed as far as they go', cost: 220 + hone * 160, ok: hone < 5 });
-      if (!w?.stub && w?.addFlasks) list.push({ id: 'flask', glyph: 'flask', label: 'Ember flasks', text: 'Two flasks', cost: 70, ok: true });
+      list.push({ id: 'patch', glyph: 'heart', label: 'Re-pressurise suit', text: 'Back to full pressure', gains: [['Suit pressure', Math.round(S.player?.hp ?? 0), maxHp()]], none: 'Your suit is at full pressure', cost: 90, ok: (S.player?.hp ?? 0) < maxHp() - 0.5 });
+      list.push({ id: 'hone', glyph: 'rivet', label: `Hone rounds ${['I', 'II', 'III', 'IV', 'V'][hone] || ''}`, text: 'All your weapons hit harder', gains: [['Weapon damage', `+${Math.round((hone * 0.1 + temper) * 100)}%`, `+${Math.round((hone * 0.1 + 0.1 + temper) * 100)}%`]], none: 'Honed as far as they go', cost: 220 + hone * 160, ok: hone < 5 });
+      if (!w?.stub && w?.addFlasks) {
+        const n = w.hud?.flasks ?? 0;
+        list.push({ id: 'flask', glyph: 'flask', label: 'Ember flasks', text: 'Two flasks', gains: [['Flasks carried', n, Math.min(FLASK.max, n + 2)]], none: 'You carry as many as you can', cost: 70, ok: n < FLASK.max });
+      }
       const broken = forts.slots.filter((f) => f.state === 'up' && f.hp < f.maxHp);
-      list.push({ id: 'weld', glyph: 'wrench', label: 'Master weld', text: 'All your works back to full', none: 'None of your works needs mending', cost: Math.max(50, Math.round(broken.reduce((s, f) => s + repairCost(f), 0) * 0.8 / 5) * 5), ok: broken.length > 0 });
+      list.push({ id: 'weld', glyph: 'wrench', label: 'Master weld', text: 'All your defences back to full', none: 'None of your defences needs mending', cost: Math.max(50, Math.round(broken.reduce((s, f) => s + repairCost(f), 0) * 0.8 / 5) * 5), ok: broken.length > 0 });
       return list;
     }
     const f = target;
@@ -186,8 +197,8 @@ export async function create(ctx) {
       return FORT_TYPES.map((t) => ({ id: t, label: FORTS[t].name, text: FORTS[t].text, glyph: FORTS[t].glyph, cost: perks.price(FORTS[t].cost[0]), ok: true }));
     }
     const list = [];
-    if (f.hp < f.maxHp) list.push({ id: 'repair', label: 'Repair', text: `${Math.round((f.hp / f.maxHp) * 100)}% standing`, glyph: 'wrench', cost: repairCost(f), ok: true });
-    if (f.level < 3) list.push({ id: 'upgrade', label: `Upgrade to level ${f.level + 1}`, text: FORTS[f.type].text, glyph: FORTS[f.type].glyph, cost: perks.price(FORTS[f.type].cost[f.level]), ok: true });
+    if (f.hp < f.maxHp) list.push({ id: 'repair', label: 'Repair', text: 'Good as new', gains: [['Strength', Math.round(f.hp), f.maxHp]], glyph: 'wrench', cost: repairCost(f), ok: true });
+    if (f.level < 3) list.push({ id: 'upgrade', label: `Upgrade to level ${f.level + 1}`, text: FORTS[f.type].text, gains: gainsOf(f.type, f.level), glyph: FORTS[f.type].glyph, cost: perks.price(FORTS[f.type].cost[f.level]), ok: true });
     list.push({ id: 'scrap', label: 'Salvage', text: 'Take it down for half its worth', glyph: 'ingot', cost: -forts.refund(f), ok: true });
     return list;
   }
@@ -227,7 +238,7 @@ export async function create(ctx) {
     return hit;
   }
 
-  /** In a fight only what cannot wait is offered: a holed suit at the Press, or a work that is failing. */
+  /** In a fight only what cannot wait is offered: a holed suit at the Press, or a defence that is failing. */
   const urgent = (t) => optionsFor(t).filter((o) => o.ok && (o.id === 'patch' ? S.player.hp < maxHp() * 0.7 : o.id === 'repair' && t.hp < t.maxHp * 0.85));
 
   function closePrompt() {
@@ -266,7 +277,7 @@ export async function create(ctx) {
       prompt.hold += raw / (pick.id === 'scrap' ? SALVAGE_S : HOLD_S);
       if (prompt.hold >= 1) { act(t, pick); holdArmed = false; prompt.hold = 0; prompt.rev++; return; }
     } else { holdArmed = false; prompt.hold = 0; }
-    const id = `${phase}|${t === press ? 'press' : forts.slots.indexOf(t)}|${prompt.sel}|${alloy}|${opts.map((o) => `${o.id}${o.cost}${o.ok}`).join()}`;
+    const id = `${phase}|${t === press ? 'press' : forts.slots.indexOf(t)}|${prompt.sel}|${alloy}|${opts.map((o) => `${o.id}${o.cost}${o.ok}${o.gains?.[0][1] ?? ''}`).join()}`;
     if (id !== prompt.id) {
       prompt.id = id; prompt.rev++;
       prompt.kind = t === press ? 'press' : t.state === 'empty' ? 'spot' : 'fort';
@@ -349,7 +360,7 @@ export async function create(ctx) {
     const r = plan.rules;
     if (r.surgeEvery && (surgeT -= dt) <= 0) {
       surgeT = r.surgeEvery;
-      note('Surge', 'The sea hits the works', 'warn');
+      note('Surge', 'The sea hits your defences', 'warn');
       S.render.addShake?.(0.35, 1.1);
       S.audio.play?.('impact_water', { gain: 1.4 });
       for (const f of forts.slots) if (f.alive && f.pos.y < 0.5) forts.damage(f, f.maxHp * 0.07, null);
@@ -384,17 +395,24 @@ export async function create(ctx) {
     const n = clearPay(wave);
     if (plan.boss) stats.bosses++;
     setPhase('clear');
-    timer = CLEAR_S;
+    const goal = wave === GOAL_WAVE;
+    timer = goal ? GOAL_S : CLEAR_S;
     pay(n, `Wave ${wave} cleared`);
-    events.emit('wave:clear', { wave, pay: n, boss: plan.boss, goal: wave === GOAL_WAVE });
+    events.emit('wave:clear', { wave, pay: n, boss: plan.boss, goal });
     ring.material.opacity = 0; strike.t = -1;
-    keepBest();
+    const record = keepBest();
+    if (goal) summary = sumUp(wave, record);
+  }
+
+  /** The goal is held: the run waits here until holdOn() or toMenu(). */
+  function win() {
+    events.emit('game:won', summary);
+    if (S.hud?.stub) offer();
   }
 
   function offer() {
     choices = perks.offer(3);
     rerolls = 0;
-    if (!choices.length) return beginBuild();
     events.emit('perk:offer', { choices });
     // Without a HUD nobody can choose, so take the first one.
     if (S.hud?.stub) api.choosePerk(0);
@@ -425,17 +443,17 @@ export async function create(ctx) {
   }
 
   function keepBest() {
-    const run = { wave: phase === 'clear' ? wave : wave - 1, kills: stats.kills, earned: stats.earned, time: Math.round(stats.time) };
+    const run = { wave: phase === 'clear' ? wave : wave - 1, kills: stats.kills, earned: stats.earned, time: Math.floor(stats.time) };
     const was = best;
     best = saveBest(run, best);
     return best !== was;
   }
+  const sumUp = (cleared, record) => ({
+    wave, cleared, goal: cleared >= GOAL_WAVE, record: record && cleared > 0, best, stats: { ...stats, byType: { ...stats.byType } },
+    perks: perks.list.map((p) => p.def), accuracy: stats.shots ? Math.min(1, stats.hits / stats.shots) : null,
+  });
   function gameOver() {
-    const record = keepBest();
-    summary = {
-      wave, cleared: wave - 1, goal: wave > GOAL_WAVE, record, best, stats: { ...stats, byType: { ...stats.byType } },
-      perks: perks.list.map((p) => p.def), accuracy: stats.shots ? Math.min(1, stats.hits / stats.shots) : null,
-    };
+    summary = sumUp(wave - 1, keepBest());
     setPhase('over');
     closePrompt();
     // The screen is black by now; the hall behind the result belongs to the fallen player alone.
@@ -453,7 +471,7 @@ export async function create(ctx) {
     closePrompt();
     strike.t = -1; ring.material.opacity = 0;
     if (slowT > 0) { slowT = 0; ctx.time.scale = 1; }
-    wave = 0; alloy = 0; downs = 0; hone = 0; lastSel = 0; summary = null; plan = null; cover = false;
+    wave = 0; alloy = 0; downs = 0; hone = 0; temper = 0; lastSel = 0; summary = null; plan = null; cover = false;
     stats = freshStats();
     const st = S.world?.playerStart;
     S.player.reset?.(st?.pos, st?.yaw);
@@ -475,7 +493,7 @@ export async function create(ctx) {
     if (execution) stats.executions++;
     const gain = Math.max(1, Math.round(base * payScale(wave) * (execution ? 1.5 : 1)));
     pay(gain, execution ? 'Execution' : FOES[type]?.label);
-    if (banked > 0) { stats.hotKills++; pay(HOT_PAY * (plan?.rules.hotPay || 1), 'Hot kill'); }
+    if (banked > 0) { stats.hotKills++; pay(hotPayFor(type, plan?.rules), 'Hot kill'); }
     perks.run('kill', {
       enemy: e, type, pos, execution, banked, pay: gain, byPlayer, distance: pos.distanceTo(playerPos()),
       weak: byPlayer && !!(p.weak || /vent|core|weak|head|seam/.test(p.part || '')),
@@ -496,7 +514,8 @@ export async function create(ctx) {
     stats.hits++;
     const damage = p.damage ?? p.hit?.damage ?? 0;
     perks.run('hit', { enemy: e, pos: (p.point || p.hit?.point || foePos(e)).clone(), damage });
-    if (hone && damage) hurt(e, damage * 0.1 * hone, 'hone');
+    const more = 0.1 * hone + temper;
+    if (more && damage) hurt(e, damage * more, 'hone');
   });
   on('shot', (p) => { if (!p || p.source === undefined || p.source === 'player' || p.source === S.player) stats.shots++; });
   on('vent:cold', ({ from = 0 } = {}) => { if (from >= RED_LINE && (phase === 'combat' || phase === 'down')) perks.run('cold'); });
@@ -533,7 +552,7 @@ export async function create(ctx) {
       countT = s;
       if (timer <= 0) beginCombat();
     } else if (phase === 'clear') {
-      if (timer > 0 && (timer -= dt) <= 0) offer();
+      if (timer > 0 && (timer -= dt) <= 0) { if (wave === GOAL_WAVE) win(); else offer(); }
     } else {
       waveT += dt;
       release(dt);
@@ -561,11 +580,13 @@ export async function create(ctx) {
     get boss() { return bossFoe && !foeDead(bossFoe) ? bossFoe : null; },
     get bleed() { return bleed / bleedMax; },
     get bleedLeft() { return Math.max(0, bleed); },
-    /** True while an empty mounting plate and the Alloy for the cheapest work are both at hand. */
+    /** True while an empty mounting plate and the Alloy for the cheapest defence are both at hand. */
     get canBuild() { return forts.slots.some((f) => f.state === 'empty') && FORT_TYPES.some((t) => perks.price(FORTS[t].cost[0]) <= alloy); },
     get canSelfRevive() { return !autoUp; },
     get choices() { return choices; },
     get rerollCost() { return 100 + rerolls * 100; },
+    /** False once every perk left to take is already on offer. */
+    get canReroll() { return choices.length > 0 && perks.left(choices.map((c) => c.id)) > 0; },
     get stats() { return stats; },
     get best() { return best; },
     get summary() { return summary; },
@@ -576,12 +597,13 @@ export async function create(ctx) {
     start() {
       resetRun();
       phase = 'menu';
-      pay(START_ALLOY, 'Stores');
-      stats.earned = 0;
+      alloy = START_ALLOY;
       beginBuild();
     },
     skip() { if (phase === 'build') timer = 0; },
     toMenu() { resetRun(); setPhase('menu'); },
+    /** Carries on past the goal, from the victory screen. */
+    holdOn() { if (phase === 'clear' && wave === GOAL_WAVE && timer <= 0 && !choices.length) offer(); },
     /** Free placement for tests and scripts; play goes through the prompt, which charges for it. */
     buildFort(spot, type) {
       const f = typeof spot === 'number' ? forts.slots[spot] : forts.slots.find((s) => s === spot || s.spot === spot);
@@ -598,9 +620,8 @@ export async function create(ctx) {
     },
     reroll() {
       const cost = api.rerollCost;
-      if (!choices.length || cost > alloy) return false;
+      if (!api.canReroll || cost > alloy) return false;
       const next = perks.offer(3, choices.map((c) => c.id));
-      if (next.length < 3) return false;
       pay(-cost, 'New offer');
       rerolls++;
       choices = next;
@@ -615,7 +636,7 @@ export async function create(ctx) {
     update,
     dispose() {
       off.forEach((f) => f());
-      removeEventListener('keydown', onKey); removeEventListener('wheel', onWheel);
+      removeEventListener('wheel', onWheel);
       if (pressed) input.pressed = pressed;
       forts.dispose(); press.dispose(); palette.dispose();
       ring.geometry.dispose(); ring.material.dispose();

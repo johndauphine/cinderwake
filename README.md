@@ -34,6 +34,7 @@ Then open http://localhost:8123/.
 | Animation clips `ual1.glb`, `ual2.glb` | [Quaternius](https://quaternius.com) | CC0 1.0 |
 | Motion capture, walking, running and crouched legs | [100STYLE dataset](https://zenodo.org/records/8127870) by Ian Mason, Sebastian Starke and Taku Komura; converted and combined with other clips | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Motion capture, all other movement | [Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox) by Microsoft; converted | MIT, text in `assets/motion/LICENSE-Rocketbox-MIT.md` |
+| Motion capture, the player's vault and melee (`actions.bin`) | [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu), created with funding from NSF EIA-0196217; converted to FBX by [RancidMilk](https://rancidmilk.itch.io/free-character-animations), then cut and retargeted | May be copied, modified and redistributed, also inside products that are sold; the data itself may not be resold, even converted. Pass these terms on and credit mocap.cs.cmu.edu |
 | `diving_suit.glb` | ["Steampunk - Styled Combat Diving Suit"](https://sketchfab.com/3d-models/steampunk-styled-combat-diving-suit-7f246e66cf9549cda7e5a870377023f9) by HighPolyDensity (Greeble3d) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
 [Three.js](https://threejs.org) is used under the MIT licence.

@@ -124,11 +124,12 @@ mat3 kTurn(float s) {
   float a = s * 6.2832, b = s * 23.7, ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b);
   return mat3(ca, 0.0, -sa, 0.0, 1.0, 0.0, sa, 0.0, ca) * mat3(1.0, 0.0, 0.0, 0.0, cb, sb, 0.0, -sb, cb);
 }
-/** Furnace colours only: dull red, orange, straw. */
+/** Furnace colours only: dull red, orange, straw, and nearly white at the very hottest. */
 vec3 kFire(float t) {
   t = clamp(t, 0.0, 1.6);
   vec3 c = mix(vec3(0.55, 0.018, 0.0015), vec3(1.0, 0.105, 0.008), smoothstep(0.05, 0.5, t));
   c = mix(c, vec3(1.0, 0.42, 0.085), smoothstep(0.5, 1.05, t));
+  c = mix(c, vec3(1.0, 0.72, 0.36), smoothstep(1.05, 1.5, t));
   return c * t * t * (1.0 + t);
 }
 vec3 kBump(vec3 p, vec3 n, float h) {
@@ -152,35 +153,36 @@ vec3 kw = pow(abs(kn), vec3(6.0)); kw /= kw.x + kw.y + kw.z;
 vec3 kp = kRot * vKPos + vec3(7.3, 3.1, 5.7) * kSeed;
 float kPix = length(fwidth(vKPos));
 float kNear = 1.0 / (1.0 + kPix * kPix * 90000.0);
-vec4 kLo = kTri(kp * 0.9, kw), kHi = kTri(kp * 4.3, kw);
+vec4 kLo = kTri(kp * 0.9, kw), kHi = kTri(kp * 3.2, kw);
 float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPaint.w, 0.6);
 #if KILN_KIND == 0
 {
   float inner = step(0.6, vKPaint.w), grain = kHi.a;
   // No piece left the kiln whole: even unhurt ones carry a few open fissures.
-  float kDmg = max(vKState.x, 0.36 * (1.0 - inner));
+  float kDmg = max(vKState.x, 0.3 * (1.0 - inner));
   vec3 glaze = diffuseColor.rgb;
-  // Glaze pools deep in hollows and breaks thin over ridges, where the iron in the body shows through.
-  float pool = smoothstep(0.95, 0.35, kAO) + (kLo.b - 0.5) * 0.9;
-  glaze *= mix(vec3(1.05, 1.03, 0.98), vec3(0.62, 0.72, 0.7), clamp(pool, 0.0, 1.0) * 0.55);
-  glaze = mix(glaze, glaze * vec3(1.02, 0.8, 0.6), smoothstep(0.52, 0.74, kLo.b + (kHi.b - 0.5) * 0.35) * 0.4);
+  // Glaze is coloured glass: deep in hollows and behind the rim it goes dark and green, over ridges it runs thin and pale.
+  float pool = clamp(smoothstep(0.92, 0.3, kAO) + (kLo.b - 0.5) * 0.8, 0.0, 1.0);
+  glaze *= mix(vec3(1.1, 1.08, 1.03), vec3(0.4, 0.55, 0.52), pool * 0.85);
+  glaze = mix(glaze, glaze * vec3(1.02, 0.82, 0.64), smoothstep(0.52, 0.74, kLo.b + (kHi.b - 0.5) * 0.35) * 0.3);
   // Iron specks.
   glaze *= 1.0 - 0.55 * smoothstep(0.73, 0.8, kHi.a) * kNear;
-  // Crackle: hairlines stained by soot, dense in patches and absent in others.
-  float w = max(0.02, kPix * 9.0);
-  float craze = (1.0 - smoothstep(0.0, w + 0.05, kHi.g)) * smoothstep(0.34, 0.62, kLo.b + (kHi.b - 0.5) * 0.3);
-  glaze *= 1.0 - craze * mix(0.42, 0.1, clamp(kPix * 160.0, 0.0, 1.0));
+  // Crackle at two scales, each line held at a pixel or so however far off: a net over the whole piece, a finer one in patches.
+  float patchy = smoothstep(0.3, 0.55, kLo.b + (kHi.b - 0.5) * 0.3), away = clamp(kPix * 70.0, 0.0, 1.0);
+  float net = 1.0 - smoothstep(0.012, 0.035 + kPix * 5.0, kLo.r + (kHi.b - 0.5) * 0.035);
+  float web = (1.0 - smoothstep(0.02, 0.06 + kPix * 13.0, kHi.r)) * patchy, craze = (1.0 - smoothstep(0.0, 0.07 + kPix * 9.0, kHi.g)) * patchy * kNear;
+  glaze *= (1.0 - 0.62 * net) * (1.0 - web * mix(0.5, 0.36, away)) * (1.0 - 0.3 * craze);
   // Soot and slurry run downwards from lips and joints.
   float run = texture2D(tCrackle, vec2(vKPos.x + vKPos.z + kSeed * 5.0, vKPos.y * 0.13) * 2.6).b;
-  float smoke = smoothstep(0.44, 0.6, kLo.b * 0.7 + kHi.b * 0.3 + (1.0 - kAO) * 0.24);
-  float dirt = smoothstep(0.47, 0.62, run) * 0.55 + smoothstep(0.85, 0.25, kAO) * 0.75 + smoke * 0.24;
-  glaze = mix(glaze, vec3(0.058, 0.05, 0.043), clamp(dirt, 0.0, 0.92) * 0.8);
+  float smoke = smoothstep(0.46, 0.62, kLo.b * 0.7 + kHi.b * 0.3 + (1.0 - kAO) * 0.2);
+  float dirt = smoothstep(0.5, 0.66, run) * 0.42 + smoothstep(0.7, 0.2, kAO) * 0.6 + smoke * 0.14;
+  glaze = mix(glaze, vec3(0.058, 0.05, 0.043), clamp(dirt, 0.0, 0.92) * 0.7);
   // Escaping heat flashes the glaze toast-brown, then lays soot over it in tongues.
-  float lick = kScorch * 1.9 + (kHi.b - 0.5) * 0.5 + (run - 0.5) * 0.7, burn = smoothstep(0.34, 0.72, lick) * step(0.02, kScorch);
-  glaze *= mix(vec3(1.0), vec3(0.8, 0.5, 0.31), smoothstep(0.08, 0.36, lick) * step(0.02, kScorch) * 0.75);
-  glaze = mix(glaze, vec3(0.026, 0.022, 0.02), burn * 0.86);
-  float rough = 0.1 + kLo.b * 0.14 + dirt * 0.4 + craze * 0.1 + burn * 0.38;
-  kWet = clamp(1.0 - dirt * 0.75 - burn * 0.7, 0.0, 1.0);
+  float lick = kScorch * 1.9 + (kHi.b - 0.5) * 0.5 + (run - 0.5) * 0.7, burn = smoothstep(0.5, 0.95, lick) * step(0.02, kScorch);
+  glaze *= mix(vec3(1.0), vec3(0.8, 0.5, 0.31), smoothstep(0.08, 0.36, lick) * step(0.02, kScorch) * 0.6);
+  glaze = mix(glaze, vec3(0.026, 0.022, 0.02), burn * 0.55);
+  float rough = 0.13 + kLo.b * 0.1 + dirt * 0.35 + (net + web) * 0.12 + burn * 0.3;
+  kWet = clamp(1.0 - dirt * 0.6 - burn * 0.5 - net * 0.5, 0.0, 1.0);
 
   // Chipped lips: coarse stoneware under the glass.
   float wearN = vKPaint.x + (kHi.b - 0.5) * 0.75 + (kLo.b - 0.5) * 0.5 + (grain - 0.5) * 0.25;
@@ -197,16 +199,15 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   kH -= chip * 0.0011;
   kH += (grain - 0.5) * mix(0.00022, 0.0011, kBare) * kNear;
   // Glaze flows level: broad, shallow swells only, or it would never hold a highlight.
-  kH += (kHi.b - 0.5) * mix(0.00022, 0.0016, kBare) + (kLo.b - 0.5) * 0.0024 - craze * 0.00035 * kNear;
+  kH += (kHi.b - 0.5) * mix(0.00022, 0.0016, kBare) + (kLo.b - 0.5) * 0.0024 - (craze * 0.00035 + net * 0.0012 + web * 0.0004) * kNear;
 
-  // Old breaks come with the glaze; damage opens new ones and the core shows through.
-  float mend = 0.0;
-  #ifdef MT_SEAMS
-    mend = smoothstep(0.35, 0.8, mtMetal) * (1.0 - kBare);
-    // Here the mends have fallen out again: each is an empty groove with soot in it.
-    col = mix(col, vec3(0.02, 0.016, 0.013), mend * 0.9); rough = mix(rough, 0.92, mend); kH -= mend * 0.0022; kMetal = 0.0;
-    kEm += mtEmis * 0.3 * (1.0 - kBare) * (1.0 - inner);
-  #endif
+  // Where the core lies close behind, its light finds every joint of the net: one unbroken thread from edge to edge.
+  float thread = kLo.r + (kHi.b - 0.5) * 0.035, lit = smoothstep(0.3, 0.9, kHeat) * (0.3 + 0.7 * kScorch) * smoothstep(0.34, 0.56, kLo.b + 0.12 * vKState.x) * (1.0 - kBare) * (1.0 - inner);
+  if (lit > 0.001) {
+    float core = 1.0 - smoothstep(0.014, 0.045 + kPix * 4.0, thread), halo = exp(-thread * 11.0);
+    kEm += kFire(0.42 + 0.4 * core * min(kHeat, 1.3)) * (core * 1.7 + halo * 0.22) * lit * (0.88 + 0.12 * sin(uKTime * 1.7 + kLo.b * 11.0 + kSeed * 30.0));
+    col *= 1.0 - 0.5 * halo * lit;
+  }
   if (kDmg > 0.001) {
     // Where a break is open, how wide, and the flakes of glaze it has thrown off along its edges.
     float open = clamp((kLo.b * 0.8 + 0.1 - (1.0 - kDmg)) * 3.2 + kDmg * 0.55, 0.0, 1.0);
@@ -246,7 +247,8 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
     col = mix(col, vec3(0.085, 0.036, 0.018), b * 0.86 * (1.0 - kBare));
     kH -= m.r * 0.0022;
   }
-  // Core light caught by the raw inside.
+  // Light of the slag on the clay next to it, outside and in.
+  kEm += col * kFire(1.0) * min(kHeat, 1.3) * kScorch * kScorch * 1.3;
   kEm += kFire(0.8 * kHeat) * inner * smoothstep(0.55, 0.0, kAO) * 0.22 * (0.4 + kLo.b);
   diffuseColor.rgb = col;
   kRough = rough;
@@ -273,29 +275,28 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   float oil = smoothstep(0.62, 0.3, kAO) * smoothstep(0.42, 0.6, kHi.b);
   col *= 1.0 - 0.45 * oil; rough = mix(rough, 0.22, oil * 0.7);
   kH += (grain - 0.5) * 0.0009 * kNear * (1.0 - rub) + (kHi.b - 0.5) * 0.0018;
-  // Parts next to the core are lit by it from below, never evenly.
+  // Parts next to the core are lit by it, never evenly.
+  kEm += col * kFire(1.0) * min(kHeat, 1.3) * kScorch * kScorch * 1.6;
   kEm += kFire(0.62 * kHeat) * smoothstep(0.42, 0.0, kAO) * (0.25 + 0.75 * kLo.b) * 0.4;
   diffuseColor.rgb = col; kRough = rough;
 }
 #else
 {
-  // Slag: a wrinkled crust over bright metal, in two layers that drift apart. Folds of noise, no cells.
-  vec3 q = kp * 0.8 + vec3(0.0, -uKTime * 0.014 * kHeat, uKTime * 0.009 * kHeat);
-  vec4 f = kTri(q + (kLo.gba - 0.5) * vec3(0.05, 0.22, 0.04), kw);
-  vec3 look = kRot * normalize(vKEye), under = (look - kn * dot(look, kn)) * -0.035;
-  vec4 f2 = kTri((q + under) * 2.3 + 3.7 + (f.b - 0.5) * 0.35, kw);
-  float t = clamp(kHeat, 0.0, 1.5) * (0.74 + 0.26 * f.b), melt = vKState.w * min(kHeat, 1.0);
-  // Tears follow the zero line of the noise; the deeper layer shows only inside the wider ones.
-  float r1 = abs(f.b - 0.5 + (f2.a - 0.5) * 0.07) * 3.0, r2 = abs(f2.b - 0.5 + (kHi.a - 0.5) * 0.1) * 2.6;
-  float open = mix(0.05, 0.24, smoothstep(0.15, 1.3, t));
-  float tear = 1.0 - smoothstep(open * 0.3, open, r1), seep = 1.0 - smoothstep(open * 0.1, open * 0.75, r2);
-  float bright = max(max(tear * (0.55 + 0.45 * seep), seep * 0.62), melt * (0.8 + 0.25 * f.b));
-  float facing = clamp(dot(normalize(vViewPosition), normalize(vNormal)), 0.0, 1.0);
-  float temp = t * mix(0.1 + 0.2 * smoothstep(0.45, 0.7, f2.b), 1.0, bright) * mix(0.72, 1.0, facing);
-  kEm += kFire(temp) * 1.45;
-  diffuseColor.rgb = mix(vec3(0.022, 0.018, 0.016), vec3(0.06, 0.03, 0.02), f.b);
-  kH += (1.0 - tear) * 0.007 + (1.0 - seep) * 0.0025 + (kHi.b - 0.5) * 0.004 + (kHi.a - 0.5) * 0.0015;
-  kRough = 0.72 + 0.2 * kHi.b; kMetal = 0.0; kAO = mix(1.0, kAO, 0.5);
+  // Slag, looked into: a glowing body under a thin skin that tears and drifts. White in the middle of an opening, red where
+  // it meets iron and clay. The glow sits below the skin, so the two slide against each other as the eye moves.
+  float heat = clamp(kHeat, 0.0, 1.5), melt = vKState.w * min(kHeat, 1.0), cold = clamp(vKPaint.x, 0.0, 1.0);
+  vec3 look = kRot * normalize(vKEye); float facing = clamp(dot(look, kn), 0.0, 1.0);
+  vec3 drift = vec3(0.0, -uKTime * 0.022, uKTime * 0.013) * (0.25 + heat), sunk = (look - kn * facing) / max(facing, 0.35);
+  vec4 f = kTri(kp * 1.15 + drift + (kLo.gba - 0.5) * vec3(0.05, 0.16, 0.05), kw);
+  vec4 f2 = kTri((kp - sunk * 0.03) * 1.9 + 3.7 + drift * 2.2 + (f.b - 0.5) * 0.3, kw);
+  float body = (0.3 + 0.72 * smoothstep(0.0, 0.55, kAO) * smoothstep(0.15, 1.0, facing)) * (1.0 - 0.66 * cold);
+  float skin = smoothstep(0.52, 0.66, f.b + (f2.a - 0.5) * 0.16 + (1.0 - body) * 0.16 - heat * 0.06) * (1.0 - 0.85 * melt);
+  float temp = heat * body * (0.95 + (f2.b - 0.5) * 1.1 * (1.0 - 0.7 * melt));
+  temp *= mix(1.0, 0.4 + 0.2 * smoothstep(0.4, 0.6, f2.b), skin);
+  kEm += kFire(temp) * 1.5;
+  diffuseColor.rgb = mix(vec3(0.06, 0.03, 0.02), vec3(0.024, 0.018, 0.016), skin);
+  kH += skin * 0.005 + (f.b - 0.5) * 0.008 + (kHi.b - 0.5) * 0.003 * skin;
+  kRough = mix(0.42, 0.85, skin); kMetal = 0.0; kAO = mix(1.0, kAO, 0.5);
 }
 #endif
 `;
@@ -338,13 +339,14 @@ export function createSurfaces(ctx) {
     m.defines = { ...(m.defines || {}), KILN_KIND: KIND[slot] };
     if (slot === 'brass') m.defines.KILN_BRASS = 1;
     m.emissive?.set(0x000000);
+    if (KIND[slot] === 0 && 'clearcoat' in m) { m.clearcoat = 1; m.clearcoatRoughness = 0.035; }
     m.onBeforeCompile = (shader, renderer) => {
       chain?.call(base, shader, renderer);
       Object.assign(shader.uniforms, shared);
       skin(shader, tBones);
       let s = insert(shader.fragmentShader, 'common', FRAG_PARS);
-      // The library's glaze already carries mended breaks. Here every bone heats its own, and only in stretches.
-      if (KIND[slot] === 0) s = s.replace('float heat = mtMisc.y;', 'float heat = clamp(vKState.y * 0.72 + vKState.x * 0.2, 0.0, 0.95) * smoothstep(-0.25, 0.3, lo.b * 2.0 - 1.0 + mi.b);');
+      // The library's glaze carries its own mended breaks; the net drawn here takes their place.
+      if (KIND[slot] === 0) s = s.replace(/#define MT_SEAMS .*/, '');
       s = insert(s, 'color_fragment', FRAG_MAIN);
       s = insert(s, 'roughnessmap_fragment', 'roughnessFactor = kRough;');
       s = insert(s, 'metalnessmap_fragment', 'metalnessFactor = kMetal;');

@@ -5,7 +5,7 @@ import { Crowd } from './crowd.js';
 import { Being } from './being.js';
 import { fitHull } from './hull.js';
 
-const LODS = [0.6, 0.38, 0.22];
+const LODS = [0.6, 0.3, 0.16];
 
 /** Bone matrices of a pose, for the bake. */
 function matrices(pose) {
@@ -14,11 +14,15 @@ function matrices(pose) {
   return out;
 }
 
-/** Bounds of the vertices that belong to each breakable plate, for its rigid body. */
+/** Bounds of the vertices that belong to each breakable plate, for its rigid body. Hoops get a thin one, so they cannot stand on edge. */
 function plateBoxes(geo, rig) {
   const p = geo.attributes.position, b = geo.attributes.aBone, boxes = rig.bones.map(() => new THREE.Box3()), v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) boxes[Math.round(b.getX(i))].expandByPoint(v.fromBufferAttribute(p, i));
-  rig.bones.forEach((x, i) => { if (x.plate) x.plate.box = { center: boxes[i].getCenter(new THREE.Vector3()), half: boxes[i].getSize(new THREE.Vector3()).multiplyScalar(0.44) }; });
+  rig.bones.forEach((x, i) => {
+    if (!x.plate) return;
+    const box = x.plate.box = { center: boxes[i].getCenter(new THREE.Vector3()), half: boxes[i].getSize(new THREE.Vector3()).multiplyScalar(0.44) };
+    if (x.plate.part === 'hoop') { box.center.z = 0; box.half.z = 0.03; }
+  });
 }
 
 export async function fire(ctx, surfaces, species, env) {

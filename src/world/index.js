@@ -7,6 +7,7 @@ import { buildShell } from './shell.js';
 import { createFx } from './fx.js';
 import { createSea } from './sea.js';
 import { createSigns } from './signs.js';
+import { loadScans } from '../materials/scans.js';
 import { buildNav } from './nav.js';
 import { FORTS, PLAYER_START, WATER, buildColliders, buildCovers, buildSpawns, heightAt } from './layout.js';
 
@@ -14,6 +15,8 @@ export async function create(ctx) {
   const group = new THREE.Group();
   group.name = 'world';
 
+  // The cliffs wear the same rock scan as the walls; half size is enough at their distance.
+  const scans = loadScans(['dark_rock'], { low: true });
   const colliders = buildColliders(), nav = buildNav(colliders);
   const covers = buildCovers(colliders, nav), spawns = buildSpawns();
 
@@ -24,7 +27,7 @@ export async function create(ctx) {
   ctx.systems.materials.setWaterline(WATER);
   createSigns(ctx, group);
   const fx = createFx(ctx, group, kit, fittings, props, out);
-  const sea = createSea(ctx, group);
+  const sea = createSea(ctx, group, (await scans).dark_rock);
   group.updateMatrixWorld(true);
 
   return {

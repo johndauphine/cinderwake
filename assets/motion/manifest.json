@@ -30,5 +30,27 @@
    }
   ],
   "bytes": 97036
+ },
+ "actions.bin": {
+  "what": "Short pieces of motion capture, cut and retargeted to the player's skeleton: clips 127_25 and 02_05 (CMU), m_crouch_in and m_crouch_out (Rocketbox)",
+  "sources": [
+   {
+    "use": "vault and melee",
+    "name": "CMU Graphics Lab Motion Capture Database",
+    "author": "Carnegie Mellon University, mocap.cs.cmu.edu",
+    "license": "CMU-mocap",
+    "terms": "The data may be copied, modified and redistributed, also inside products that are sold, but the data itself may not be resold, even in converted form. Pass these terms on and credit mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.",
+    "source": "http://mocap.cs.cmu.edu",
+    "via": "BVH conversion by cgspeed, FBX conversion by RancidMilk, https://rancidmilk.itch.io/free-character-animations"
+   },
+   {
+    "use": "going down into cover and standing up out of it",
+    "name": "Rocketbox Avatar Library",
+    "author": "Microsoft",
+    "license": "MIT, see LICENSE-Rocketbox-MIT.md",
+    "source": "https://github.com/microsoft/Microsoft-Rocketbox"
+   }
+  ],
+  "bytes": 23064
  }
 }

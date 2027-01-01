@@ -26,7 +26,7 @@ const CYCLES = {
   vent: { venting: 2.6, open: 2 }, tap: { venting: 0.9, open: 0.2 }, ventwalk: { vz: 2.7, venting: 2.6, open: 2 }, ventcrouch: { low: 1, venting: 2.6, open: 2 }, ventcover: { low: 1, cover: {}, venting: 2.6, open: 2 }, throw: { throwing: 1.1 }, down: { act: ['kneel', { blend: 0.45, hold: true, gun: 'low', left: false }] },
   collapse: { act: ['collapse', { blend: 0.35, hold: true, gun: 'drop', left: false }] }, sneak: { vz: 1.2, low: 1, aim: true }, hit: { hit: 0.6 },
 };
-const STEP = 1 / 60, PLANT = new THREE.Vector3(0.22, 1.05, -0.09);
+const STEP = 1 / 60, PLANT = new THREE.Vector3(0.22, 1.05, -0.09), OVER = { face: new THREE.Vector3(0, 0, -0.25), dir: new THREE.Vector3(0, 0, 1), depth: 0.5, top: 1.05 };
 
 export async function lab(ctx, api) {
   const { anim, rig, pose } = api, params = ctx.params, lens = new THREE.Vector3();
@@ -62,7 +62,7 @@ export async function lab(ctx, api) {
     if (vaulting) {
       const k = anim.actionTime;
       pose.pos.z = -0.71 + 1.9 * (0.5 * k + 0.5 * k * k * (3 - 2 * k));
-      slab.position.set(0, 0.525, 0); slab.rotation.y = 0; pose.plant = PLANT;
+      slab.position.set(0, 0.525, 0); slab.rotation.y = 0; pose.plant = PLANT; pose.over = OVER;
     } else if (wall) { slab.position.set(pose.pos.x - 0.71, 0.525 * slab.scale.y, pose.pos.z); slab.rotation.y = Math.PI / 2; }
     pose.facing = 0; pose.grounded = true; pose.aim = !!c.aim; pose.firing = !!c.firing; pose.run = !!c.run; pose.low = c.low || 0; pose.cover = c.cover || null; pose.coverSide = 1; pose.blind = !!c.blind;
     pose.aimPitch = c.pitch || 0; pose.aimYaw = c.aimTurn || 0; pose.weapon = ctx.systems.weapons?.current?.object || null;

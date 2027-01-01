@@ -215,7 +215,8 @@ export class Blueprint {
     return this;
   }
 
-  compile() {
+  /** Pauses after each part, so a long compile can be spread over frames. */
+  *compile() {
     const by = new Map();
     this.parts.forEach((p, i) => { if (!by.has(p.mat)) by.set(p.mat, []); by.get(p.mat).push([p, i]); });
     const out = [];
@@ -229,6 +230,7 @@ export class Blueprint {
         const bb = p.geo.boundingBox, size = bb.getSize(new THREE.Vector3());
         ranges.push({ start, count, i, pivot: bb.getCenter(new THREE.Vector3()), size, foot: bb.max.y < 0.09, small: size.length() < 0.16, rest: null, ...p, geo: undefined });
         start += count;
+        yield;
       }
       out.push({ mat, geo: mergeGeometries(list.map(([p]) => p.geo)), ranges });
     }

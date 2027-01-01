@@ -2,13 +2,15 @@
  * Motion library. Everything becomes one clip format on the Warden skeleton, whatever it came from:
  *   captured  assets/motion/captured.bin   looped locomotion (motion capture)
  *   shots     assets/motion/ual1, ual2     roll, kneel, throw, hit reactions and stagger
- *   keyed     poses.js                     cover, vault, melee, and a complete fallback for all of the above
+ *   moves     assets/motion/actions.bin    vault, melee, into and out of cover (motion capture, see actions.js)
+ *   keyed     poses.js                     held cover poses, and a complete fallback for all of the above
  *
  * A frame is N floats: pelvis xyz, left ankle xyz, right ankle xyz, then one model-space quaternion per bone in BONES,
  * measured from the bind pose. Model-space rotations blend well and make retargeting a single multiply.
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { readActions as readMoves } from './actions.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion;
 
@@ -273,6 +275,7 @@ export async function loadMotion(rest, keyed, base = new URL('../../assets/motio
     try { Object.assign(lib.clips, await fn()); lib.sources.push(label); } catch (e) { console.warn(`motion: ${label} unavailable, using keyed poses (${e.message})`); }
   };
   await attempt('captured', async () => readCaptured(await get('captured.bin', 'arrayBuffer'), await get('captured_rest.json', 'json'), rest));
+  await attempt('actions.bin', async () => readMoves(await get('actions.bin', 'arrayBuffer'), rest));
   await Promise.all(Object.entries(WANT).map(([file, spec]) => attempt(file, async () => {
     const gltf = await new GLTFLoader().parseAsync(await get(file, 'arrayBuffer'), '');
     const got = readActions(gltf, spec, rest);

@@ -10,7 +10,7 @@ import {
   lathe, lerp, mirror, outline, place, plate, range, rect, ring, ringOf, rivet, seat, smooth, strapProfile, sweep, xf,
 } from './geo.js';
 import { ARM_MATRIX, FINGERS, SHOULDER, UPPER_ARM, WRIST, createBones } from './skeleton.js';
-import { DECALS, SURF, decalMaterial, suitMaterial, visorMaterial } from './surface.js';
+import { DECALS, SHADES, SURF, decalMaterial, suitMaterial, visorMaterial } from './surface.js';
 
 const V = THREE.Vector3;
 const v = (x, y, z) => new V(x, y, z);
@@ -178,15 +178,18 @@ function torso(b) {
 
   // Shoulder harness: bolted to the back plate, over the shoulder and down on to the breastplate.
   const lay = (map, x, y, h) => { const p = map(x, y, h); p.x = Math.abs(p.x); return p; };
-  const hp = [lay(back, 0.118, 0.06, 0.006), lay(back, 0.12, 0.13, 0.007), v(0.124, 1.548, -0.142), v(0.126, 1.574, -0.05), v(0.126, 1.566, 0.05), v(0.124, 1.53, 0.128), lay(front, 0.122, 0.13, 0.022), lay(front, 0.12, 0.07, 0.012), lay(front, 0.118, 0.02, 0.006)];
-  b.both(sweep(new Path(hp, { up: (p) => v(p.x * 0.2, p.y - 1.36, p.z * 0.95) }), strapProfile(0.042, 0.006), 30), SURF.web, 'chest');
-  for (const [map, y] of [[front, 0.02], [back, 0.06]]) {
-    const p = lay(map, 0.118, y, 0.006), n = lay(map, 0.118, y, 0.02).sub(p).normalize(), f = frameAt(p, v(0, 1, 0), n);
-    b.both(block(f.clone().multiply(place([0, 0, 0.007])), 0.056, 0.034, 0.012, { r: 0.006 }), SURF.steel, 'chest');
-    b.both(join([-0.019, 0.019].map((x) => xf(bolt(0.005, 0.005), f.clone().multiply(place([x, 0, 0.007], [90, 0, 0]))))), SURF.iron, 'chest');
+  // The right one comes down nearer the middle, clear of a stock in the shoulder.
+  for (const [x, turn] of [[0.12, (s) => s], [0.082, mirror]]) {
+  const hp = [lay(back, 0.118, 0.06, 0.006), lay(back, 0.12, 0.13, 0.007), v(0.124, 1.548, -0.142), v(0.126, 1.574, -0.05), v((x + 0.13) / 2, 1.566, 0.05), v(x + 0.004, 1.53, 0.128), lay(front, x + 0.002, 0.13, 0.022), lay(front, x, 0.07, 0.012), lay(front, x - 0.002, 0.02, 0.006)];
+  b.add(turn(sweep(new Path(hp, { up: (p) => v(p.x * 0.2, p.y - 1.36, p.z * 0.95) }), strapProfile(0.042, 0.006), 30)), SURF.web, 'chest');
+  for (const [map, y, at] of [[front, 0.02, x - 0.002], [back, 0.06, 0.118]]) {
+    const p = lay(map, at, y, 0.006), n = lay(map, at, y, 0.02).sub(p).normalize(), f = frameAt(p, v(0, 1, 0), n);
+    b.add(turn(block(f.clone().multiply(place([0, 0, 0.007])), 0.056, 0.034, 0.012, { r: 0.006 })), SURF.steel, 'chest');
+    b.add(turn(join([-0.019, 0.019].map((k) => xf(bolt(0.005, 0.005), f.clone().multiply(place([k, 0, 0.007], [90, 0, 0])))))), SURF.iron, 'chest');
   }
-  const bp0 = lay(front, 0.12, 0.09, 0.02), bn = lay(front, 0.12, 0.09, 0.04).sub(bp0).normalize();
-  b.both(buckle(frameAt(bp0, v(0, 1, 0), bn), 0.05, 0.036), SURF.brass, 'chest');
+  const bp0 = lay(front, x, 0.09, 0.02), bn = lay(front, x, 0.09, 0.04).sub(bp0).normalize();
+  b.add(turn(buckle(frameAt(bp0, v(0, 1, 0), bn), 0.05, 0.036)), SURF.brass, 'chest');
+  }
 }
 // ---------------------------------------------------------------- collar and helmet
 
@@ -210,6 +213,7 @@ function collarAndHelmet(b) {
   const cm = place([0, 1.545, 0], [9, 0, 0], [1.08, 1, 1]);
   b.add(xf(lathe([[0.15, -0.03, 0], [0.2, -0.026], [0.205, -0.012], [0.182, 0.03], [0.168, 0.034], [0.146, 0.026], [0.139, -0.02, 0]], 72, { r: 0.003 }), cm), SURF.brass, 'chest');
   b.add(xf(lathe([[0.194, -0.04, 0], [0.208, -0.036], [0.208, -0.028], [0.194, -0.024, 0]], 64, { r: 0.002 }), cm), SURF.rubber, 'chest');
+  b.add(xf(lathe([[0.196, -0.05, 0], [0.214, -0.056, 0.006], [0.229, -0.048, 0.008], [0.231, -0.034, 0.008], [0.219, -0.024, 0.006], [0.198, -0.026, 0]], 72), cm), SURF.hideDark, 'chest');
   const clamp3 = join(
     block(place([0.197, 0.0, 0], [0, 90, 0]), 0.052, 0.04, 0.012, { r: 0.005 }),
     block(place([0.206, 0.003, 0], [0, 90, 0]), 0.03, 0.052, 0.008, { r: 0.004 }),
@@ -372,10 +376,12 @@ function exchanger(b) {
     b.add(xf(fitting(r + rib, 0.022), frameAt(z.p, z.w.clone().negate())), SURF.brass, ends[1]);
   };
   const chestAt = CUIRASS.map(90, cuT(1.345), { flat: 0.28 }), port = chestAt(0.15, -0.05, 0.004), portN = chestAt(0.15, -0.05, 0.02).sub(port).normalize();
+  const tap = chestAt(-0.078, 0.108, 0.026), tapN = chestAt(-0.078, 0.108, 0.04).sub(tap).normalize();
   run([v(-0.13, 1.545, -0.284), v(-0.142, 1.61, -0.289), v(-0.152, 1.68, -0.254), v(-0.125, 1.725, -0.199), v(-0.085, 1.738, -0.154)], 0.0125, 0.0036, ['chest', 'head'], 'hoseA');
   run([v(0.13, 1.545, -0.284), v(0.15, 1.605, -0.286), v(0.158, 1.66, -0.246), v(0.13, 1.7, -0.194), v(0.085, 1.712, -0.152)], 0.0125, 0.0036, ['chest', 'head'], 'hoseB');
   run([v(-0.165, 1.205, -0.276), v(-0.215, 1.185, -0.249), v(-0.292, 1.19, -0.15), v(-0.302, 1.22, -0.03), v(-0.275, 1.262, 0.09), port.clone().addScaledVector(portN, 0.045), port.clone().addScaledVector(portN, 0.016)], 0.0145, 0.0042, ['chest', 'chest'], 'hoseC');
-  run([v(0.108, 1.676, 0.158), v(0.14, 1.63, 0.202), v(0.135, 1.575, 0.23), v(0.095, 1.52, 0.234), v(0.055, 1.462, 0.227)], 0.009, 0.0026, ['head', 'chest'], 'hoseD');
+  run([v(0.108, 1.676, 0.158), v(0.14, 1.63, 0.202), v(0.135, 1.575, 0.23), v(0.108, 1.512, 0.262), tap.clone().addScaledVector(tapN, 0.04), tap.clone().addScaledVector(tapN, 0.012)], 0.009, 0.0026, ['head', 'chest'], 'hoseD');
+  b.add(xf(lathe([[0.021, -0.01, 0], [0.021, 0.005], [0.015, 0.009], [0.0135, 0.02, 0]], 16), frameAt(tap, tapN)), SURF.brass, 'chest');
   b.add(xf(lathe([[0.024, -0.014, 0], [0.024, 0.01], [0.017, 0.014], [0.017, 0.024, 0]], 18), frameAt(v(-0.15, 1.203, -0.278), v(-1, -0.15, 0.1))), SURF.brass, 'chest');
   b.add(xf(lathe([[0.03, -0.012, 0], [0.03, 0.006], [0.022, 0.012], [0.02, 0.026, 0]], 18), frameAt(port, portN)), SURF.brass, 'chest');
 }
@@ -424,7 +430,7 @@ function pauldrons(b) {
 
   // Right: three sprung lames wrapped round the shoulder like roof slates, the middle one painted. Built on the left
   // arm and mirrored. The cage runs along the arm, from past the joint up toward the neck.
-  const lames = [[-0.13, 0.002, 0.092, 0.044, 'upperArmR'], [-0.068, 0.008, 0.108, 0.045, () => [['pauldronR', 0.5], ['upperArmR', 0.5]]], [-0.006, 0.014, 0.118, 0.044, 'pauldronR']];
+  const lames = [[-0.13, 0.002, 0.092, 0.044, 'lameR'], [-0.068, 0.008, 0.108, 0.045, () => [['pauldronR', 0.5], ['lameR', 0.5]]], [-0.006, 0.014, 0.118, 0.044, 'pauldronR']];
   lames.forEach(([y, h, w, half, skin], k) => {
     const map = SHOULDER_CAGE.map(-6, (y + 0.2) / 0.3, { h }), o = outline([[-w, -half * 0.5], [-w * 0.72, -half], [w * 0.72, -half], [w, -half * 0.5], [w * 0.96, half * 0.7], [w * 0.8, half], [-w * 0.8, half], [-w * 0.96, half * 0.7]], 0.014, 0.014);
     const lip = (x, yy, hh) => map(x, yy, hh + 0.007 * (1 - smooth(-half, -half * 0.35, yy)));
@@ -432,8 +438,6 @@ function pauldrons(b) {
     b.add(mirror(A(plate(lip, o, { t: 0.01, b: 0.0028, loops: 5, back: true, face: [[0.009, 0.0014], [0.013, 0.0014, 1], [0.0155, -0.001]] }))), k === 1 ? SURF.plate : SURF.plateDark, skin, { paint: k === 1 ? paint : null });
     b.add(mirror(A(scatter(lip, [[-w * 0.86, -half * 0.05], [w * 0.86, -half * 0.05], [-w * 0.45, half * 0.4], [w * 0.45, half * 0.4]], rivet(0.006), 0.001))), SURF.steel, skin);
   });
-  // Under the hatch, one plain lame keeps the left arm covered.
-  b.add(A(plate(SHOULDER_CAGE.map(-4, 0.24, { h: 0.002 }), outline([[-0.11, -0.05], [0.11, -0.05], [0.13, 0.05], [-0.13, 0.05]], 0.014, 0.016), { t: 0.008, b: 0.0022, loops: 4, back: true, face: [[0.01, 0], [0.012, -0.0016]] })), SURF.plateDark, 'upperArmL');
 }
 
 // ---------------------------------------------------------------- arms and hands (modelled hanging, then posed)
@@ -561,8 +565,8 @@ const outerThigh = () => THIGH.map(24, thT(0.8), { h: 0.025, flat: 0.15 });
 
 function legs(b) {
   const crease = (th, t) => 0.005 * Math.sin(t * 30 + Math.sin(th * 2) * 1.8) * (0.4 + 0.6 * (1 - smooth(0, 0.5, t))) + 0.0025 * Math.sin(t * 57 + th * 3);
-  b.both(THIGH.mesh(24, 15, { disp: crease }), SURF.quilt, legSkin, UNDER);
-  b.both(SHIN.mesh(24, 14, { disp: (th, t) => 0.003 * Math.sin(t * 40 + Math.sin(th * 2) * 2) }), SURF.quilt, legSkin, UNDER);
+  b.both(THIGH.mesh(24, 15, { disp: crease }), SURF.drill, legSkin, UNDER);
+  b.both(SHIN.mesh(24, 14, { disp: (th, t) => 0.003 * Math.sin(t * 40 + Math.sin(th * 2) * 2) }), SURF.drill, legSkin, UNDER);
   const knee = new Loft([{ t: 0, c: [0.153, 0.455, 0], rx: 0.077, rf: 0.08, rb: 0.085 }, { t: 0.5, c: [0.15, 0.53, 0.008], rx: 0.076, rf: 0.081, rb: 0.08 }, { t: 1, c: [0.147, 0.605, 0.009], rx: 0.083, rf: 0.088, rb: 0.087 }]);
   b.both(bellows(knee, 0, 1, 6, 0.002, 0.014, 22), SURF.rubber, legSkin, UNDER);
 
@@ -686,14 +690,14 @@ function belt(b) {
     const fold = (0.017 * Math.sin(u * 7.4 + 0.6) + 0.006 * Math.sin(u * 15 + t * 3)) * smooth(0.02, 0.6, t);
     return v(0.103 + u * lerp(0.095, 0.08, t), 0.985 - len * t * (1 + 0.16 * u) - 0.014 * u * u * t, -0.176 - 0.03 * t - 0.018 * (1 - u * u) * (1 - t * 0.4) + fold);
   };
-  const us = range(-1, 1, 16), vs = range(0, 1, 8);
+  const us = range(-1, 1, 16), vs = range(0, 1, 11);
   const sheet = (z, o) => grid((t, u) => { const p = tailAt(u, t); return [p.x, p.y, p.z + z, t > 0.99 || Math.abs(u) > 0.99 ? 0.8 : 0]; }, vs, us, o);
   // Two faces so the lining shows when the tails fly up.
   const back = sheet(0, {}), lining = sheet(0.004, { inside: true });
-  const sway = (x, y) => { const f = 1 - smooth(0.86, 0.985, y); return [['hips', 1 - f], ['flapL', f]]; };
+  const sway = (x, y) => { const f = 1 - smooth(0.86, 0.985, y); const k = 1 - smooth(0.815, 0.905, y); return [['hips', 1 - f], ['flapL', f * (1 - k)], ['tailL', f * k]]; };
   b.both(join(back, lining), SURF.canvas, sway, UNDER);
   const hem = range(-1, 1, 16).map((u) => tailAt(u, 0.955).add(v(0, 0, -0.0015)));
-  b.both(sweep(new Path(hem, { up: v(0, 0, -1) }), strapProfile(0.026, 0.004), 20), SURF.hide, 'flapL', UNDER);
+  b.both(sweep(new Path(hem, { up: v(0, 0, -1) }), strapProfile(0.026, 0.004), 20), SURF.hide, 'tailL', UNDER);
 }
 
 // ---------------------------------------------------------------- decals
@@ -768,6 +772,27 @@ export function buildWarden(ctx, { variant = 'voss' } = {}) {
   bones.head.scale.setScalar(0.88);
 
   const us = suit.userData.uniforms, uv = glass.userData.uniforms;
+  // What keeps light off the rest of her: [bone, offset, bone, offset, radius].
+  const o = (x = 0, y = 0, z = 0) => v(x, y, z);
+  const shades = [
+    ['chest', o(0, 0.08, 0), 'hips', o(0, -0.1, 0), 0.18], ['chest', o(0, 0.14, -0.255), 'chest', o(0, -0.1, -0.255), 0.13], ['head', o(0, 0.13, 0.01), 'head', o(0, 0.14, 0.01), 0.13],
+    ...['L', 'R'].flatMap((s) => [
+      [`upperArm${s}`, o(), `lowerArm${s}`, o(), 0.085], [`lowerArm${s}`, o(), `hand${s}`, o(), 0.07],
+      [`upperLeg${s}`, o(0, -0.06, 0), `lowerLeg${s}`, o(), 0.1], [`lowerLeg${s}`, o(), `foot${s}`, o(), 0.08],
+    ]),
+  ];
+  if (shades.length !== SHADES) throw new Error('warden: shade count');
+  const spot = v(), up = v();
+  const shade = (_r, _s, camera) => {
+    const view = camera.matrixWorldInverse;
+    shades.forEach(([a, pa, c, pc, r], i) => {
+      us.uOccA.value[i].set(...spot.copy(pa).applyMatrix4(bones[a].matrixWorld).applyMatrix4(view), r);
+      us.uOccB.value[i].set(...spot.copy(pc).applyMatrix4(bones[c].matrixWorld).applyMatrix4(view), 0);
+    });
+    up.set(0, 1, 0).transformDirection(view); spot.setFromMatrixPosition(root.matrixWorld).applyMatrix4(view);
+    us.uFloor.value.set(up.x, up.y, up.z, -up.dot(spot));
+  };
+  under.onBeforeRender = mesh.onBeforeRender = shade;
   return {
     root, tilt, socket, mounts: cached.mounts, mesh, under, visor, decals, skeleton, bones, rest, variant,
     triangles: [cached.under, cached.armour, cached.visor, cached.decals].reduce((n, g) => n + g.index.count / 3, 0),

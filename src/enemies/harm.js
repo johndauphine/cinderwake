@@ -3,13 +3,14 @@ import * as THREE from 'three';
 import { kick } from './motion/common.js';
 import { react } from './motion/reactions.js';
 import { RAGDOLL, Drum } from './wrecks.js';
+import { FALL } from './motion/creatures.js';
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0), HUMAN = { potter: 1, bellows: 0.75 }; // playback rate of recorded reactions
 const LOOSE = 1, GONE = 2;          // plate states; 0 is attached
 const LINGER = 5.2, SINK = 2.2;     // seconds a wreck lies there cooling, then how long it takes to go under
 const BURIED = { shard: 0.7, potter: 0.8, bellows: 1.7, lantern: 0.9, saint: 3.6 }; // metres
-const GLAZE = /^(pauldron|tassetR|husk|core[FLR]|haunch|capL|cuisseL|greave[LR]|sleeveR)$/;
+const GLAZE = /^(pauldron|tassetR|cheekR|sill|humpR|ridge|core[FLR]|haunch|capL|cuisseL|greave[LR]|sleeveR)$/;
 
 /** Damage multiplier with the shell on, and once the core is bare. */
 const SHELL = { head: 1.5, vent: 2.4, belly: 0.5, back: 0.8, body: 1, tail: 0.6, crucible: 0.25 };
@@ -148,7 +149,7 @@ export function createHarm(ctx, api, ground) {
     }
     // Some shells burst with the core, the rest are carried down on the body and shaken off as large pieces when it lands.
     for (const p of e.plates) {
-      if (p.state) continue;
+      if (p.state || p.part === 'hoop') continue;
       e.pose.damage[p.i] = Math.max(e.pose.damage[p.i], 0.55);
       if (hit.execution || rng() < (e.type === 'shard' ? 0.5 : 0.35)) shed(e, p, hit.dir, hit.execution ? 6 : 3);
     }
@@ -159,7 +160,7 @@ export function createHarm(ctx, api, ground) {
     const c = Math.cos(e.yaw), s = Math.sin(e.yaw), l = Math.hypot(hit.dir.x, hit.dir.z) || 1;
     e.push.x = (hit.dir.x * c - hit.dir.z * s) / l; e.push.z = (hit.dir.x * s + hit.dir.z * c) / l;
     e.landed = false; e.still = false;
-    if (e.type === 'saint') e.begin('fall', 4.2);
+    if (e.type === 'saint') e.begin('fall', FALL.time);
     else if (e.type !== 'lantern') {
       // Legs fold first and the ragdoll takes over on the way down; a hard enough blow skips that.
       _b.copy(hit.dir).setY(hit.dir.y + 0.25).multiplyScalar(push * (e.type === 'bellows' ? 1.6 : 0.8));
@@ -208,14 +209,14 @@ export function createHarm(ctx, api, ground) {
       e.readDoll(dt);
       if (!e.landed && (d.contact > 0.12 || e.deadT > 2)) {
         e.landed = true;
-        for (const p of e.plates) if (!p.state && rng() < 0.6) shed(e, p, null, 1.8);
+        for (const p of e.plates) if (!p.state && (e.type === 'lantern' || rng() < 0.6)) shed(e, p, null, e.type === 'lantern' ? 2.6 : 1.8);
         _a.fromArray(e.pose.wp, 0);
         S.audio.play?.(e.type === 'bellows' ? 'ceramic_shatter_m' : 'ceramic_crack_s', { pos: _a, gain: 0.7 });
         if (e.type === 'bellows') S.render.addShake?.(0.12, 0.3);
       }
     }
     // Settles into the silt slowly at first, then goes under.
-    const t = Math.min(1, (e.deadT - LINGER) / SINK);
+    const t = Math.min(1, (e.deadT - LINGER - (e.type === 'saint' ? FALL.time : 0)) / SINK);
     if (t > 0) {
       if (!e.pose.sink) { _a.fromArray(e.pose.wp, 0); _a.y = ground(_a.x, _a.z) + 0.03; S.vfx.footstep?.(_a, { strength: 1.2 * size[e.type] }); }
       e.pose.sink = t * t * BURIED[e.type] + 1e-4;

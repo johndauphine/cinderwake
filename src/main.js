@@ -40,10 +40,14 @@ const loop = createLoop(ctx, SYSTEMS.map((s) => s[0]));
 ctx.loop = loop;
 const fit = bindResize(ctx);
 await ctx.systems.render.compiled();
-// The first picture builds shadow proxies and uploads textures, so draw it behind the loading screen.
-ctx.systems.render.render(0);
-
 const shot = ctx.params.get('shot');
+// First uses are slow, so they happen behind the loading screen. If one fails the game still starts.
+try {
+  ctx.systems.render.drawAll();
+  // Almost opaque: the browser does not draw what is fully covered.
+  boot.style.opacity = 0.995;
+  if (!shot) await ctx.systems.hud.prepaint?.();
+} catch (e) { console.error('first draw:', e); }
 if (shot) {
   // Staged frames: no menus, fixed time steps, repeatable output.
   boot.remove();

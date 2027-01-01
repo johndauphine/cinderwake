@@ -9,6 +9,7 @@
  * Changes of source fade from the last pose shown, so nothing pops. All rotations are in model space until the end.
  */
 import * as THREE from 'three';
+import { dropOf } from './actions.js';
 import { ANKLE_L, ANKLE_R, B, BONES, HIPS, PARENT, blendFrames, createFrame, mirrorClip, quatAt } from './motion.js';
 import { limbs } from './poses.js';
 import { ARM_MATRIX, FINGERS } from './skeleton.js';
@@ -27,12 +28,13 @@ const BLADE = -0.42;
 /**
  * Where the gun is carried: grip position from the chest joint and [pitch, yaw, roll], in the chest frame with the
  * blade turn removed. + pitch lowers the muzzle, + yaw points it to the character's left. `twist` turns the chest further to
- * the right, which brings the left hand within reach of a gun held out on that side. `aim.p` is where the butt sits.
+ * the right, which brings the left hand within reach of a gun held out on that side. `aim.p` is the shoulder pocket, where
+ * the butt sits: on the chest itself, so it goes back with the shoulder when she turns side-on.
  */
 const CARRY = {
   ready: { p: [-0.37, -0.13, 0.15], e: [0.3, -0.48, 0.1], twist: -0.72 },
   run: { p: [-0.39, -0.08, 0.15], e: [-0.2, -0.55, 0], twist: -0.6 },
-  aim: { p: [-0.185, 0.235, 0.18], e: [0, 0, 0], twist: -0.36 },
+  aim: { p: [-0.205, 0.17, 0.15], e: [0, 0, 0], twist: -0.36 },
   cover: { p: [-0.14, -0.08, 0.27], e: [-0.2, 0.95, 0.15] },
   wall: { p: [-0.15, -0.06, 0.27], e: [-0.36, 0.92, 0.25] },
   tuck: { p: [-0.22, 0.06, 0.27], e: [-0.12, 1.4, 0.1] },
@@ -50,8 +52,8 @@ const PALM = 0.082, SKIN = 0.034, FLESH = 0.025;
  * the left hand's space (palm -X, thumb side +Z, fingers -Y).
  */
 const HOLD = {
-  handguard: { f: [0.88, 0, 0.47], t: [-0.47, 0, 0.88], at: 0.084, thumb: [[-0.48, -0.42, 0.77], [-0.64, -0.26, 0.72], [-0.68, -0.1, 0.73]] },
-  bar: { f: [0.95, 0, 0.3], t: [-0.3, 0, 0.95], at: 0.09, thumb: [[-0.48, -0.42, 0.77], [-0.64, -0.26, 0.72], [-0.68, -0.1, 0.73]] },
+  handguard: { f: [0.94, 0, 0.34], t: [-0.34, 0, 0.94], at: 0.084, thumb: [[-0.7, -0.2, 0.68], [-0.78, -0.55, 0.3], [-0.45, -0.87, 0.2]] },
+  bar: { f: [0.95, 0, 0.3], t: [-0.3, 0, 0.95], at: 0.09, thumb: [[-0.7, -0.2, 0.68], [-0.78, -0.55, 0.3], [-0.45, -0.87, 0.2]] },
   vertical: { f: [0, 0, 1], t: [-1, 0, 0], at: 0.09, thumb: [[-0.62, -0.5, 0.6], [-0.78, -0.6, 0.18], [-0.5, -0.86, -0.08]] },
   pull: { f: [-1, 0, 0], t: [0, 0, -1], at: 0.098, thumb: [[-0.66, -0.55, 0.5], [-0.66, -0.75, 0.05], [-0.3, -0.94, -0.16]] },
   pistol: { thumb: [[-0.66, -0.5, 0.56], [-0.72, -0.68, 0.12], [-0.42, -0.9, -0.08]] },
@@ -86,6 +88,10 @@ export function createAnimator(ctx, rig, clips) {
     dip: new Spring(2.6, 0.62), leanF: new Spring(1.8, 0.8), leanS: new Spring(1.8, 0.8), kick: new Spring(7.5, 0.6), rise: new Spring(6, 0.55), side: new Spring(6, 0.55),
     hitP: new Spring(3.2, 0.5), hitY: new Spring(3.2, 0.5), hitR: new Spring(3.2, 0.5), swayX: new Spring(2.2, 0.55), swayY: new Spring(2.2, 0.55), headY: new Spring(3.4, 0.7), headP: new Spring(3.4, 0.7),
   };
+  /** Into and out of low cover, as captured: a drop curve and the trunk's fold. Without the clips she eases down. */
+  const moves = clips.coverIn && clips.coverOut ? { down: dropOf(clips.coverIn), up: dropOf(clips.coverOut) } : null;
+  let drop = null, behind = false, bow = 0;
+  const dropFrame = createFrame();
   const feet = { L: createFoot('L', ANKLE_L), R: createFoot('R', ANKLE_R) };
   const gun = { pos: new V(), quat: new Q() }, lastVel = new V(), acc = new V();
   let swap = null, throwing = null, lastAim = [0, 0], breath = 0, effort = 0, pant = 0;
@@ -215,7 +221,8 @@ export function createAnimator(ctx, rig, clips) {
 
   // ---------------------------------------------------------------- 3. feet
 
-  function plant(f, dt, s, speed, free) {
+  /** `landed`: the boot is coming to rest under a moving body, and stays where it first touches. */
+  function plant(f, dt, s, speed, free, landed = false) {
     const o = f.slot, c = Math.cos(s.facing), n = Math.sin(s.facing);
     f.pole.copy(Z).applyQuaternion(get(F, `upperLeg${f.side}`, q));
     get(F, `foot${f.side}`, f.quat);
@@ -229,7 +236,7 @@ export function createAnimator(ctx, rig, clips) {
     if (first) { f.lock.copy(f.want); f.lockYaw = yaw; f.off.set(0, 0, 0); f.offYaw = 0; }
 
     // In stance the clip carries the foot backward exactly as fast as the body moves on, so it stands still.
-    const slow = drift < 0.3 + speed * (f.down ? 0.55 : 0.32), down = !free && height < 0.1 && (speed < 0.15 || slow);
+    const slow = drift < 0.3 + speed * (f.down ? 0.55 : 0.32), down = !free && height < 0.1 && (speed < 0.15 || slow || landed);
     if (down && !f.down) {
       f.lock.copy(f.want).add(f.off); f.lockYaw = yaw + f.offYaw;
       if (speed > 0.4 && !first) s.onStep?.(f.lock, clamp(speed / 5, 0.35, 1));
@@ -261,6 +268,41 @@ export function createAnimator(ctx, rig, clips) {
     f.quat.premultiply(q); f.pole.applyQuaternion(q);
     get(F, `toe${f.side}`, M[B[`toe${f.side}`]]).premultiply(q);
     return g;
+  }
+
+  /** How far she is past the near face of the wall she is vaulting. */
+  const beyond = ({ pos, over: { face, dir } }) => (pos.x - face.x) * dir.x + (pos.z - face.z) * dir.z;
+  /**
+   * Over the wall she is really crossing, whatever its depth: legs swung out to the right and drawn up, each boot kept
+   * short of the near face until it is high enough and past the far one before it comes down. s.over: see mover.js.
+   */
+  function overWall(s) {
+    const { face, depth, top } = s.over, gone = beyond(s), need = face.y + top - s.pos.y + 0.2;
+    for (const [f, side, late] of [[feet.R, -0.4, 0], [feet.L, -0.18, 0.09]]) {
+      const u = gone - late, up = smooth(-0.42, -0.06, u) * (1 - smooth(depth - 0.1, depth + 0.34, u));
+      f.at.x = mix(f.at.x, side, up * 0.8);
+      f.at.y = Math.max(f.at.y, mix(0.1, need, up));
+      const free = smooth(need - 0.16, need, f.at.y), z = gone < depth / 2 ? Math.min(f.at.z, -0.27 - gone) : Math.max(f.at.z, depth + 0.16 - gone);
+      f.at.z = mix(z, f.at.z, free);
+      // Knees up, not forward into the wall.
+      f.pole.y += 1.4 * smooth(-0.5, -0.2, u) * (1 - smooth(depth - 0.1, depth + 0.34, u));
+    }
+  }
+
+  /**
+   * The strike was captured on the spot and the game carries her forward into it. The left foot steps through with the
+   * lunge; the right stays where it stood, heel up, and is brought after her as she recovers.
+   */
+  function stepThrough(s) {
+    const c = Math.cos(s.facing), n = Math.sin(s.facing), t = action.t;
+    for (const [f, a, b] of [[feet.L, 0.14, 0.4], [feet.R, 0.56, 0.84]]) {
+      const from = (action.stood ??= {})[f.side] ??= new V(s.pos.x + f.at.x * c + f.at.z * n, 0, s.pos.z - f.at.x * n + f.at.z * c), k = smooth(a, b, t);
+      const dx = from.x - s.pos.x, dz = from.z - s.pos.z;
+      v.set(dx * c - dz * n - f.at.x, 0, dx * n + dz * c - f.at.z).clampLength(0, 0.62).multiplyScalar(1 - k);
+      f.at.add(v); f.at.y += 0.08 * Math.sin(Math.PI * k);
+      const heel = clamp01(v.length() / 0.5) * smooth(0.2, 0.4, t) * (f.side === 'R' ? 1 : 0);
+      if (heel > 0) { f.quat.multiply(q.setFromAxisAngle(X, 0.7 * heel)); f.at.y += 0.07 * heel; }
+    }
   }
 
   // ---------------------------------------------------------------- 5. weapon and hands
@@ -332,6 +374,7 @@ export function createAnimator(ctx, rig, clips) {
     shoulder.L.copy(O.L.arm).applyQuaternion(M[i]).add(joint);
   }
 
+  const LOB = { along: off('lowerArmL', 'handL').normalize(), palm: new V(-1, 0, 0).applyQuaternion(new Q().setFromRotationMatrix(ARM_MATRIX)) };
   const CURL = { index: [0.55, 0.75, 0.45], middle: [0.95, 1.15, 0.7], ring: [1.0, 1.2, 0.75], pinky: [1.05, 1.2, 0.75] };
   const LOOSE = { index: 0.52, middle: 0.64, ring: 0.74, pinky: 0.8 }, REST = [0.2, 0.42, 0.26];
   /** Thumb bones per hold, as rotations from rest. Built in the left hand's space and mirrored for the right. */
@@ -341,14 +384,32 @@ export function createAnimator(ctx, rig, clips) {
     const local = turns.map((t, i) => { const l = i ? turns[i - 1].clone().invert().multiply(t) : t.clone(); return l.premultiply(armTurn).multiply(q.copy(armTurn).invert()); });
     THUMB[name] = { L: local, R: local.map((l) => new Q(l.x, -l.y, -l.z, l.w)) };
   }
+  /** Trigger finger: two straight lengths, the second with a fixed crook in it, bent to put the pad on a point in the hand's space. */
+  const TRIG = { root: off('handR', 'indexR1'), dir: off('indexR1', 'indexR2').normalize(), l1: off('indexR1', 'indexR2').length(), crook: 0.5, q: [new Q(), new Q(), new Q()] };
+  {
+    const b = off('indexR2', 'indexR3').length(), c = FINGERS.index.len[2] - 0.006;
+    TRIG.l2 = Math.hypot(b + c * Math.cos(TRIG.crook), c * Math.sin(TRIG.crook)); TRIG.skew = Math.atan2(c * Math.sin(TRIG.crook), b + c * Math.cos(TRIG.crook));
+    TRIG.side = new V().crossVectors(Z, TRIG.dir);
+  }
+  function aimFinger(point) {
+    const { root, dir, side, l1, l2, skew, crook } = TRIG, d = v.copy(point).sub(root), flat = Math.hypot(d.x, d.y), far = clamp(d.length(), 0.03, (l1 + l2) * 0.985);
+    const a = Math.acos(clamp((l1 * l1 + far * far - l2 * l2) / (2 * l1 * far), -1, 1)), c = Math.acos(clamp((l1 * l1 + l2 * l2 - far * far) / (2 * l1 * l2), -1, 1));
+    const bend = clamp(Math.atan2(d.dot(side), d.dot(dir)) - a, -0.35, 1.5);
+    axis.set(d.y, -d.x, 0).normalize();
+    TRIG.q[0].setFromAxisAngle(axis, clamp(Math.atan2(d.z, flat), -0.5, 0.5)).multiply(q.setFromAxisAngle(Z, bend));
+    TRIG.q[1].setFromAxisAngle(Z, clamp(Math.PI - c - skew, 0, 1.9));
+    TRIG.q[2].setFromAxisAngle(Z, crook);
+  }
   /** kind: an entry of HOLD. `radius` sets how far the fingers close; the pads stop at its surface. */
-  function fingers(side, kind, radius, trigger, dt) {
+  function fingers(side, kind, radius, trigger, dt, hook = 0) {
     const s = side === 'L' ? -1 : 1, k = first ? 1 : ease(18, dt), shut = [1.44 - 20 * radius, 1.72 - 21 * radius, 1.02 - 10 * radius];
     for (const f in CURL) for (let i = 0; i < 3; i++) {
       // An empty hand closes to a loose fist, tighter toward the little finger; the trigger finger lies along the guard.
       const a = kind === 'loose' ? LOOSE[f] * CURL.middle[i] : kind === 'pistol' ? (f === 'index' ? mix(REST[i], CURL.index[i], trigger) : CURL[f][i]) : shut[i] * (f === 'index' ? 0.95 : f === 'pinky' ? 1.06 : 1);
       const b = bones[`${f}${side}${i + 1}`];
-      b.quaternion.slerp(q.setFromAxisAngle(Z, s * a), f === 'index' && kind === 'pistol' ? 1 : k);
+      q.setFromAxisAngle(Z, s * a);
+      if (hook > 0 && f === 'index') q.slerp(TRIG.q[i], hook);
+      b.quaternion.slerp(q, f === 'index' && kind === 'pistol' ? 1 : k);
     }
     for (let i = 0; i < 3; i++) bones[`thumb${side}${i + 1}`].quaternion.slerp(THUMB[kind][side][i], k);
   }
@@ -358,20 +419,70 @@ export function createAnimator(ctx, rig, clips) {
   const loose = Object.entries({
     hoseA: [[0, 0.02, -0.16], 3.4, 0.34, 0.25], hoseB: [[0, 0.02, -0.16], 3.1, 0.34, 0.25], hoseC: [[0, -0.16, 0], 3, 0.3, 0.3], hoseD: [[0, -0.12, 0.03], 3.6, 0.34, 0.25],
     pouchL: [[0, -0.14, 0], 3.6, 0.3, 0.3], pouchR: [[0, -0.14, 0], 3.4, 0.3, 0.3], pouchSide: [[0, -0.14, 0], 3.2, 0.3, 0.3], flask: [[0, -0.14, 0], 3, 0.26, 0.4],
-    flapL: [[0, -0.2, 0], 2.4, 0.34, 0.6], flapR: [[0, -0.2, 0], 2.5, 0.34, 0.6], fauldL: [[0, -0.2, 0], 3, 0.4, 0.4], fauldR: [[0, -0.2, 0], 3.1, 0.4, 0.4], apron: [[0, -0.18, 0], 2.7, 0.34, 0.5],
+    fauldL: [[0, -0.2, 0], 3, 0.4, 0.4], fauldR: [[0, -0.2, 0], 3.1, 0.4, 0.4], apron: [[0, -0.18, 0], 2.7, 0.34, 0.5],
     pauldronL: [[0.14, 0, 0], 5, 0.42, 0.16], pauldronR: [[-0.14, 0, 0], 5.3, 0.42, 0.16],
   }).map(([name, [tip, freq, damp, max]]) => ({ bone: bones[name], tip: new V(...tip), dir: new V(...tip).normalize(), s: new Spring3(freq, damp), max, name, lead: new Q() }));
 
-  const hang = { arm: off('chest', 'upperArmL'), hatch: off('chest', 'pauldronL') };
+  const hang = { arm: off('chest', 'upperArmL'), hatch: off('chest', 'pauldronL'), lame: off('upperArmR', 'pauldronR'), down: off('upperArmR', 'lowerArmR').normalize() };
+
+  /**
+   * Coat tails: two hinged lengths each, hung by weight in the world. They trail her, lie against the backs of her legs
+   * and come to rest on the floor.
+   */
+  const tails = ['L', 'R'].map((s) => {
+    const a = off(`flap${s}`, `tail${s}`), b = new V(a.x * 0.2, -0.127, -0.006);
+    return { flap: bones[`flap${s}`], tail: bones[`tail${s}`], a, b, la: a.length(), lb: b.length(), root: new V(), p: [new V(), new V()], u: [new V(), new V()] };
+  });
+  const LEGS = ['L', 'R'].flatMap((s) => [[`upperLeg${s}`, `lowerLeg${s}`, 0.135], [`lowerLeg${s}`, `foot${s}`, 0.11]]).map(([a, b, r]) => ({ a: bones[a], b: bones[b], r, from: new V(), to: new V() }));
+  const hipsQ = new Q(), drag = new V(), rootAt = new V(), goalA = new V(), goalB = new V(), was = new V();
+  function clear(p, floor) {
+    for (const l of LEGS) {
+      v.copy(l.to).sub(l.from);
+      v2.copy(l.from).addScaledVector(v, clamp01(v3.copy(p).sub(l.from).dot(v) / Math.max(1e-6, v.lengthSq())));
+      const d = v3.copy(p).sub(v2).length();
+      if (d < l.r) p.addScaledVector(d > 1e-4 ? v3.divideScalar(d) : v3.copy(Z).applyQuaternion(hipsQ).negate(), l.r - d);
+    }
+    if (p.y < floor + 0.012) p.y = floor + 0.012;
+  }
+  function hangTails(dt, floor) {
+    hipsQ.setFromRotationMatrix(bones.hips.matrixWorld);
+    for (const l of LEGS) { l.from.setFromMatrixPosition(l.a.matrixWorld); l.to.setFromMatrixPosition(l.b.matrixWorld); }
+    for (const t of tails) {
+      rootAt.setFromMatrixPosition(t.flap.matrixWorld);
+      goalA.copy(t.a).applyQuaternion(hipsQ); goalB.copy(t.b).applyQuaternion(hipsQ);
+      if (first || rootAt.distanceToSquared(t.root) > 1) { t.p[0].copy(rootAt).add(goalA); t.p[1].copy(t.p[0]).add(goalB); t.u[0].set(0, 0, 0); t.u[1].set(0, 0, 0); t.root.copy(rootAt); }
+      const n = Math.min(5, Math.ceil(dt * 120)), h = n ? dt / n : 0;
+      drag.copy(rootAt).sub(t.root).divideScalar(Math.max(dt, 1e-3));
+      for (let i = 1; i <= n; i++) {
+        o3.copy(t.root).addScaledVector(drag, h * i);
+        for (let k = 0; k < 2; k++) {
+          const p = t.p[k], u = t.u[k], up = k ? t.p[0] : o3, len = k ? t.lb : t.la;
+          was.copy(p);
+          // Weight, a little stiffness at the seam, the air, and the cloth's own damping against her.
+          u.y -= 9.8 * h; u.addScaledVector(v.copy(up).add(k ? goalB : goalA).sub(p), (k ? 9 : 22) * h);
+          u.multiplyScalar(1 - 0.9 * h).addScaledVector(v.copy(drag).sub(u), 5 * h);
+          p.addScaledVector(u, h);
+          for (let j = 0; j < 2; j++) { clear(p, floor); p.sub(up).setLength(len).add(up); }
+          u.copy(p).sub(was).divideScalar(h).clampLength(0, 14);
+        }
+      }
+      t.root.copy(rootAt);
+      q.setFromUnitVectors(v.copy(goalA).normalize(), v2.copy(t.p[0]).sub(rootAt).normalize()).multiply(hipsQ);
+      t.flap.quaternion.copy(hipsQ).invert().multiply(q);
+      q2.setFromUnitVectors(v.copy(t.b).applyQuaternion(q).normalize(), v2.copy(t.p[1]).sub(t.p[0]).normalize()).multiply(q);
+      t.tail.quaternion.copy(q).invert().multiply(q2);
+    }
+  }
+  const o3 = new V();
   function settle(dt) {
     for (const l of loose) {
-      const parent = l.bone.parent, thigh = /^(flap|fauld)(.)/.exec(l.name);
+      const parent = l.bone.parent, thigh = /^fauld(.)/.exec(l.name);
       l.lead.identity();
       // Skirts are pushed by the legs under them; pauldrons ride up with the arm.
       if (thigh) {
-        v.set(0, -1, 0).applyQuaternion(q.copy(M[B.hips]).invert().multiply(M[B[`upperLeg${thigh[2]}`]]));
+        v.set(0, -1, 0).applyQuaternion(q.copy(M[B.hips]).invert().multiply(M[B[`upperLeg${thigh[1]}`]]));
         const swing = Math.atan2(v.z, -v.y), out = Math.atan2(v.x, -v.y);
-        if (thigh[1] === 'flap') l.lead.setFromAxisAngle(X, Math.max(0, -swing) * 0.85 + 0.75 * w.low); else euler(l.lead, -swing * 0.35, 0, thigh[2] === 'L' ? Math.max(0, out) : Math.min(0, out));
+        euler(l.lead, -swing * 0.35, 0, thigh[1] === 'L' ? Math.max(0, out) : Math.min(0, out));
       } else if (l.name === 'apron') {
         let most = 0;
         for (const s of ['L', 'R']) { v.set(0, -1, 0).applyQuaternion(q.copy(M[B.hips]).invert().multiply(M[B[`upperLeg${s}`]])); most = Math.max(most, Math.atan2(v.z, -v.y)); }
@@ -379,11 +490,15 @@ export function createAnimator(ctx, rig, clips) {
       } else if (l.name.startsWith('pauldron')) {
         const s = l.name.slice(-1);
         q.copy(M[B.chest]).invert().multiply(M[B[`upperArm${s}`]]);
-        l.lead.slerp(q, 0.2);
         // The hatch is strapped to the arm, so it goes along when that shoulder reaches forward.
-        if (s === 'L') l.bone.position.copy(shoulder.L).sub(P[2]).applyQuaternion(q2.copy(M[B.chest]).invert()).sub(hang.arm).add(hang.hatch);
-        // A gun at the shoulder shoves the right-hand lames down and back, clear of the receiver.
-        if (s === 'R') { l.lead.multiply(euler(q, 0, -0.35 * w.aim, 0.5 * w.aim)); l.bone.scale.setScalar(1 - 0.2 * w.aim); }
+        v2.copy(shoulder[s]).sub(P[2]).applyQuaternion(q2.copy(M[B.chest]).invert());
+        if (s === 'L') { l.lead.slerp(q, 0.2); l.bone.position.copy(v2).sub(hang.arm).add(hang.hatch); } else {
+          // The lames follow where the arm points but not how it turns, so they stay on the outside of the shoulder.
+          q.setFromUnitVectors(hang.down, v3.copy(hang.down).applyQuaternion(q));
+          bones.lameR.position.copy(v2); bones.lameR.quaternion.identity().slerp(q, 0.8);
+          l.lead.slerp(q, 0.4);
+          l.bone.position.copy(hang.lame).applyQuaternion(l.lead).add(v2);
+        }
       }
       v.copy(l.tip).applyQuaternion(l.lead).add(l.bone.position).applyMatrix4(parent.matrixWorld);
       if (first || l.s.x.distanceToSquared(v) > 4) l.s.set(v);
@@ -406,9 +521,19 @@ export function createAnimator(ctx, rig, clips) {
   function update(dt, s) {
     time += dt;
     const to = (key, goal, rate) => { w[key] += (goal - w[key]) * ease(rate, dt); return w[key]; };
-    to('low', s.low, 11); to('run', s.run ? 1 : 0, 7); to('aim', s.aim ? 1 : s.firing ? 0.92 : 0, s.aim || s.firing ? 16 : 7);
+    const low = !!s.cover && !s.cover.high;
+    if (moves && low !== behind && !first && !s.aim && !s.blind && !action) drop = { move: low ? moves.down : moves.up, down: low, t: 0, from: w.low };
+    behind = low;
+    if (drop && (s.aim || s.blind || action || drop.down !== s.low > 0.5)) drop = null;
+    if (drop) {
+      drop.t = Math.min(1, drop.t + dt / 0.34);
+      const at = drop.move.sample(drop.t, dropFrame);
+      w.low = drop.down ? mix(drop.from, 1, at.low) : drop.from * at.low;
+      bow = at.bow;
+    } else to('low', s.low, 11);
+    to('run', s.run ? 1 : 0, 7); to('aim', s.aim ? 1 : s.firing ? 0.97 : 0, s.aim || s.firing ? 28 : 7);
     to('brace', s.cover && !s.cover.high && s.low > 0.5 && !s.aim && !s.blind ? 1 : 0, 9);
-    to('cover', s.cover && !s.aim && !s.blind ? 1 : 0, 10); to('blind', s.blind ? 1 : 0, 15);
+    to('cover', s.cover && !s.aim && !s.blind ? 1 : 0, 10); to('blind', s.blind ? 1 : 0, s.blind ? 26 : 15);
     // The hand gets to the bar in a seventh of a second and is back in a tenth, so a tap reads and the next shot is not
     // kept waiting. The gun follows more slowly on the way up: a tap barely moves it, a long hold brings it to her chest.
     if (!!s.vent !== venting) { venting = !!s.vent; spring.kick.kick(venting ? 0.5 : -0.35); spring.side.kick(venting ? 0.5 : -0.3); }
@@ -419,6 +544,15 @@ export function createAnimator(ctx, rig, clips) {
     if (action) {
       action.t += dt / action.dur;
       if (action.t >= 1 && !action.hold && !action.loop) stop();
+    }
+    bow = drop ? bow : 0;
+    if (drop) {
+      // The trunk follows the capture throughout, the legs as soon as she has stopped sliding.
+      const k = 0.85 * Math.sin(Math.PI * drop.t), legs = k * (1 - smooth(1, 4, speed));
+      blendFrames(F, F, dropFrame, legs);
+      for (const b of ['hips', 'spine', 'chest']) get(F, b, q).slerp(get(dropFrame, b, q2), (k - legs) / (1 - legs)).toArray(F, quatAt(B[b]));
+      bow *= 0.6 * k;
+      if (drop.t >= 1) drop = null;
     }
     if (action) { action.clip.sample(mix(action.start, action.end, action.loop ? action.t : Math.min(1, action.t)), A); F.set(A); }
     const full = !!action;
@@ -446,12 +580,17 @@ export function createAnimator(ctx, rig, clips) {
       get(F, 'hips', q2).premultiply(euler(q, mix(-0.06, 0.16, go) * sink, mix(0.3, -0.26, go) * sink, 0)).toArray(F, quatAt(B.hips));
     }
     // Feet, then the pelvis over them.
-    const gl = plant(feet.L, dt, s, speed, full || !s.grounded), gr = plant(feet.R, dt, s, speed, full || !s.grounded);
+    const landed = action?.name === 'vault' && !!s.over && beyond(s) > s.over.depth + 0.3, free = (full && !landed) || !s.grounded;
+    // She pushes off the left boot, which stands until the leg is straight.
+    const push = action?.name === 'vault' && action.t < 0.14;
+    const gl = plant(feet.L, dt, s, speed, free && !push, landed || push), gr = plant(feet.R, dt, s, speed, free, landed);
+    if (action?.name === 'melee') stepThrough(s);
+    if (action?.name === 'vault' && s.over) overWall(s);
     groundDrop += (Math.min(0, gl, gr) - groundDrop) * ease(10, dt);
     const calm = 1 - actionW, hips = P[0].set(F[0], F[1] + groundDrop + spring.dip.x * calm, F[2]);
     hips.x += (s.lean || 0) * 0.1 * calm;
     get(F, 'hips', M[B.hips]).premultiply(euler(q, (spring.leanF.x * 0.5 + 0.27 * w.run) * calm, 0, spring.leanS.x * 0.6 * calm));
-    if (!full) for (const f of [feet.L, feet.R]) {
+    if (!full || action.name === 'melee') for (const f of [feet.L, feet.R]) {
       v.copy(O[f.side].hip).applyQuaternion(M[B.hips]).add(hips);
       const max = (limb[`leg${f.side}`].a + limb[`leg${f.side}`].b) * 0.992, flat = Math.min(max * 0.98, Math.hypot(v.x - f.at.x, v.z - f.at.z)), over = v.y - f.at.y - Math.sqrt(max * max - flat * flat);
       if (over > 0) hips.y -= Math.min(over, 0.22);
@@ -486,7 +625,7 @@ export function createAnimator(ctx, rig, clips) {
     pant += dt * mix(1.7, 4.6, effort);
     breath = -Math.sin(pant) * mix(0.012, 0.034, effort) * (1 - 0.65 * w.aim);
     turned = BLADE * (1 - 0.35 * w.run) + twist; turned *= steer;
-    euler(q, -pitch * mix(0.25, 0.62, w.aim) + 0.09 + 0.6 * w.run + crouchLean + breath, aimYaw * 0.88 + BLADE * (1 - 0.35 * w.run) + twist, (s.lean || 0) * -0.16);
+    euler(q, -pitch * mix(0.25, 0.62, w.aim) + 0.09 + 0.6 * w.run + crouchLean + bow + breath, aimYaw * 0.88 + BLADE * (1 - 0.35 * w.run) + twist, (s.lean || 0) * -0.16);
     chest.slerp(q, steer);
     if (throwing) {
       // Trunk and hips drive the throw; the legs keep doing what they were doing.
@@ -522,7 +661,8 @@ export function createAnimator(ctx, rig, clips) {
       const i = B[`clavicle${side}`], sg = side === 'L' ? 1 : -1;
       get(F, `clavicle${side}`, M[i]).slerp(chest, calm);
       // Both shoulders come forward and up around a shouldered gun.
-      M[i].multiply(euler(q, 0, -sg * 0.16 * Math.max(w.aim, 0.4) * calm, sg * 0.1 * w.aim * calm));
+      // The right one further, wrapped round the butt, which also keeps a bend in that elbow.
+      M[i].multiply(euler(q, 0, -sg * mix(0.064, side === 'R' ? 0.36 : 0.16, w.aim) * calm, sg * (side === 'R' ? 0.16 : 0.1) * w.aim * calm));
       shoulder[side].copy(O[side].arm).applyQuaternion(M[i]).add(v.copy(O[side].clav).applyQuaternion(chest)).add(P[2]);
     }
 
@@ -535,7 +675,11 @@ export function createAnimator(ctx, rig, clips) {
   /** The gun's own holding nodes (see src/weapons/arsenal.js), looked up once. Any of them may be missing. */
   function nodes(weapon) {
     if (!weapon) return NONE;
-    if (!found.has(weapon)) found.set(weapon, Object.fromEntries(['butt', 'cheek', 'support', 'ventGrip'].map((n) => [n, weapon.getObjectByName(n) || null])));
+    if (!found.has(weapon)) {
+      const on = Object.fromEntries(['butt', 'cheek', 'support', 'ventGrip'].map((n) => [n, weapon.getObjectByName(n) || null])), t = weapon.userData.parts?.trigger;
+      if (t) { weapon.updateMatrixWorld(true); on.trigger = weapon.worldToLocal(t.getWorldPosition(new V())); }
+      found.set(weapon, on);
+    }
     return found.get(weapon);
   }
   const frameQ = new Q(), levelQ = new Q(), aimQ = new Q(), pivot = new V(), tmpQ = new Q(), tmpP = new V();
@@ -552,8 +696,9 @@ export function createAnimator(ctx, rig, clips) {
       gun.pos.lerp(tmpP, weight); gun.quat.slerp(tmpQ, weight);
     };
     pose('ready', 1); pose('crouch', w.low * w.hip); pose('run', w.run); pose(s.cover?.high ? 'wall' : 'cover', w.cover);
-    const carry = action?.carry;
-    to3('tuck', carry && carry !== 'hold' ? 1 : 0, 14, dt);
+    // Coming down off a vault she is already bringing the gun back up; a wanted shot hurries it.
+    const landing = action?.name === 'vault' && action.t > 0.66, carry = action?.carry;
+    to3('tuck', carry && carry !== 'hold' && !landing ? 1 : 0, landing || !(carry || s.aim || s.firing) ? 11 : carry ? 14 : 30, dt);
     pose(carry === 'low' || carry === 'drop' ? 'low' : 'tuck', w.tuck);
     if (throwing) pose('low', throwing.w * 0.85);
 
@@ -561,9 +706,9 @@ export function createAnimator(ctx, rig, clips) {
     const steady = Math.max(w.aim * (1 - w.tuck), w.blind);
     if (steady > 0.001) {
       euler(aimQ, -pitch, aimYaw, 0);
-      // The pocket is just inside the right shoulder joint, on the front of the plate. The butt sits there for every gun.
+      // The pocket lies between the edge of the breastplate and the shoulder joint. The butt sits there for every gun.
       const b = on.butt?.position || NO_BUTT;
-      pivot.copy(CARRY.aim.p).applyQuaternion(frameQ).add(P[2]);
+      pivot.copy(CARRY.aim.p).applyQuaternion(chest).add(P[2]);
       tmpP.set(0, -b.y, -b.z).applyQuaternion(aimQ).add(pivot);
       if (w.blind > 0.001) {
         // Over the top of low cover, or round the side of high cover, with the head kept down.
@@ -591,7 +736,9 @@ export function createAnimator(ctx, rig, clips) {
       gun.pos.lerp(tmpP.set(mix(-0.31, -0.16, w.cover), mix(-0.05, 0.17, w.aim) - 0.06 * w.cover, 0.3).applyQuaternion(frameQ).add(P[2]), w.vent * 0.85);
       gun.pos.y += Math.sin(time * 71) * 0.0026 * shake * w.vent; gun.pos.x += Math.sin(time * 53) * 0.0018 * shake * w.vent;
     }
-    let left = action && !action.left ? 0 : 1;
+    // Off the coping the left hand goes straight back to the gun, gathering speed as it goes.
+    const regain = action?.name === 'vault' ? 30 * (action.t - 0.5) : 9;
+    let left = action && !action.left && regain <= 0 ? 0 : 1;
     if (action?.name === 'melee') {
       // Drawn back to the hip, driven home behind the wedge, wrenched, recovered.
       const t = action.t, pull = smooth(0, 0.2, t) * (1 - smooth(0.24, 0.38, t)), drive = smooth(0.24, 0.38, t) * (1 - smooth(0.56, 0.9, t)), wrench = smooth(0.4, 0.5, t) * (1 - smooth(0.56, 0.8, t)), k = Math.max(pull, drive);
@@ -614,12 +761,12 @@ export function createAnimator(ctx, rig, clips) {
       // Cheek weld: with the stock fixed in the shoulder, the head comes over until the jaw is on the comb.
       v.copy(on.cheek.position); v.x += 0.022; v.applyQuaternion(gun.quat).add(gun.pos).sub(P[2]).sub(v2.copy(O.head).applyQuaternion(chest));
       v.applyQuaternion(q.copy(M[B.head]).invert());
-      const lean = clamp(Math.atan2(-v.x, Math.max(0.05, v.y)) - Math.atan2(0.094, Math.max(0.05, v.y)), -0.1, 0.3);
+      const lean = clamp(Math.atan2(-v.x, Math.max(0.05, v.y)) - Math.atan2(0.094, Math.max(0.05, v.y)), -0.1, 0.44);
       M[B.head].multiply(q.setFromAxisAngle(Z, lean * w.aim * (1 - w.vent)));
     }
 
     if (throwing) left = 0;
-    to3('left', left, left ? 9 : 16, dt);
+    to3('left', left, left ? Math.min(9, regain) : 16, dt);
 
     // Let go: it falls beside her, lies on its side and stays there.
     const lost = carry === 'drop' ? smooth(0.1, 0.38, action.t) : 0;
@@ -649,23 +796,47 @@ export function createAnimator(ctx, rig, clips) {
       grips.L.lerp(v3, reach); handQ.L.slerp(tmpQ, reach); wrist.L.lerp(tmpP, reach);
       if (reach > 0.75) { leftKind = 'pull'; leftRadius = on.ventGrip.userData.radius; }
     }
-    arm('R', armed, true); protract(w.left * armed); arm('L', w.left * armed, true);
+    let leftArm = w.left * armed;
     if (action?.name === 'vault' && s.plant) {
       // The left palm lands on the coping and stays put in the world while the body goes over it.
-      const k = smooth(0.03, 0.13, action.t) * (1 - smooth(0.55, 0.66, action.t));
+      const past = s.over ? beyond(s) : 0;
+      const k = smooth(0, 0.17, action.t) * (1 - smooth(0.46, 0.66, action.t)) * (1 - smooth(0.2, 0.62, past));
       v.copy(s.plant).sub(s.pos).applyAxisAngle(Y, -s.facing); v.y += 0.03;
-      hand('L', unit.identity(), v2.set(0.25, -0.1, 0.95), v3.set(-0.95, 0, 0.25), v, handQ.L, wrist.L);
-      grips.L.copy(v);
-      arm('L', k, true);
+      if (k > 0.001) {
+        tmpP.copy(v);
+        // The fingers turn outward as she passes over the hand, so the wrist is never bent back on itself.
+        const out = mix(0.26, 1.7, smooth(-0.15, 0.4, past));
+        hand('L', unit.identity(), v2.set(Math.sin(out), -0.1, Math.cos(out)), v3.set(-Math.cos(out), 0, Math.sin(out)), tmpP, tmpQ, v);
+        // One solve for both jobs: between the coping and the gun the hand is somewhere between the two.
+        leftArm = Math.max(leftArm, k);
+        const share = k / (k + w.left * armed * (1 - k));
+        grips.L.lerp(tmpP, share); handQ.L.slerp(tmpQ, share); wrist.L.lerp(v, share);
+      }
     }
+    arm('R', armed, true); protract(w.left * armed); arm('L', leftArm, true);
     if (throwing) {
       // The captured arm, carried by the trunk: turned with the aim and hung from where her shoulder is now.
       q3.setFromAxisAngle(Y, aimYaw);
       for (const b of ['clavicleL', 'upperArmL', 'lowerArmL', 'handL']) M[B[b]].slerp(get(T2, b, tmpQ).premultiply(q3), throwing.w);
+      // Until she lets go the palm is turned up and the flask stands on it. The forearm takes half of the turn.
+      const up = throwing.w * (throwing.release === null ? 1 : 1 - smooth(0, 0.08, throwing.release));
+      if (up > 0.001) {
+        axis.copy(LOB.along).applyQuaternion(M[B.handL]); v.copy(LOB.palm).applyQuaternion(M[B.handL]);
+        v2.copy(Y).addScaledVector(axis, -axis.y);
+        let a = Math.atan2(v3.crossVectors(v, v2).dot(axis), v.dot(v2));
+        if (a > 0.6) a -= Math.PI * 2;
+        a = clamp(a, -2.6, 0.6) * up;
+        M[B.handL].premultiply(q.setFromAxisAngle(axis, a));
+        axis.copy(LOB.along).applyQuaternion(M[B.lowerArmL]);
+        M[B.lowerArmL].premultiply(q.setFromAxisAngle(axis, a * 0.5));
+      }
     }
-    fingers('R', armed ? 'pistol' : 'loose', 0, s.trigger || 0, dt);
+    // Aiming or firing, the finger is on the trigger; otherwise it lies along the guard.
+    const hook = armed && on.trigger && !action ? Math.max(smooth(0.3, 0.8, Math.max(w.aim, w.blind)), s.trigger || 0) * (1 - w.vent) : 0;
+    if (hook > 0) aimFinger(v2.copy(on.trigger).add(v3.set(0, -0.014, 0.018 - 0.007 * (s.trigger || 0))).applyQuaternion(gun.quat).add(gun.pos).sub(wrist.R).applyQuaternion(q3.copy(handQ.R).invert()));
+    fingers('R', armed ? 'pistol' : 'loose', 0, s.trigger || 0, dt, hook);
     const flask = throwing && !(throwing.release > 0.09), flat = action?.name === 'vault' && s.plant && action.t < 0.6;
-    if (flask) fingers('L', 'flask', 0.044, 0, dt); else if (flat) fingers('L', 'handguard', 0.066, 0, dt); else if (w.left * armed > 0.5) fingers('L', leftKind, leftRadius, 0, dt); else fingers('L', 'loose', 0, 0, dt);
+    if (flask) fingers('L', 'flask', 0.054, 0, dt); else if (flat) fingers('L', 'handguard', 0.066, 0, dt); else if (w.left * armed > 0.5) fingers('L', leftKind, leftRadius, 0, dt); else fingers('L', 'loose', 0, 0, dt);
   }
   function to3(key, goal, rate, dt) { w[key] += (goal - w[key]) * ease(rate, dt); }
 
@@ -677,11 +848,13 @@ export function createAnimator(ctx, rig, clips) {
       if (PARENT[i] < 0) b.quaternion.copy(M[i]); else b.quaternion.copy(M[PARENT[i]]).invert().multiply(M[i]);
     });
     rig.root.updateMatrixWorld(true);
-    settle(dt);
+    settle(dt); hangTails(dt, s.pos.y);
   }
 
   return {
     clips, update, play, stop, cut, weights: w,
+    /** 0..1: how far the gun has come up to the aim line. */
+    get raised() { return Math.max(w.aim * (1 - w.tuck), w.blind); },
     /** The carrying poses, live: change a p or q and the next frame shows it. */
     carry: CARRY,
     get phase() { return phase; }, set phase(p) { phase = p; },
@@ -702,7 +875,7 @@ export function createAnimator(ctx, rig, clips) {
     throwCancel() { throwing = null; },
     /** True while the flask is still in her hand. */
     get holding() { return !!throwing && (throwing.release === null || throwing.release < 0.05); },
-    reset() { first = true; action = null; actionW = 0; throwing = flinch = null; pelvisYaw = 0; effort = 0; fade = 1; Object.values(spring).forEach((x) => x.set(0)); w.left = w.head = 1; w.vent = bar = 0; venting = false; lastVel.set(0, 0, 0); },
+    reset() { first = true; action = drop = null; behind = false; actionW = 0; throwing = flinch = null; pelvisYaw = 0; effort = 0; fade = 1; Object.values(spring).forEach((x) => x.set(0)); w.left = w.head = 1; w.vent = bar = 0; venting = false; lastVel.set(0, 0, 0); },
     feet,
   };
 }

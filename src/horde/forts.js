@@ -1,7 +1,7 @@
 /** Fortification spots: building, upgrading, damage, colliders, cover and what each type does in a fight. */
 import * as THREE from 'three';
 import { Assembly } from './kit.js';
-import { model } from './models.js';
+import { model, prepare } from './models.js';
 import { systemsOf } from './systems.js';
 
 /** cost, hp and behaviour per level. `half` is the collider, `cover` adds a low cover edge. */
@@ -23,11 +23,20 @@ export const FORTS = {
     cost: [160, 200, 280], hp: [520, 900, 1400], half: [0.62, 0.95, 0.42], reach: [13, 17, 22],
   },
   mender: {
-    name: 'Mender Post', glyph: 'wrench', text: 'Welds nearby works back together.',
+    name: 'Mender Post', glyph: 'wrench', text: 'Welds nearby defences back together.',
     cost: [220, 260, 340], hp: [240, 380, 560], half: [0.34, 0.75, 0.34], reach: [8, 11, 15], mend: [12, 20, 32],
   },
 };
 export const FORT_TYPES = Object.keys(FORTS);
+/** What the next level changes: [name, now, then]. */
+export function gainsOf(type, level) {
+  const d = FORTS[type], out = [], a = level - 1, add = (name, list, unit = '') => { if (list) out.push([name, `${list[a]}${unit}`, `${list[a + 1]}${unit}`]); };
+  if (type === 'turret') add('Damage a second', d.hit.map((h, i) => Math.round(h * d.rate[i])));
+  else if (type === 'snare') { add('Shock', d.hit); add('Holds for', d.hold, ' s'); } else if (type === 'mender') add('Mends a second', d.mend);
+  add('Range', d.range || d.reach, ' m');
+  add('Strength', d.hp);
+  return out;
+}
 const BUILD_TIME = 1.3, WRECK_TIME = 1.1;
 
 export const foePos = (e) => e.pos || e.position || e.root?.position || e.group?.position || e.body?.pos || null;
@@ -139,6 +148,11 @@ export function createForts(ctx, host) {
     [ghostDepth, ghostFill].forEach((m, i) => { const o = new THREE.Mesh(geo, m); o.renderOrder = i + 1; g.add(o); });
     return g;
   }
+  // Shaping a model takes up to 45 ms, which would show as a pause when a work is placed or upgraded. Level one is ready
+  // when the game has loaded; the others follow in the first build phase, a few milliseconds in each frame.
+  for (const type of FORT_TYPES) model(type);
+  const higher = [2, 3].flatMap((level) => FORT_TYPES.map((type) => [type, level]));
+  let ready = false;
   // Keeps both programs compiled before the first preview.
   const warm = palette.warm();
   warm.add(ghostOf(warm.children[0].geometry));
@@ -532,6 +546,7 @@ export function createForts(ctx, host) {
       return best;
     },
     update(dt, foes) {
+      ready = ready || prepare(higher, 3);
       for (const f of slots) {
         if (f.state === 'building') {
           f.t += dt;

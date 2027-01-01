@@ -1,6 +1,6 @@
 /**
- * Hand-keyed motion, baked to the clip format of motion.js at load. Covers what no clip provides (vault and the
- * splitter-wedge melee) and a plain version of everything else, so the Warden still moves if the files are missing.
+ * Hand-keyed motion, baked to the clip format of motion.js at load: the held cover pose and the collapse, and a plain
+ * version of everything that is captured, so the Warden still moves if the files are missing.
  *
  * Key fields, metres and degrees, in model space (feet at y = 0, facing +Z, left is +X):
  *   h  [x, y, z] pelvis        hr [pitch, yaw, roll] pelvis: + is forward, left, lean right

@@ -4,6 +4,7 @@ import {
   angleBar, bendPath, chainLink, chamferBox, crease, drum, flange, hewnBlock, hexBolt, iBeam, lathe, rivetHead, rock, sagPath, tube,
 } from './geo.js';
 import { M, PAINT, along, facing } from './kit.js';
+import { heightAt } from './layout.js';
 
 export const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = v3(0, 1, 0);
@@ -21,7 +22,7 @@ export function createFittings(kit) {
   const f = {
     /** A hewn block from a small pool, so hundreds of blocks stay cheap to generate. */
     block(w, h, d, o = {}) {
-      const q = (x) => Math.max(0.15, Math.round(x / 0.15) * 0.15), id = `${q(w).toFixed(2)},${q(h).toFixed(2)},${q(d).toFixed(2)},${o.amp || 0},${o.chip ?? 0},${o.slant ? 1 : 0}${o.joint ? 1 : 0}${o.open ? 1 : 0}${o.flank ? 1 : 0}${o.seam ?? '-'}${o.seg ?? ''}`;
+      const q = (x) => Math.max(0.15, Math.round(x / 0.15) * 0.15), id = `${q(w).toFixed(2)},${q(h).toFixed(2)},${q(d).toFixed(2)},${o.amp || 0},${o.chip ?? 0},${o.slant ? 1 : 0}${o.joint ? 1 : 0}${o.open ? 1 : 0}${o.flank ? 1 : 0}${o.seam ?? '-'}${o.seg ?? ''}/${o.cuts ?? ''}/${o.wear ?? ''}`;
       if (!hewn.has(id)) hewn.set(id, []);
       const pool = hewn.get(id);
       if (pool.length < 4) { pool.push(hewnBlock(q(w), q(h), q(d), rng, o)); return { g: pool[pool.length - 1], s: [w / q(w), h / q(h), d / q(d)] }; }
@@ -53,13 +54,13 @@ export function createFittings(kit) {
     },
 
     /** Riveted pipe: swept elbows, flanged joints every few metres, brackets back to `wall` (a direction). */
-    pipe(points, r, { mat = 'verdigrisCopper', bend = r * 2.2, wall = null, gap = 0.3, joint = 3, ends = true, tint, seg = 14 } = {}) {
+    pipe(points, r, { mat = 'verdigrisCopper', bend = r * 2.2, wall = null, gap = 0.3, joint = 3, ends = true, tint, seg = r > 0.2 ? 14 : 12 } = {}) {
       const path = bendPath(points, bend);
       kit.add(mat, tube(path, r, seg), null, { tint, grime: 0.6 });
       const n = v3(), c = v3();
       const joinAt = (p, d) => {
         kit.add(mat, flange(r), facing(p, d), { tint });
-        f.boltRing(c.copy(p).addScaledVector(d, 0.045), d, r * 1.34 + 0.012, r > 0.12 ? 8 : 6, 0.018);
+        f.boltRing(c.copy(p).addScaledVector(d, 0.045), d, r * 1.34 + 0.012, 6, 0.018);
       };
       for (let i = 0; i < points.length - 1; i++) {
         const a = points[i], b = points[i + 1], len = a.distanceTo(b);
@@ -92,7 +93,7 @@ export function createFittings(kit) {
     valve(p, axis, s = 1, wheelMat = 'paintedSteel', tint = RED) {
       kit.in(facing(p, axis, s), () => {
         kit.add('brass', lathe([[0.13, -0.12], [0.17, -0.06], [0.17, 0.06], [0.12, 0.13], [0.09, 0.15], [0.09, 0.22], [0.13, 0.225], [0.13, 0.255], [0.06, 0.26], [0.05, 0.36], [0.022, 0.37], [0.022, 0.52], [0, 0.52]], 14));
-        kit.add(wheelMat, new THREE.TorusGeometry(0.17, 0.018, 7, 24), M(0, 0.47, 0, 0, Math.PI / 2), { tint });
+        kit.add(wheelMat, new THREE.TorusGeometry(0.17, 0.018, 5, 18), M(0, 0.47, 0, 0, Math.PI / 2), { tint });
         for (let i = 0; i < 5; i++) kit.add(wheelMat, chamferBox(0.16, 0.014, 0.022, 0.004), M(Math.cos(i * 1.2566) * 0.085, 0.47, Math.sin(i * 1.2566) * 0.085, -i * 1.2566), { tint });
         kit.add('blackIron', drum(0.035, 0.05, 6), M(0, 0.485, 0));
       });
@@ -107,7 +108,7 @@ export function createFittings(kit) {
     },
 
     chain(a, b, s = 1, mat = 'blackIron') {
-      const n = Math.max(2, Math.round(a.distanceTo(b) / (0.118 * s)));
+      const n = Math.max(2, Math.round(a.distanceTo(b) / (0.124 * s)));
       const d = v3().subVectors(b, a).normalize(), q = new THREE.Matrix4();
       for (let i = 0; i < n; i++) {
         const p = a.clone().lerp(b, (i + 0.5) / n);
@@ -191,11 +192,15 @@ export function createFittings(kit) {
         kit.add(mat, g, M(x + Math.cos(a) * t * r, at, z + Math.sin(a) * t * r, a * 3, rng() * 3, rng() * 3, s), { vary: 0.35, shadow: s > 0.15 && at > -1.3 });
       }
     },
-    /** Fine chips, instanced. */
+    /** Whether the floor lies right under a point of the current frame's ground plane. */
+    grounded(x, z) { const p = v3(x, 0, z).applyMatrix4(kit.top); return p.y - heightAt(p.x, p.z) < 0.1; },
+    /** Fine chips, instanced. `y` may be a function of x and z. */
     chips(x, z, r, n, y = 0, size = 0.03, mat = 'rubble', tint = 1) {
       for (let i = 0; i < n; i++) {
         const t = rng(), a = rng() * 6.283, k = rng.int(0, 4), s = size * (0.5 + rng() * 1.4);
-        kit.inst(`chip${k}`, () => shards[k].clone(), mat, M(x + Math.cos(a) * t * r, y + s * 0.2, z + Math.sin(a) * t * r, a * 5, 0, 0, s), tint);
+        const px = x + Math.cos(a) * t * r, pz = z + Math.sin(a) * t * r, h = typeof y === 'function' ? y(px, pz) : y;
+        if (typeof y !== 'function' && y < 0.1 && !f.grounded(px, pz)) continue;
+        kit.inst(`chip${k}`, () => shards[k].clone(), mat, M(px, h + s * 0.2, pz, a * 5, 0, 0, s), tint);
       }
     },
     /** One instanced stone chip. */
@@ -206,7 +211,7 @@ export function createFittings(kit) {
     lamp(p, out, lit = true) {
       kit.in(facing(p, out), () => {
         kit.add('blackIron', lathe([[0.15, 0], [0.15, 0.03], [0.11, 0.05], [0.11, 0.09], [0.09, 0.1]], 14));
-        kit.add(lit ? 'moltenSlag' : 'brass', lathe([[0.075, 0.08], [0.085, 0.14], [0.07, 0.22], [0.03, 0.26], [0, 0.265]], 12), null, { grime: 0, streak: 0, vary: 0, shadow: false });
+        kit.add(lit ? 'bulb' : 'brass', lathe([[0.075, 0.08], [0.085, 0.14], [0.07, 0.22], [0.03, 0.26], [0, 0.265]], 12), null, { grime: 0, streak: 0, vary: 0, shadow: false });
         for (let i = 0; i < 4; i++) {
           const a = i * Math.PI / 2, c = Math.cos(a), s = Math.sin(a);
           kit.add('blackIron', tube(bendPath([v3(c * 0.12, 0.05, s * 0.12), v3(c * 0.12, 0.28, s * 0.12), v3(0, 0.31, 0)], 0.09, 4), 0.009, 5), null);

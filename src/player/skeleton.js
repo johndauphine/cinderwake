@@ -42,9 +42,11 @@ const DEFS = [
   ['pauldronL', 'chest', new V(0.254, 1.502, -0.01)],
   ['fauldL', 'hips', new V(0.2, 1.0, 0)],
   ['flapL', 'hips', new V(0.085, 0.985, -0.14)],
+  ['tailL', 'flapL', new V(0.1, 0.862, -0.2)],
   ['pouchL', 'hips', new V(0.1, 1.0, -0.14)],
 ];
 const SINGLE = [
+  ['lameR', 'chest', new V(-SHOULDER.x, SHOULDER.y, SHOULDER.z)],
   ['pouchSide', 'hips', new V(-0.18, 1.0, -0.05)],
   ['flask', 'hips', new V(-0.14, 1.0, 0.1)],
   ['apron', 'hips', new V(0, 0.97, 0.14)],

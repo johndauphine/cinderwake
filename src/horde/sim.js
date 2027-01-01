@@ -3,7 +3,7 @@
  * each wave is made of what it should be, and whether Alloy keeps pace with what there is to buy.
  * Damage to works and visits to the Press are assumed rates, not measured ones.
  */
-import { composeWave, clearPay, payScale, FOES, ACTIVE_CAP, HOT_PAY } from './composer.js';
+import { composeWave, clearPay, payScale, FOES, ACTIVE_CAP, hotPayFor } from './composer.js';
 import { FORTS, FORT_TYPES } from './forts.js';
 
 /** @param skill share of kills that are executions, and share made with banked heat */
@@ -29,14 +29,14 @@ export function simulateRun(rng, waves = 25, skill = { executions: 0.12, hot: 0.
       if (next.add) works.push({ type: FORT_TYPES[works.length % 5], level: 1 }); else next.f.level++;
     }
     const p = composeWave(w, rng.fork(w * 31 + 7));
-    let kills = 0, health = 0, peak = 0;
-    for (const t in p.counts) { kills += p.counts[t] * FOES[t].alloy; health += p.counts[t] * FOES[t].hp * p.scaling.hp; }
+    let kills = 0, health = 0, peak = 0, hot = 0;
+    for (const t in p.counts) { kills += p.counts[t] * FOES[t].alloy; health += p.counts[t] * FOES[t].hp * p.scaling.hp; hot += p.counts[t] * hotPayFor(t, p.rules) * skill.hot; }
     for (const g of p.groups) peak = Math.max(peak, g.units.length);
-    const income = Math.round(kills * payScale(w) * (1 + skill.executions * 0.5) + clearPay(w) + skill.hot * p.total * HOT_PAY * p.rules.hotPay);
+    const income = Math.round(kills * payScale(w) * (1 + skill.executions * 0.5) + clearPay(w) + hot);
     alloy += income;
     rows.push({
       wave: w, boss: p.boss, modifier: p.rules.name, budget: p.budget, total: p.total, counts: p.counts, groups: p.groups.length,
-      templates: p.groups.map((g) => `${g.template}@${g.kind}:${g.units.length}`), largestGroup: peak, underCap: peak <= ACTIVE_CAP,
+      templates: p.groups.map((g) => `${g.template}@${g.kind}:${g.units.length}`), hot: Math.round(hot), largestGroup: peak, underCap: peak <= ACTIVE_CAP,
       hpScale: +p.scaling.hp.toFixed(2), accuracy: +p.scaling.accuracy.toFixed(2), aggression: +p.scaling.aggression.toFixed(2),
       health: Math.round(health), income, spent, upkeep, alloy, works: works.length, levels: works.reduce((s, f) => s + f.level, 0),
     });

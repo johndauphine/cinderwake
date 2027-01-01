@@ -19,7 +19,7 @@ const SIZE = 1024;
  */
 const FINISH = {
   // Blued steel: cool, smooth and plainly metal.
-  blackIron: { hue: [0.135, 0.15, 0.172], hold: 0.97, rough: 0.3, mottle: 0.07, flat: 0.88, lift: 1.1, bare: [0.56, 0.57, 0.58], bareRough: 0.24, grain: 0.22, brush: 0.4, wear: 0.3, layers: 0, stencil: 0, ink: [0.62, 0.61, 0.57], base: { color: 0x2b2f31, metalness: 0.85, roughness: 0.5 } },
+  blackIron: { hue: [0.172, 0.188, 0.212], hold: 0.97, rough: 0.3, mottle: 0.07, flat: 0.88, lift: 1.1, bare: [0.56, 0.57, 0.58], bareRough: 0.24, grain: 0.22, brush: 0.4, wear: 0.3, layers: 0, stencil: 0, ink: [0.62, 0.61, 0.57], base: { color: 0x2b2f31, metalness: 0.85, roughness: 0.5 } },
   brass: { hue: [0.62, 0.4, 0.13], hold: 0.88, rough: 0.2, mottle: 0.12, flat: 0.92, bare: [0.92, 0.72, 0.38], bareRough: 0.13, grain: 0.06, brush: 0.5, wear: 0.4, layers: 0, stencil: 0, ink: [0.06, 0.045, 0.03], base: { color: 0x9a7238, metalness: 1, roughness: 0.36 } },
   verdigrisCopper: { hue: [0.4, 0.21, 0.13], hold: 0.35, rough: 0.42, mottle: 0.24, flat: 0.85, bare: [0.86, 0.44, 0.28], bareRough: 0.24, grain: 0.25, brush: 0.4, wear: 0.42, layers: 0, stencil: 0, ink: [0.04, 0.04, 0.03], base: { color: 0x6d6a55, metalness: 0.75, roughness: 0.55 } },
   // Yard enamel: no metal in it at all, but a hard gloss.

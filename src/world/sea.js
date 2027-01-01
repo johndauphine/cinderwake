@@ -1,8 +1,9 @@
 /** Beyond the broken wall: storm sea, drowned city, caldera cliffs and the lighthouse. Unlit shaders with their own haze. */
 import * as THREE from 'three';
-import { chamferBox, fbm3, lathe, merge, noise3, rock } from './geo.js';
+import { chamferBox, lathe, merge, noise3, rock } from './geo.js';
 import { M } from './kit.js';
 import { NOISE } from './fx.js';
+import { createCliffs } from './cliffs.js';
 
 const SEA_Y = -3.4, STACKS = 11;
 const OUT = '\n#include <tonemapping_fragment>\n#include <colorspace_fragment>';
@@ -43,7 +44,7 @@ function soup() {
   };
 }
 
-export function createSea(ctx, group) {
+export function createSea(ctx, group, scan) {
   const rng = ctx.rng.fork(29);
   const uniforms = {
     t: { value: 0 }, sunDir: { value: new THREE.Vector3(-0.25, 0.2, -1).normalize() },
@@ -111,37 +112,10 @@ export function createSea(ctx, group) {
     attribute vec3 color; varying vec3 vP, vN, vC; varying vec2 vUv;
     void main() { vP = (modelMatrix * vec4(position, 1.0)).xyz; vN = mat3(modelMatrix) * normal; vC = color; vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`, fragmentShader: /* glsl */`
     varying vec3 vP, vN, vC; varying vec2 vUv; uniform float t; ${NOISE} ${HAZE}
-    /** Jointed rock: xy the lean of the block under p, z the distance to its nearest joint, w its tone. */
-    vec4 block(vec2 p) {
-      vec2 i = floor(p), f = p - i, best = vec2(0.0); float a = 9.0, b = 9.0;
-      for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-        vec2 g = vec2(x, y), h = vec2(wh(i + g), wh(i + g + 19.7)), o = abs(g + 0.1 + 0.8 * h - f); float m = max(o.x, o.y) + 0.3 * min(o.x, o.y);
-        if (m < a) { b = a; a = m; best = h; } else b = min(b, m);
-      }
-      return vec4(best - 0.5, b - a, fract(best.x * 7.3 + best.y * 3.1));
-    }
-    float grit(vec2 p) { return wn(p * 1.3) * 0.5 + wn(p * 3.1 + 4.0) * 0.3 + wn(p * 7.3) * 0.2; }
     void main() {
       vec3 V = vP - cameraPosition, N = normalize(vN); float d = length(V); V /= d;
-      bool rock = vC.r < 0.25, cliff = rock && vC.r > 0.15; float seam = 1.0, tone = vC.g, loose = 0.0, grain = 0.5;
-      if (cliff) {
-        // Metre-wide blocks inside bigger ones, both leaning their own way; rubble where the face is flat enough to hold it.
-        loose = max(vC.b, smoothstep(0.6, 0.85, N.y));
-        vec3 T = normalize(vec3(N.z + 0.001, 0.0, -N.x)), B = cross(N, T);
-        vec2 q = vUv + 1.3 * (vec2(wn(vUv * 0.21), wn(vUv * 0.21 + 8.0)) - 0.5) + 0.16 * (vec2(wn(vUv * 1.9), wn(vUv * 1.9 + 5.0)) - 0.5);
-        q += vec2(-0.12 * q.y, 0.2 * q.x);
-        float fine = 1.0 - smoothstep(0.12, 0.45, max(fwidth(vUv.x), fwidth(vUv.y))), show = 0.45 + 0.55 * smoothstep(0.3, 0.6, wn(vUv * 0.13 + 2.0));
-        vec4 big = block(q * vec2(0.3, 0.2)), small = block(q * mix(vec2(0.8, 0.62), vec2(1.7, 2.1), loose) + big.w * 9.0);
-        vec2 w = vUv + 0.6 * big.xy; grain = grit(w);
-        vec2 slope = vec2(grit(w + vec2(0.11, 0.0)), grit(w + vec2(0.0, 0.11))) - grain;
-        // Rock breaks along planes: the curve of the mesh is cut into a few flat facings, at other angles in every block.
-        vec2 turn = vec2(atan(N.z, N.x), asin(clamp(N.y, -1.0, 1.0))) / vec2(0.62, 0.5) + big.xy;
-        turn = (floor(turn) + 0.5 - big.xy) * vec2(0.62, 0.5);
-        N = mix(N, vec3(cos(turn.x) * cos(turn.y), sin(turn.y), sin(turn.x) * cos(turn.y)), 0.8 * (1.0 - loose));
-        N = normalize(N + mat2x3(T, B) * (big.xy * 0.7 * (1.0 - loose) + small.xy * fine * (0.5 + 0.25 * loose) - slope * 1.5 * fine));
-        seam = (1.0 - 0.72 * (1.0 - loose) * show * (1.0 - smoothstep(0.02, 0.11, big.z))) * (1.0 - 0.5 * fine * (1.0 - smoothstep(0.03, 0.17, small.z)));
-        tone = 0.75 * big.w * (1.0 - loose) + mix(0.3, 0.6, loose) * mix(0.5, small.w, fine) + 0.15;
-      } else if (rock && abs(N.y) < 0.6) {
+      bool rock = vC.r < 0.25; float seam = 1.0, tone = vC.g;
+      if (rock && abs(N.y) < 0.6) {
         // Each modelled column is a bundle of finer ones: rounded faces, dark joints, cross cracks at uneven heights.
         float k = vUv.x / mix(1.05, 0.62, vC.b) + 1.3 * wf(vec2(vUv.x * 0.8, tone * 9.0)), id = floor(k), f = fract(k), blur = (1.0 - smoothstep(0.25, 0.9, fwidth(k))) * smoothstep(0.4, 0.6, wf(vec2(vP.x - vP.z, vP.y * 1.4) * mix(0.035, 0.16, vC.b)));
         float len = 1.6 + 2.6 * wh(vec2(id, tone * 57.0)), j = fract(vUv.y / len + wh(vec2(id * 3.1, tone * 23.0)));
@@ -165,12 +139,6 @@ export function createSea(ctx, group) {
         if (open * lod > 0.5 && wh(i * 1.7 + vC.g * 33.0) < vC.b) discard;
         c *= mix(1.0, mix(0.8, 0.22 + 0.2 * h, open), lod) * (0.72 + 0.5 * wf(vUv * vec2(0.7, 0.16) + vC.g * 40.0));
         c *= 1.0 - 0.35 * step(0.93, f.y) * lod;
-      } else if (cliff) {
-        // Sky from above, glow from the sunward side; water streaks the faces and leaves them shinier where it runs.
-        float side = 0.5 + 0.5 * dot(N, normalize(vec3(sunDir.x, 0.0, sunDir.z))), up = 0.5 + 0.5 * N.y, run = wf(vec2(vUv.x * 0.7, vUv.y * 0.06)) * (1.0 - loose);
-        float gloss = pow(max(dot(N, normalize(sunDir - V)), 0.0), 14.0) * smoothstep(0.35, 0.7, run);
-        c = base * vec3(0.9, 0.95, 1.0) * (0.25 + 0.8 * up * up + 0.45 * side * side) * (0.55 + 0.75 * tone) + (lit * 0.2 + rim * 0.14 + gloss * 0.1) * hazeWarm * (0.3 + n) * vC.g;
-        c *= seam * vC.g * (0.5 + grain) * (1.25 - 0.7 * smoothstep(0.4, 0.75, run)) * (0.7 + 0.6 * wf(vec2(vUv.x * 0.03, vUv.y * 0.3 + vUv.x * 0.07))) * (1.0 + 0.3 * loose);
       } else if (rock) {
         c = base * vec3(0.86, 0.95, 1.0) * (0.5 + 0.9 * max(N.y, 0.0)) * (0.55 + 0.9 * tone) + (lit * 0.2 + rim * 0.2) * hazeWarm * (0.3 + n);
         c *= seam * (0.45 + 1.1 * wf(vec2(vP.x + vP.z, vP.y * 1.6) * 0.06 + 3.0)) * (abs(N.y) > 0.3 ? 0.6 + 0.8 * wf(vP.xz * 0.9) : 1.0);
@@ -182,12 +150,20 @@ export function createSea(ctx, group) {
         float wash = wf(vec2(vP.x + vP.z * 0.6, vP.y * 1.3 + t * 0.35) * 1.5);
         c = mix(c, vec3(0.2, 0.25, 0.25) * (0.45 + 0.9 * wash) + lit * 0.08 * hazeWarm, vC.b * smoothstep(0.45, 0.8, wash + 0.48 - 0.8 * (vP.y - ${SEA_Y.toFixed(1)})) * 0.75);
       }
+      else if (vC.r > 0.55) {
+        // Stacks: staggered riveted plates, each weathered its own way, with rust running down from the seams.
+        vec2 size = vec2(1.9, 1.45), q = vUv / size; q.x += 0.5 * mod(floor(q.y), 2.0);
+        vec2 f = fract(q), e = min(f, 1.0 - f) * size; float plate = wh(floor(q) + vC.g * 57.0);
+        float run = smoothstep(0.48, 0.74, wf(vec2(vUv.x * 1.7 + vC.g * 30.0, vUv.y * 0.1))) * (0.3 + 0.7 * f.y);
+        c *= (0.76 + 0.42 * plate) * (0.62 + 0.76 * wf(vUv * vec2(1.2, 0.5) + vC.g * 9.0)) * (1.0 - 0.42 * smoothstep(0.07, 0.015, min(e.x, e.y)));
+        c *= mix(vec3(1.0), vec3(1.45, 0.9, 0.6), run) * (1.0 - 0.82 * vC.b);
+      }
       else c *= (0.6 + 0.7 * wf(vec2(vUv.x * 0.8, vUv.y * 0.12))) * (0.85 + 0.15 * step(0.12, fract(vUv.y * 0.9))) * (1.0 - 0.75 * vC.b);
       // Tide line and spray at the water.
       c = mix(c, vec3(0.2, 0.24, 0.24), smoothstep(3.0, 0.0, vP.y - ${SEA_Y.toFixed(1)}) * (rock ? 0.14 : 0.35) * wn(vP.xz * 0.4 + t * 0.2));
       gl_FragColor = vec4(mix(c, hazeColor(V), hazeAmount(d, vP.y + 8.0 * wn(vP.xz * 0.012 + t * 0.02))), 1.0); ${OUT} }` });
   far.userData.cwPrepass = true;
-  /** Colours carry the surface: r picks windows, masonry or rock, g is a seed, or shade on cliffs; b soot on masonry, surf on rock, scree on cliffs and gutted rooms behind windows. */
+  /** Colours carry the surface: r picks windows, plated stacks, masonry or rock, g is a seed, b soot on masonry, surf on rock and gutted rooms behind windows. */
   const parts = [], put = (geo, m, r, seed, b = 0) => parts.push({ g: geo, m, f: (p, n, s, o) => { o[0] = r; o[1] = seed ?? s; o[2] = typeof b === 'function' ? b(p) : b; } });
 
   // Drowned city in three tiers. Only the sides that face the arena exist.
@@ -203,8 +179,15 @@ export function createSea(ctx, group) {
     };
     /** The bite out of the building: grows with height from one corner. */
     const gone = (u, v, f) => f >= F || (f / F - start) * steep + (u * bx + v * bz) * 0.8 + (noise3(u * 5 + seed * 90, f * 0.8, v * 5) - 0.5) * 0.9 > 0.72;
+    /** Whether every storey under f still stands at this spot. */
+    const bays = (f) => { const back = steps.filter((t) => f / F > t).length; return [Math.max(2, nx - back * 2), Math.max(2, nz - back * 2)]; };
+    const held = (u, v, f) => {
+      const [A, B] = bays(f), under = (c, n, m) => (Math.abs(c) === 0.5 ? c : (Math.floor(((c * n) / m + 0.5) * m) + 0.5) / m - 0.5);
+      for (let k = 0; k < f; k++) { const [a, b] = bays(k); if (gone(under(u, A, a), under(v, B, b), k)) return false; }
+      return true;
+    };
     for (let f = 0; f <= F; f++) {
-      const back = steps.filter((t) => f / F > t).length, a = Math.max(2, nx - back * 2), b = Math.max(2, nz - back * 2), W = a * bay, D = b * bay, y = f * storey;
+      const [a, b] = bays(f), W = a * bay, D = b * bay, y = f * storey;
       // South, east and west faces as [cells, corner, step, normal, sample].
       for (const [n, o, d, nor, at] of [
         [a, [-W / 2, D / 2], [bay, 0], [0, 0, 1], (i) => [(i + 0.5) / a - 0.5, 0.5]],
@@ -217,6 +200,7 @@ export function createSea(ctx, group) {
         const top = y + storey * (dead ? rng.range(0.12, 0.8) : 1), slope = dead ? rng.range(-0.3, 0.3) * storey : 0;
         const p = [o[0] + d[0] * i, o[1] + d[1] * i], q = [p[0] + d[0], p[1] + d[1]], e = [nor[0] * 0.5, nor[2] * 0.5], v1 = f + (top - y) / storey, at3 = (c, h, inset = 0) => place(c[0] - e[0] * inset, h, c[1] - e[1] * inset, W, D);
         const mid = place((p[0] + q[0]) / 2, y, (p[1] + q[1]) / 2, W, D), ml = Math.hypot(mid[0], mid[2]), face = round ? [mid[0] / ml, 0, mid[2] / ml] : nor;
+        if (!held(u, v, f)) continue;
         walls.quad(at3(p, y), at3(q, y), at3(q, top + slope), at3(p, top), face, i, f, i + 1, v1);
         if (tier < 2 && (dead || gone(u, v, f + 1) || gone(-u, v, f))) inner.quad(at3(q, y, 1), at3(p, y, 1), at3(p, top, 1), at3(q, top + slope, 1), face.map((k) => -k), 0, 0, bay, storey);
       }
@@ -227,11 +211,14 @@ export function createSea(ctx, group) {
           const live = i < a && !gone((i + 0.5) / a - 0.5, (j + 0.5) / b - 0.5, f - 1);
           if (live && from < 0) from = i;
           if (live || from < 0) continue;
-          const x0 = -W / 2 + from * bay, x1 = -W / 2 + i * bay + rng.range(-0.4, 0.2) * bay, z0 = -D / 2 + j * bay, z1 = z0 + bay;
+          const x0 = -W / 2 + from * bay, edge = -W / 2 + i * bay + rng.range(-0.4, 0.2) * bay, z0 = -D / 2 + j * bay, z1 = z0 + bay, v = (j + 0.5) / b - 0.5, first = from;
+          from = -1;
+          // A floor needs a wall under one of its sides.
+          const right = i === a && held(0.5, v, f), x1 = right ? W / 2 : edge;
+          if (!right && !(first === 0 && held(-0.5, v, f)) && !(j === b - 1 && held((first + 0.5) / a - 0.5, 0.5, f))) continue;
           const slab = (px, h, pz) => place(px, h, pz, W, D);
           inner.quad(slab(x0, y - 0.4, z1 - 0.1), slab(x1, y - 0.4, z1 - 0.1), slab(x1, y, z1 - 0.1), slab(x0, y, z1 - 0.1), [0, 0, 1], 0, 0, x1 - x0, 0.4);
           inner.quad(slab(x0, y - 0.4, z0), slab(x1, y - 0.4, z0), slab(x1, y - 0.4, z1), slab(x0, y - 0.4, z1), [0, -1, 0], 0, 0, x1 - x0, bay);
-          from = -1;
         }
       }
     }
@@ -240,7 +227,11 @@ export function createSea(ctx, group) {
     const sill = root.elements[13], gutted = start * 0.55;
     put(walls.geometry(), root, 1, seed, (p) => Math.min(0.95, Math.max(0, ((p.y - sill) / (F * storey) - gutted) * 2.2))); if (tier < 2) put(inner.geometry(), root, 0.5, seed, 0.55);
     // A bent mast left standing on the sound side.
-    if (rng() < 0.35) put(lathe([[0.1, 0], [0.09, h * 0.2], [0, h * 0.2]], 5), root.clone().multiply(M(-bx * w * 0.16, F * storey * 0.7, 0, 0, 0, rng.range(-0.2, 0.2))), 0.5, seed, 0.4);
+    if (rng() < 0.35) {
+      const lean = rng.range(-0.2, 0.2);
+      const foot = Math.ceil(F * 0.7), [a, b] = bays(foot);
+      if (held(-bx * 0.5, 0, foot)) put(lathe([[0.1, 0], [0.09, h * 0.2], [0, h * 0.2]], 5), root.clone().multiply(M(...place((-bx * a * bay) / 2, (foot - 0.2) * storey, 0, a * bay, b * bay), 0, 0, lean)), 0.5, seed, 0.4);
+    }
   }
   for (const [tier, count, near, spread, w0, w1, h0, h1] of [[0, 9, 96, 34, 11, 19, 15, 38], [1, 17, 175, 60, 16, 28, 28, 66], [2, 26, 320, 130, 24, 50, 44, 120]]) {
     for (let i = 0; i < count; i++) {
@@ -319,67 +310,8 @@ export function createSea(ctx, group) {
     if (i !== 4) { put(chamferBox(4.6, 9, 6.4, 0.9), M(x, y - 1.5, z, way), 0.5, rng()); put(chamferBox(4, 0.7, 5.4, 0.15), M(x, y + 7, z, way), 0.5, rng()); }
   }
 
-  /** Smooth surface over a grid of [x, y, z, u, v, shade] with m + 1 points per strip. */
-  function draped(grid, n, m) {
-    const g = new THREE.BufferGeometry(), ix = [];
-    for (let i = 0; i < n; i++) for (let k = 0; k < m; k++) { const p = i * (m + 1) + k, s = p + m + 1; ix.push(p, s, p + 1, s, s + 1, p + 1); }
-    for (const [name, from, size] of [['position', 0, 3], ['uv', 3, 2], ['shade', 5, 1]]) g.setAttribute(name, new THREE.Float32BufferAttribute(grid.flatMap((c) => c.slice(from, from + size)), size));
-    g.setIndex(ix); g.computeVertexNormals();
-    return g;
-  }
-  const ease = (x) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
-  // Caldera cliffs wrap the foundry on three sides: rock masses of uneven width, each with its own ledges, standing in
-  // their own scree. Sizes are for a 32 m face; the outer ring is the same rock at `k0` times the size.
-  for (const [r0, k0, step, m, seed] of [[74, 1, 1.25, 25, 1], [118, 1.94, 1.6, 20, 5]]) {
-    const sweep = Math.PI * 2 - 1.84, from = -Math.PI / 2 + 0.92, length = (sweep * r0) / k0, n = Math.floor(length / step), rows = m - 3, masses = [];
-    for (let u = -30; u < length + 30;) {
-      const w = rng.range(8, 13) * (rng() < 0.4 ? 2 : 1);
-      masses.push({ u, w, tall: rng.range(0.76, 1.15), back: rng.range(-3.5, 3.5), cleft: rng.range(0.5, 3.4), ledges: [0.3, 0.58, 0.84].map((at) => [at + rng.range(-0.13, 0.13), rng.range(0.3, 5)]) });
-      u += w;
-    }
-    /** The mass at u, the one across the nearest joint, how far the first prevails, and the distance to the joint. */
-    const mass = (u) => {
-      const i = masses.findIndex((s) => u < s.u + s.w), one = masses[i], left = u - one.u, right = one.w - left, near = Math.min(left, right);
-      return { one, two: masses[i + (left < right ? -1 : 1)], t: 0.5 + 0.5 * ease(near / 1.3), near };
-    };
-    const cell = (x, y, s) => { const i = Math.floor(x + 1.3 * noise3(x * 0.4, y * 0.5, s)); return noise3(i * 2.9, Math.floor(y + 3 * noise3(i * 5.1, s, 2)) * 3.3, s) - 0.5; };
-    const ends = (u) => ease(Math.min(u, length - u) / (length * 0.1));
-    const crown = (u) => {
-      const a = from + u / length * sweep, { one, two, t } = mass(u);
-      return (32 * (0.5 + 0.68 * fbm3(Math.cos(a) * 2.4 + seed, seed, Math.sin(a) * 2.4, 3)) * (one.tall * t + two.tall * (1 - t)) + 7 * cell(u / 6.5, 0, seed + 9)) * (0.1 + 0.9 * ends(u));
-    };
-    const scree = (u) => crown(u) * (0.1 + 0.34 * noise3(u * 0.07, seed, 4));
-    /** How far the face stands back at height y of h. */
-    const setback = (u, y, h) => {
-      const { one, two, t, near } = mass(u + 7 * (noise3(u * 0.06, y * 0.09, seed) - 0.5)), ragged = 0.36 * cell(u / 5.5, 1, seed);
-      const of = (s) => s.ledges.reduce((sum, [at, deep]) => sum + deep * ease((y / h - at - ragged) / 0.045 + 0.5), s.back);
-      return of(one) * t + of(two) * (1 - t) + one.cleft * (1 - ease(near / 1.9)) + y * 0.07 + 4.4 * cell(u / 6.2, y / 5, seed) + 1.6 * cell(u / 3.4, y / 3, seed + 3);
-    };
-    const grid = [], deep = [];
-    for (let i = 0; i <= n; i++) {
-      const u = (i / n) * length, a = from + (i / n) * sweep, cx = Math.cos(a), cz = Math.sin(a), h = crown(u), heap = scree(u), wide = 22 * (fbm3(cx * 5, seed, cz * 5, 3) - 0.5) / k0, behind = setback(u, heap, h);
-      for (let k = 0; k <= m; k++) {
-        // The last rows run back over the brow.
-        const over = Math.max(0, k - rows), y = (h * Math.min(k, rows)) / rows, rise = k ? y + over * (1.3 * noise3(u * 0.2, over, seed) - 0.5) : -3;
-        const back = wide + Math.min(setback(u, y, h), behind - (heap - y) * 1.35) + over * 2.8, r = Math.max(56, r0 + back * k0);
-        deep.push(back);
-        grid.push([cx * r, SEA_Y + rise * k0, cz * r, u, rise + back * 0.8, 1]);
-      }
-    }
-    // Shade by how far a point lies behind the rock around it.
-    for (let i = 0; i <= n; i++) for (let k = 0; k <= m; k++) {
-      let sum = 0;
-      for (const [di, dk] of [[-3, 0], [3, 0], [0, -2], [0, 2], [-2, -2], [2, 2], [-2, 2], [2, -2]]) sum += deep[Math.min(n, Math.max(0, i + di)) * (m + 1) + Math.min(m, Math.max(0, k + dk))];
-      grid[i * (m + 1) + k][5] = Math.min(1, Math.max(0.3, 0.82 - 0.24 * (deep[i * (m + 1) + k] - sum / 8)));
-    }
-    const along = (p) => Math.min(length, (((Math.atan2(p.z, p.x) - from + Math.PI * 4) % (Math.PI * 2)) / sweep) * length);
-    put(draped(grid, n, m), M(), 0.2, undefined, (p) => ease((scree(along(p)) - (p.y - SEA_Y) / k0) / 1.5 + 0.5));
-    // Blocks that came down and stopped on the scree; the outer ring's foot is out of sight.
-    if (k0 === 1) for (let i = 0; i < 16; i++) {
-      const s = Math.floor(rng.range(0.08, 0.92) * n) * (m + 1) + Math.floor(rng.range(1, 5)), [x, y, z] = grid[s];
-      put(boulders[i % 4], M(x, y, z, rng() * 6, rng() * 6, 0, rng.range(0.7, 2.3)), 0.2, 0.8, 0.6);
-    }
-  }
+  createCliffs(ctx, group, { uniforms, haze: HAZE, seaY: SEA_Y, scan });
+
   // Foundry chimneys outside the walls: soot below the crown, hoops, a ladder on the arena side; `snap` is the height lost.
   for (const [x, z, r, h, snap] of [[-44, -14, 1.9, 34, 0], [-49, -4, 1.5, 27, 9], [-42, 16, 2.2, 38, 0], [45, -8, 2, 36, 12], [51, 4, 1.5, 28, 0], [43, 20, 1.8, 31, 6], [-12, 42, 2, 35, 0], [15, 45, 2.4, 40, 14]]) {
     const top = h - snap, seed = rng(), at = (y) => r * (1.25 - 0.25 * Math.min(1, Math.max(0, (y - 4) / (h * 0.7 - 4)))), soot = (p) => Math.min(1, Math.max(0, 1 - (h - p.y) / 13) * 0.8 + 0.35 * noise3(Math.atan2(p.z - z, p.x - x) * 3 + seed * 9, p.y * 0.05, seed));
@@ -393,7 +325,7 @@ export function createSea(ctx, group) {
       const a = Math.atan2(p.getZ(i), p.getX(i));
       p.setY(i, top - 1.7 * (1 + Math.cos(a - seed * 6)) * 0.55 - Math.round(noise3(Math.cos(a) * 3 + 9, seed * 7, Math.sin(a) * 3 + 9) * 4) * 0.35);
     }
-    put(g, M(x, 0, z), 0.5, seed, soot);
+    put(g, M(x, 0, z), 0.62, seed, soot);
     for (let y = 7; y < top - 3; y += 5.2) put(lathe([[at(y) + 0.01, -0.14], [at(y) + 0.09, -0.12], [at(y) + 0.09, 0.12], [at(y) + 0.01, 0.14]], 26), M(x, y, z), 0.5, 0.3, 0.7);
     const face = Math.atan2(-x, -z), foot = 5, y1 = top - (snap ? 4 : 2.6), up = y1 - foot, side = new THREE.BoxGeometry(0.07, up, 0.07), rung = new THREE.BoxGeometry(0.5, 0.05, 0.05);
     for (const s of [-0.27, 0.27]) put(side, M(x, 0, z, face).multiply(M(s, foot + up / 2, (at(foot) + at(y1)) / 2 + 0.3, 0, -Math.atan2(at(foot) - at(y1), up))), 0.5, 0.3, 0.6);

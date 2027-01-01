@@ -25,9 +25,8 @@ export function buildShell(kit, f, props, out) {
     if (w > lim || d > lim) {
       const t = rng.range(0.4, 0.6);
       const o = { max, mat, tint, thick, crack };
-      // The floor material lays its courses every 0.8 m in z, so slab joints follow them.
-      let zc = Math.round((z0 + d * t) / 0.8) * 0.8;
-      if (zc < z0 + 0.5 || zc > z1 - 0.5) zc = z0 + d * t;
+      // These slabs are the only source of joints: the floor material is one plain split face.
+      const zc = z0 + d * t;
       if (w > d) { paving(x0, x0 + w * t, z0, z1, y, o); paving(x0 + w * t, x1, z0, z1, y, o); } else { paving(x0, x1, z0, zc, y, o); paving(x0, x1, zc, z1, y, o); }
       return;
     }
@@ -201,7 +200,7 @@ export function buildShell(kit, f, props, out) {
           const crown = y + course * 1.75 > limit, band = Math.abs(y - y00 - (base ? 10 : 8) * course) < 0.1, plinth = r === (base ? 2 : 0) || r === (base ? 1 : -1);
           const loose = crown && torn(mid), depth = loose ? rng.range(0.6, 1) : 0.95, push = (plinth ? 0.1 : 0) + (band && !crown ? 0.14 : 0) + rng.range(-0.045, 0.035) + (rng() < 0.05 ? -0.03 : 0);
           f.stone(b - a - 0.014, course - 0.014, depth, sg * (a + b) / 2, y + course / 2, -depth / 2 + push, loose ? rng.range(-0.08, 0.08) : 0, {
-            shadow: crown || (torn(mid) && y + course * 2.75 > limit), seg: y > 3.2 ? 0.75 : 0.42, chip: loose ? 1 : 0.42, joint: !crown, open: torn(mid), slant: loose && limit > 2.2 && rng() < 0.22, amp: 0.032, rz: loose ? rng.range(-0.05, 0.05) : 0, streak: 1.1, vary: 0.3, tint: rng() < 0.12 ? [0.82, 0.88, 0.84] : [0.97, 0.98, 1],
+            shadow: crown || (torn(mid) && y + course * 2.75 > limit), seg: y > 5 ? 1.1 : y > 3.2 ? 0.75 : 0.42, chip: loose ? 1 : 0.42, joint: !crown, open: torn(mid), slant: loose && limit > 2.2 && rng() < 0.22, amp: 0.032, rz: loose ? rng.range(-0.05, 0.05) : 0, streak: 1.1, vary: 0.3, tint: rng() < 0.12 ? [0.82, 0.88, 0.84] : [0.97, 0.98, 1],
           });
           for (let i = Math.ceil(a * 4 - 0.5); i + 0.5 < b * 4; i++) laid.set(i, Math.max(laid.get(i) ?? -9, y + (loose ? 0.1 : course)));
           // Packing stones in the upright joints, where a player in cover sees them.
@@ -392,6 +391,7 @@ export function buildShell(kit, f, props, out) {
       f.box('basaltBlock', g.w + 1.7, g.h + 1.4, 0.3, 0, (g.h + 1.4) / 2, -D - HEARTH - 0.3, { tint: SOOT, shadow: false });
       for (let i = 0; i < 5; i++) f.stone(g.w / 5 - 0.01, 0.34, 0.34, (i - 2) * (g.w / 5), 0.17, -D - 0.12, 0, { chip: 0.7, tint: [0.8, 0.6, 0.5] });
       // Coke bed: dark lumps over the glow, and fire bars across it.
+      f.box('basaltFloor', g.w + 0.3, 0.5, 2.1, 0, 0.14, -D - 1.3, { rx: 0.178, tint: SOOT, grime: 0, shadow: false });
       for (let i = 0; i < 34; i++) {
         const z = rng(), hot = i % 6 === 0;
         kit.add(hot ? 'moltenSlag' : 'basaltFloor', f.rock(), M(rng.range(-1, 1) * (R + 0.2), 0.3 + z * 0.34 + rng.range(-0.05, 0.08), -D - 0.35 - z * (HEARTH - 0.6), rng() * 6, rng() * 3, 0, rng.range(0.09, 0.22)), { tint: hot ? undefined : SOOT, grime: 0, shadow: false });
@@ -427,12 +427,27 @@ export function buildShell(kit, f, props, out) {
     kit.in(M(ox, g.y, oz, w.yaw), () => {
       for (const s of [-1, 1]) {
         for (let i = 0; i < 6; i++) f.stone(0.7, g.h / 6 - 0.012, 0.55, s * (R + 0.36), (g.h / 6) * (i + 0.5), 0.05, 0, { chip: 0.5, tint: [0.72, 0.84, 0.78], streak: 1.2 });
-        f.box('wetConcrete', 0.5, g.h, g.depth, s * (R + 0.25), g.h / 2, -g.depth / 2 - 0.2, { tint: [0.6, 0.72, 0.66], shadow: false });
+        // Side walls run past the floor and the back, so no joint is open to the light outside.
+        f.box('wetConcrete', 0.5, g.h + 0.5, g.depth + 0.5, s * (R + 0.25), g.h / 2 - 0.1, -g.depth / 2 - 0.15, { tint: [0.42, 0.52, 0.46], streak: 1.6 });
+        for (const z of [-0.85, -1.8]) f.box('wetConcrete', 0.2, g.h, 0.34, s * (R - 0.06), g.h / 2, z, { tint: [0.34, 0.44, 0.38], c: 0.04, streak: 1.4 });
         f.beam(v3(s * (R + 0.02), 0, 0.42), v3(s * (R + 0.02), g.h + 2.9, 0.42), 0.26, 0.2);
       }
       f.box('basaltBlock', g.w + 1.6, 0.6, 0.9, 0, g.h + 0.3, -0.25, { tint: [0.8, 0.9, 0.85], c: 0.05, streak: 1.2 });
-      f.box('wetConcrete', g.w + 1, 0.4, g.depth, 0, g.h + 0.2, -g.depth / 2, { tint: SOOT, shadow: false });
-      f.box('wetConcrete', g.w + 1, g.h, 0.3, 0, g.h / 2, -g.depth - 0.1, { tint: [0.25, 0.32, 0.32], shadow: false });
+      f.box('wetConcrete', g.w + 1, 0.4, g.depth + 0.5, 0, g.h + 0.18, -g.depth / 2 - 0.15, { tint: SOOT });
+      for (const z of [-0.85, -1.8]) f.box('wetConcrete', g.w, 0.26, 0.34, 0, g.h - 0.13, z, { tint: [0.34, 0.44, 0.38], c: 0.04 });
+      f.box('wetConcrete', g.w + 1, 0.3, g.depth + 0.6, 0, -0.3, -g.depth / 2 - 0.1, { tint: SOOT, shadow: false });
+      // Back wall with a brick-ringed culvert that runs on into the dark.
+      const r = Math.min(1.15, g.w * 0.28), cy = r + 0.34, Z = -g.depth, round = (q, dir) => Array.from({ length: 28 }, (_, i) => [Math.cos((dir * i * 6.2832) / 28) * q, cy + Math.sin((dir * i * 6.2832) / 28) * q]);
+      kit.add('wetConcrete', extrude([[-R - 0.5, -0.2], [R + 0.5, -0.2], [R + 0.5, g.h + 0.2], [-R - 0.5, g.h + 0.2]], 0.3, [round(r, -1)]), M(0, 0, Z - 0.1), { tint: [0.3, 0.38, 0.35], streak: 1.6 });
+      for (let i = 0; i < 16; i++) kit.add('rubble', voussoir(r - 0.02, r + 0.26, (i / 16) * 6.2832, ((i + 1) / 16) * 6.2832, 0.3, rng), M(0, cy, Z + 0.08), { tint: [0.46, 0.56, 0.48], vary: 0.3 });
+      kit.add('wetConcrete', extrude(round(r + 0.3, 1), 2.2, [round(r, -1)]), M(0, 0, Z - 1.3), { tint: [0.16, 0.2, 0.19] });
+      f.box('wetConcrete', r * 2 + 0.6, r * 2 + 0.6, 0.2, 0, cy, Z - 2.45, { tint: [0.05, 0.06, 0.06] });
+      for (const x of [-0.6, -0.2, 0.2, 0.6]) kit.add('blackIron', tube(bendPath([v3(x * r, cy - Math.sqrt(1 - x * x) * r, Z - 0.12), v3(x * r + (x > 0.5 ? 0.22 : 0), cy, Z - 0.12), v3(x * r, cy + Math.sqrt(1 - x * x) * r, Z - 0.12)], 0.2), 0.028, 8, false), null, { tint: RUST, grime: 0 });
+      // Slime: a bed in the pipe, a tongue down the wall, and weed hanging off the lip.
+      const SLIME = [0.2, 0.36, 0.18];
+      f.box('wetConcrete', r * 1.1, 0.1, 2.3, 0, cy - r * 0.88, Z - 1.1, { tint: SLIME, c: 0.04, grime: 0, shadow: false });
+      for (const [x, w0, t] of [[0, r * 0.95, 0.07], [-r * 0.5, r * 0.4, 0.045], [r * 0.42, r * 0.5, 0.05]]) f.box('wetConcrete', w0, cy - r * 0.84, t, x, (cy - r * 0.84) / 2, Z + 0.22, { tint: SLIME, c: 0.02, rz: x * 0.06, grime: 0, streak: 1.4, shadow: false });
+      for (let i = 0; i < 14; i++) { const x = rng.range(-0.8, 0.8) * r, l = rng.range(0.15, 0.5), y0 = cy - Math.sqrt(r * r - x * x) + 0.03; kit.add('rope', tube([v3(x, y0, Z + 0.2), v3(x + 0.02, y0 - l * 0.5, Z + 0.28), v3(x, Math.max(0.03, y0 - l), Z + 0.27)], (t) => 0.02 * (1 - t * 0.7), 5, false), null, { tint: [0.34, 0.5, 0.28] }); }
       paving(-R, R, -g.depth, 0, 0, { max: 1.6, mat: 'wetConcrete', tint: [0.6, 0.7, 0.66] });
       // Raised gate leaf with stiffeners, lifting screws and a cross head.
       const gy = g.h + 0.35, gh = 1.9;
@@ -462,11 +477,21 @@ export function buildShell(kit, f, props, out) {
 
   // ---------------------------------------------------------------- iron roof
 
-  function truss(z, x0, x1, droop = 0) {
+  /** How far the chord of the broken truss has dropped at x. */
+  const sag = (x) => (x < 5.5 ? -((5.5 - x) ** 1.6) * 0.07 : 0);
+  /** Standing purlins as [x, end, end], south end last. Sheets and hangers may only use these. */
+  const purlins = [];
+  /** Height of the purlin line at x over z, or null where it is down. */
+  function purlinAt(x, z) {
+    for (const [px, a, b] of purlins) if (Math.abs(px - x) < 0.01 && z > a.z - 0.05 && z < b.z + 0.05) return a.y + ((b.y - a.y) * (z - a.z)) / (b.z - a.z);
+    return null;
+  }
+
+  function truss(z, x0, x1, broken = false) {
     const Y = 11.05, span = 16, top = (x) => Y + 0.7 + 2.7 * (1 - Math.abs(x) / span), n = Math.round((x1 - x0) / 4);
-    const bend = (x) => (droop && x < x0 + 9 ? -((x0 + 9 - x) ** 1.6) * droop : 0);
+    const bend = (x) => (broken ? sag(x) : 0);
     const lo = (i) => { const x = x0 + ((x1 - x0) * i) / n; return v3(x, Y + bend(x), z); };
-    const hi = (i) => { const x = x0 + ((x1 - x0) * i) / n; return v3(x, top(x) + bend(x), z + (droop ? bend(x) * 0.3 : 0)); };
+    const hi = (i) => { const x = x0 + ((x1 - x0) * i) / n; return v3(x, top(x) + bend(x), z + bend(x) * 0.3); };
     for (let i = 0; i < n; i++) {
       f.beam(lo(i), lo(i + 1), 0.2, 0.2, { plate: false }); f.beam(hi(i), hi(i + 1), 0.24, 0.2, { plate: false });
       f.strut(lo(i), hi(i), 0.1);
@@ -476,28 +501,38 @@ export function buildShell(kit, f, props, out) {
     for (let i = 0; i <= n; i++) for (const s of [-1, 1]) {
       f.gusset(lo(i).add(v3(0, 0.12, s * 0.12)), 0.62, s); f.gusset(hi(i).add(v3(0, -0.1, s * 0.12)), 0.55, s);
     }
-    if (droop) for (let i = 0; i < 4; i++) f.strut(lo(0), lo(0).add(v3(-rng.range(0.3, 1.4), rng.range(-1.2, 0.3), rng.range(-0.4, 0.4))), 0.08, RUST);
+    if (broken) for (let i = 0; i < 4; i++) f.strut(lo(0), lo(0).add(v3(-rng.range(0.3, 1.4), rng.range(-1.2, 0.3), rng.range(-0.4, 0.4))), 0.08, RUST);
   }
 
   function roof() {
     const Y = 11.05, top = (x) => Y + 0.7 + 2.7 * (1 - Math.abs(x) / 16);
-    truss(-17, -16, 16); truss(-6, -16, 16); truss(16, -16, 16); truss(5, -3.5, 16, 0.07);
+    truss(-17, -16, 16); truss(-6, -16, 16); truss(16, -16, 16); truss(5, -3.5, 16, true);
     for (const c of COLUMNS) if (c.h > 6) {
       const s = Math.sign(c.x), end = v3(s * 32.4, 9 + 0.6 * noise3(c.z, 1, 2), c.z);
       f.beam(v3(c.x + s * 0.3, 10.9, c.z), end, 0.42, 0.22);
       f.strut(v3(c.x + s * 0.3, 8.6, c.z), v3(c.x + s * 3.4, 10.45, c.z), 0.11);
       f.box('basaltBlock', 0.9, 0.5, 0.9, s * 32.2, end.y - 0.5, c.z, { c: 0.05 });
     }
-    const bays = [[-17, -6], [-6, 5], [5, 16]];
+    // The snapped column has left the west aisle without a beam; a bracket off the wall carries its purlins.
+    f.beam(v3(-23.3, 10.12, 5), v3(-32.4, 9.16, 5), 0.42, 0.22); f.strut(v3(-31.9, 6.9, 5), v3(-27, 9.55, 5), 0.14);
+    f.box('basaltBlock', 0.9, 0.5, 0.9, -32.2, 8.66, 5, { c: 0.05 });
+    /** Where a purlin sits on the truss or aisle beam at z. */
+    const seat = (x, z) => (Math.abs(x) > 15 ? v3(x, 10.9 - ((Math.abs(x) - 16) / 16) * 1.7 + 0.3, z) : v3(x, top(x) + 0.22 + (z === 5 ? sag(x) : 0), z + (z === 5 ? sag(x) * 0.3 : 0)));
+    const bar = (a, b) => kit.add('blackIron', cBeam(a.distanceTo(b), 0.2, 0.08, 0.014), along(a, b), { tint: RUST });
+    /** A purlin torn off short of the next truss: a straight stub, then the end bent down where it gave. */
+    const stub = (x, z, dir) => {
+      const len = rng.range(1.1, 2.9), a = seat(x, z), k = a.clone().add(v3(0, -0.03 * len, dir * len * 0.64)), j = k.clone().add(v3(rng.range(-0.04, 0.04) * len, -0.045 * len, dir * len * 0.2)), e = j.clone().add(v3(rng.range(-0.07, 0.07) * len, -rng.range(0.07, 0.13) * len, dir * len * 0.16));
+      if (dir > 0) { bar(a, k); bar(k, j); bar(j, e); purlins.push([x, a, k]); } else { bar(k, a); bar(j, k); bar(e, j); purlins.push([x, k, a]); }
+      kit.add('blackIron', extrude([[0, -0.1], [0.014, -0.1], [0.014, rng.range(-0.02, 0.05)], [0, 0.1]], rng.range(0.1, 0.22)), M(e.x, e.y, e.z), { tint: RUST });
+    };
+    const bays = [[-17, -6], [-6, 5], [5, 16]], whole = (x, z0, z1) => { const a = seat(x, z0), b = seat(x, z1); bar(a, b); purlins.push([x, a, b]); };
     bays.forEach(([z0, z1], b) => {
       for (const x of [-14, -10, -6, -2, 2, 6, 10, 14]) {
-        if ((b === 1 && x < -3) || (b === 2 && x < -4 && rng() < 0.6)) continue;
-        const cut = rng() < 0.25 ? rng.range(0.4, 0.7) : 1;
-        kit.add('blackIron', cBeam((z1 - z0) * cut, 0.2, 0.08, 0.014), M(x, top(x) + 0.22, z0 + ((z1 - z0) * cut) / 2, 0, cut < 1 ? 0.05 : 0), { tint: RUST });
+        // West of the broken truss only stubs are left. The south bay carries the water main, so it stands.
+        if (x < -3 && b) { if (b === 1 || rng() < 0.7) stub(x, b === 1 ? z0 : z1, b === 1 ? 1 : -1); } else if (b === 2 || rng() > 0.25) whole(x, z0, z1); else { stub(x, z0, 1); stub(x, z1, -1); }
       }
-      for (const s of [-1, 1]) for (const x of [20, 24, 28, 31.7]) if (!(s < 0 && b === 1 && x === 20)) {
-        const y = 10.9 - ((x - 16) / 16) * 1.7 + 0.3;
-        kit.add('blackIron', cBeam(z1 - z0, 0.2, 0.08, 0.014), M(s * x, y, (z0 + z1) / 2), { tint: RUST });
+      for (const s of [-1, 1]) for (const x of [16, 20, 24, 28, 31.7]) {
+        if (s > 0 || !b || x > 22) whole(s * x, z0, z1); else stub(s * x, b === 1 ? z0 : z1, b === 1 ? 1 : -1);
       }
     });
     // Sheeting survives in runs of panels bolted to the purlins; some have slipped or hang by one edge.
@@ -507,9 +542,10 @@ export function buildShell(kit, f, props, out) {
       // Slipped panels slide down the slope and swing on the fixing that held; hanging ones drop off the upper purlin.
       const m = hang ? M(x + Math.sign(x) * 1.2, y - 0.75, z, rng.range(-0.08, 0.08), 0, pitch * 1.0 - Math.sign(x) * 0.62) : M(x + down, y + down * pitch + (slip ? 0.05 : 0), z, slip ? rng.range(-0.16, 0.16) : 0, 0, pitch);
       kit.in(m, () => {
-        kit.add('roofSheet', roofSheet(w, rng.range(1.86, 1.94), rng, rng.range(0.25, 1)), null, { tint: rng.pick([RUST, [0.7, 0.82, 0.8], [0.8, 0.84, 0.86]]), grime: 0, vary: 0.3 });
+        const g = roofSheet(w, rng.range(1.86, 1.94), rng, rng.range(0.25, 1)), { at } = g.userData;
+        kit.add('roofSheet', g, null, { tint: rng.pick([RUST, [0.7, 0.82, 0.8], [0.8, 0.84, 0.86]]), grime: 0, vary: 0.3 });
         // Hook bolts through the crowns at each purlin; the odd one has pulled out.
-        for (const e of hang ? [Math.sign(x)] : [-1, 1]) for (const t of [-0.62, 0, 0.62]) if (rng() > 0.18) kit.inst('bolt0.024', () => hexBolt(0.024), 'blackIron', M(e * 1.94, 0.03, t));
+        for (const e of hang ? [Math.sign(x)] : [-1, 1]) for (const t of [-0.62, 0, 0.62]) if (rng() > 0.18 && at(e * 1.94, t) !== null) kit.inst('bolt0.024', () => hexBolt(0.024), 'blackIron', M(e * 1.94, at(e * 1.94, t), t));
       });
       if (!hang) out.sheets.push({ x, z, y });
     };
@@ -517,7 +553,8 @@ export function buildShell(kit, f, props, out) {
     for (const s of [-1, 1]) for (const [xs, aisle] of [[[18, 22, 26, 30], true], [[4, 8, 12], false]]) for (const x of xs) for (let z = -16; z < 15.5; z += 1.85) {
       const keep = noise3(z * 0.2 + (aisle ? 20 : 0), s * 3 + x * 0.13, 6) + rng.range(-0.12, 0.12);
       if (keep < (aisle ? 0.46 : 0.66) || (s < 0 && z > -6 && z < 5 && (!aisle || x < 23))) continue;
-      const over = rng() * 0.03;
+      const over = rng() * 0.03, held = (u) => purlinAt(s * u, z - 0.6) !== null && purlinAt(s * u, z + 0.6) !== null;
+      if (!held(x - 2) || !held(Math.min(31.7, x + 2))) continue;
       if (aisle) sheet(s * x, 11.33 - ((x - 16) / 16) * 1.7 + over, z, s * -0.106); else sheet(s * x, top(x) + 0.36 + over, z, s * -0.169);
     }
     crane();
@@ -539,7 +576,7 @@ export function buildShell(kit, f, props, out) {
     const z = -11.8, y = 10.05;
     for (const s of [-0.85, 0.85]) {
       kit.add('paintedSteel', chamferBox(30, 0.78, 0.34, 0.02), M(0, y, z + s), { tint: OCHRE, streak: 1.2 });
-      for (const h of [-0.33, 0.33]) f.rivets(v3(-14.8, y + h, z + s + Math.sign(s) * 0.17), v3(14.8, y + h, z + s + Math.sign(s) * 0.17), 100, v3(0, 0, Math.sign(s)), 0.022);
+      for (const h of [-0.33, 0.33]) f.rivets(v3(-14.8, y + h, z + s + Math.sign(s) * 0.17), v3(14.8, y + h, z + s + Math.sign(s) * 0.17), 52, v3(0, 0, Math.sign(s)), 0.022);
       for (let x = -14; x <= 14; x += 2) f.box('paintedSteel', 0.05, 0.7, 0.05, x, y, z + s + Math.sign(s) * 0.18, { tint: OCHRE });
     }
     for (const s of [-1, 1]) {
@@ -603,7 +640,13 @@ export function buildShell(kit, f, props, out) {
     f.pipe([v3(-31, 6.3, -23.5), v3(-19, 6.3 + 1.6, -23.5), v3(-15.4, 7.9, -23.5), v3(-14.6, 7.1, -23.9)], 0.2, { wall: N, gap: 0.45, tint: [0.9, 0.9, 0.85] });
     // Overhead main crossing the hall on hangers.
     f.pipe([v3(-X, 8.1, 9.6), v3(-17, 8.1, 9.6), v3(-17, 9.6, 9.6), v3(13, 9.6, 9.6), v3(13, 8.1, 9.6), v3(X, 8.1, 9.6)], 0.27, { joint: 4.4 });
-    for (const x of [-12, -4, 4, 11]) f.chain(v3(x, 9.9, 9.6), v3(x, 12.4, 9.6), 1.2);
+    for (const [x, y] of [[-28, 8.1], [-24, 8.1], [-2, 9.6], [2, 9.6], [6, 9.6], [10, 9.6], [20, 8.1], [24, 8.1], [28, 8.1]]) {
+      // A band round the pipe, a chain, and a shackle bolted under the purlin.
+      const up = purlinAt(x, 9.6) - 0.1;
+      kit.add('blackIron', lathe([[0.27, -0.06], [0.3, -0.05], [0.3, 0.05], [0.27, 0.06]], 20), facing(v3(x, y, 9.6), E));
+      f.box('blackIron', 0.1, 0.12, 0.07, x, y + 0.33, 9.6); f.box('blackIron', 0.2, 0.1, 0.16, x + 0.04, up - 0.03, 9.6);
+      f.chain(v3(x, y + 0.36, 9.6), v3(x, up - 0.06, 9.6), 1.4);
+    }
     // Slack cables between columns, walls and trusses.
     for (const [a, b, s] of [[[-31.8, 8, 15], [-16, 9.6, 16], 1.3], [[-16, 9.4, -6], [-31.8, 7.6, -8], 1.6], [[16, 9.6, 5], [31.8, 7.8, 9], 1.5], [[16, 9.4, -17], [31.8, 8, -14], 1.4], [[-16, 8.6, -17], [-7.4, 10.8, -17], 1.1], [[16, 8.2, 16], [16, 8.6, 5], 1.2], [[16, 9, 5], [16, 8.8, -6], 1.5], [[3, 10.9, -6], [9, 10.9, 5], 1.8], [[-31.8, 7, 18], [-31.8, 7.4, 7], 0.9]]) {
       f.cable(v3(...a), v3(...b), s); f.cable(v3(a[0], a[1] - 0.12, a[2] + 0.1), v3(b[0], b[1] - 0.06, b[2] + 0.08), s * 1.18, 0.015);
@@ -647,7 +690,7 @@ export function buildShell(kit, f, props, out) {
       [[[17.6, 7], [18.9, 5.2], [17.7, 3.4]], 0.03, SOOT], [[[3, -8.4], [1.2, -9.4], [2.4, -11.4], [0.6, -12.6]], 0.03, SOOT],
     ]) {
       const path = new THREE.CatmullRomCurve3(pts.map(([x, z]) => v3(x, r * 0.9, z))).getPoints(pts.length * 9);
-      kit.add('rubber', tube(path, r, 12), null, { tint, grime: 0, streak: 0 });
+      kit.add('rubber', tube(path, r, 9), null, { tint, grime: 0, streak: 0 });
       const e = path[path.length - 1], d = v3().subVectors(e, path[path.length - 3]).normalize();
       // Turned coupling: ferrule, hex grip and a rolled mouth.
       kit.add('brass', lathe([[r, -0.03], [r * 1.3, -0.024], [r * 1.34, 0.02], [r * 1.12, 0.026], [r * 1.12, 0.034], [r * 1.5, 0.04], [r * 1.54, 0.048], [r * 1.54, 0.078], [r * 1.5, 0.086], [r * 1.14, 0.092], [r * 1.05, 0.14], [r * 1.16, 0.146], [r * 1.2, 0.154], [r * 1.14, 0.162], [r * 0.9, 0.162], [r * 0.8, 0.12], [0, 0.11]], 28), facing(e, d), { grime: 0 });
@@ -699,6 +742,6 @@ export function buildShell(kit, f, props, out) {
   // Loose debris field, denser along the walls and around the crucible.
   for (let i = 0; i < 150; i++) {
     const x = rng.range(-23, 19), z = rng.range(-22, 22);
-    if (Math.hypot(x, z) > 4.4) f.chips(x, z, rng.range(0.5, 1.5), 7, heightAt(x, z), rng.range(0.014, 0.036), rng() < 0.2 ? 'blackIron' : 'rubble');
+    if (Math.hypot(x, z) > 4.4) f.chips(x, z, rng.range(0.5, 1.5), 7, heightAt, rng.range(0.014, 0.036), rng() < 0.2 ? 'blackIron' : 'rubble');
   }
 }

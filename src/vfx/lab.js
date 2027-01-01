@@ -4,7 +4,7 @@
  *
  *   muzzle  muzzleside  hullgate  deepline  potter  tracer
  *   stone  metal  ceramic  water  wood  core  decals
- *   explosion  explosionwide  trails  debris  flare  shatter  coreburst  slag  melee  vent  ventlow  ventcold  shimmer
+ *   explosion  explosionwide  threeblasts  trails  debris  flare  shatter  coreburst  slag  melee  vent  ventlow  ventcold  shimmer
  *   gout  goutside  steam  fire  drip  veil  footstep  sluice  gantry  kiln
  *   waterfall  furnace  breaker   the standing arena effects
  *   rain  ambient  heavy     (stress; `heavy` keeps a full fight going)
@@ -58,6 +58,7 @@ export async function lab(ctx, api) {
     decals: { cam: [[0, 1.5, 3.0], [0, 1.1, -2], 60], go: () => { for (const s in WALL) hit(s, 9)(); api.decal(V(0, 0, 0.4), UP, 'scorch', 2.4); api.decal(V(1.9, 0, 0.6), UP, 'crater', 0.9); api.decal(V(-1.9, 0, 0.6), UP, 'gouge', 0.6); }, every: 9 },
     explosion: { cam: [[2.4, 1.9, 9.5], [0, 1.5, 0.4], 50], go: () => api.explosion(V(0, 0.2, 0.8), { radius: 4.5 }), every: 4 },
     explosionwide: { cam: [[-7, 2.2, 14], [0, 2, 0.4], 58], go: () => api.explosion(V(0, 0.2, 0.8), { radius: 4.5 }), every: 4 },
+    threeblasts: { cam: [[2.4, 1.9, 9.5], [0, 1.5, 0.4], 62], go: () => { for (const x of [-3, 0, 3]) api.explosion(V(x, 0.2, 0.8 - Math.abs(x) * 0.4), { radius: 4.5 }); }, every: 4 },
     trails: { cam: [[0, 1.0, 7], [0, 2.3, 0.4], 60], go: () => api.explosion(V(0, 0.2, 0.8), { radius: 4.5 }), every: 4 },
     debris: { cam: [[1.8, 1.6, 5.4], [0, 0.8, 0.4], 50], go: () => api.explosion(V(0, 0.3, 0.8), { radius: 1.8, kind: 'debris' }), every: 3 },
     flare: { cam: [[1.8, 1.6, 5.4], [0, 0.8, 0.4], 50], go: () => api.explosion(V(0, 0.1, 0.8), { radius: 3, kind: 'heat' }), every: 2 },

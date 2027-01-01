@@ -3,7 +3,7 @@
  * Local frame: base centre at the origin, length along X, depth along Z.
  */
 import * as THREE from 'three';
-import { bendPath, cBeam, chamferBox, drum, extrude, lathe, tearArc, tube } from './geo.js';
+import { bendPath, cBeam, chamferBox, crease, drum, extrude, lathe, noise3, splitShell, subdivide, tube } from './geo.js';
 import { M, along } from './kit.js';
 import { IRON, OCHRE, PALE, RUST, SOOT, TEAL, v3 } from './fittings.js';
 import { ruinSteps } from './layout.js';
@@ -25,7 +25,7 @@ export function createProps(kit, f) {
       for (let i = 0; i <= n; i++) {
         const x = -inX + 0.05 + ((inX * 2 - 0.1) * i) / n;
         f.box('paintedSteel', 0.035, h - 0.1, 0.075, x, y + h / 2, s * (d / 2 - 0.05), { tint, c: 0.008 });
-        f.rivets(v3(x + 0.13, y + h * 0.5, s * (inZ + t / 2)), v3(), 1, v3(0, 0, s), 0.02);
+        f.boltRing(v3(x + 0.13, y + h * 0.5, s * (inZ + t / 2)), v3(0, 0, s), 0, 1, 0.019);
       }
       for (const z of [-0.28, 0.28]) f.box('paintedSteel', 0.075, h - 0.1, 0.035, s * (l / 2 - 0.05), y + h / 2, z * d, { tint, c: 0.008 });
       if (lugs) {
@@ -38,12 +38,19 @@ export function createProps(kit, f) {
       }
     }
   }
-  /** Rammed sand with a pouring cup, risers and a cooling skin of metal. */
-  function sandTop(l, d, y, hot) {
-    kit.add('basaltFloor', f.block(l - 0.2, 0.15, d - 0.2, { amp: 0.02, chip: 0 }).g, M(0, y - 0.09, 0, 0, 0, 0, (l - 0.2) / (Math.round((l - 0.2) / 0.15) * 0.15), 1, (d - 0.2) / (Math.round((d - 0.2) / 0.15) * 0.15)), { tint: [0.55, 0.5, 0.46], streak: 0 });
-    for (const [x, z, r] of [[-l * 0.27, 0.06, 0.13], [l * 0.12, -0.14, 0.08], [l * 0.3, 0.12, 0.09]]) {
-      kit.add('basaltFloor', lathe([[r * 1.7, -0.03], [r * 1.35, 0.025], [r, 0.03], [r * 0.8, -0.03]], 12, { wobble: 0.3, seed: x }), M(x, y - 0.02, z), { tint: [0.6, 0.53, 0.48] });
-      kit.add(hot && r > 0.1 ? 'moltenSlag' : 'blackIron', drum(r * 0.86, 0.02, 12, 0.004), M(x, y - 0.025, z), { grime: 0 });
+  /** Bottom boards clamped over a rammed flask: planks with gaps, two battens, and iron cups where the metal went in. */
+  function lid(l, d, y, hot) {
+    const n = Math.round((d - 0.22) / 0.17), w = (d - 0.22) / n;
+    f.box('blackIron', l - 0.24, 0.03, d - 0.24, 0, y - 0.075, 0, { tint: SOOT, shadow: false });
+    for (let i = 0; i < n; i++) f.box('charredWood', l - rng.range(0.23, 0.27), 0.05, w - rng.range(0.008, 0.02), rng.range(-0.01, 0.01), y - 0.04 + rng.range(-0.004, 0.004), (i - (n - 1) / 2) * w, { c: 0.008, rx: rng.range(-0.015, 0.015), vary: 0.45, grime: 0 });
+    for (const s of [-1, 1]) {
+      const x = s * l * 0.4;
+      f.box('charredWood', 0.13, 0.045, d - 0.26, x, y + 0.006, 0, { c: 0.008, vary: 0.35, grime: 0 });
+      for (let i = 0; i < n; i++) f.rivets(v3(x + (i % 2 ? 0.03 : -0.03), y + 0.028, (i - (n - 1) / 2) * w), v3(), 1, v3(0, 1, 0), 0.013);
+    }
+    for (const [x, z, r] of [[-l * 0.24, 0.06, 0.13], [l * 0.1, -0.14, 0.08], [l * 0.27, 0.12, 0.09]]) {
+      kit.add('blackIron', lathe([[r * 1.45, -0.02], [r * 1.45, 0], [r * 1.38, 0.008], [r * 1.12, 0.012], [r * 1.06, 0.05], [r * 0.98, 0.055], [r * 0.9, 0.05], [r * 0.84, -0.01]], 22), M(x, y - 0.014, z), { tint: RUST, grime: 0 });
+      kit.add(hot && r > 0.1 ? 'moltenSlag' : 'blackIron', drum(r * 0.88, 0.02, 16, 0.004), M(x, y + 0.006, z), { grime: 0, tint: hot && r > 0.1 ? undefined : SOOT });
     }
   }
 
@@ -69,12 +76,19 @@ export function createProps(kit, f) {
     },
     rubble(p) {
       const { l, h, d } = p;
+      const worn = { chip: 1, cuts: 3, wear: 0.13, seg: 0.23, amp: 0.03 };
       for (let i = 0; i < 7; i++) {
         const x = (i / 6 - 0.5) * (l - 0.7), w = rng.range(0.5, 0.85);
-        f.stone(w, rng.range(0.4, 0.6), rng.range(0.55, 0.8), x, 0.27, rng.range(-0.2, 0.2), rng.range(-0.6, 0.6), { chip: 1, rz: rng.range(-0.25, 0.25) });
+        f.stone(w, rng.range(0.44, 0.6), rng.range(0.55, 0.8), x, 0.25, rng.range(-0.2, 0.2), rng.range(-0.6, 0.6), { ...worn, rz: rng.range(-0.16, 0.16) });
       }
-      for (let i = 0; i < 5; i++) f.stone(rng.range(0.5, 0.8), 0.45, rng.range(0.45, 0.65), (i / 4 - 0.5) * (l - 0.8), h - 0.27, rng.range(-0.12, 0.12), rng.range(-1, 1), { chip: 1, rz: rng.range(-0.18, 0.18) });
-      for (let i = 0; i < 26; i++) kit.add('rubble', f.rock(), M(rng.range(-0.5, 0.5) * l, rng.range(0.05, 0.75), rng.range(-0.5, 0.5) * d, rng() * 6, rng() * 6, 0, rng.range(0.1, 0.24)), { vary: 0.35 });
+      for (let i = 0; i < 5; i++) f.stone(rng.range(0.5, 0.8), 0.47, rng.range(0.45, 0.65), (i / 4 - 0.5) * (l - 0.8), h - 0.28, rng.range(-0.12, 0.12), rng.range(-1, 1), { ...worn, rz: rng.range(-0.16, 0.16) });
+      // Smaller pieces fill the core and the crevices on top; the rest has run out to the foot of the heap.
+      for (let i = 0; i < 9; i++) kit.add('rubble', f.rock(), M(rng.range(-0.42, 0.42) * l, rng.range(0.42, 0.62), rng.range(-0.16, 0.16) * d, rng() * 6, rng() * 6, 0, rng.range(0.16, 0.26)), { vary: 0.35, shadow: false });
+      for (let i = 0; i < 24; i++) {
+        const a = rng() * 6.283, k = rng.range(0.07, 0.2), q = rng.range(0.94, 1.14);
+        kit.add('rubble', f.rock(), M(Math.cos(a) * l * 0.5 * q, k * 0.34, Math.sin(a) * d * 0.5 * q, rng() * 6, rng() * 0.5, 0, k), { vary: 0.35, shadow: k > 0.15 });
+      }
+      kit.add('rubble', lathe([[1.16, -0.02], [1, 0.03], [0.8, 0.075], [0, 0.1]], 26, { wobble: 0.3, seed: p.x }), M(0, 0, 0, 0, 0, 0, l * 0.53, 1, d * 0.6), { tint: [0.62, 0.6, 0.58], shadow: false });
       // Buried angle iron and a snapped pipe.
       kit.add('blackIron', cBeam(1.7, 0.16, 0.07, 0.014), along(v3(-l * 0.35, 0.3, d * 0.4), v3(l * 0.12, h + 0.05, -d * 0.2)), { tint: RUST });
       kit.add('verdigrisCopper', tube([v3(l * 0.1, 0.12, d * 0.48), v3(l * 0.46, 0.75, d * 0.1)], 0.07, 12, false), null);
@@ -84,7 +98,7 @@ export function createProps(kit, f) {
       const { l, h, d } = p, tint = rng.pick([TEAL, RUST, PALE]);
       for (const x of [-l * 0.32, l * 0.32]) f.box('charredWood', 0.16, 0.13, d - 0.04, x, 0.065, 0);
       flask(l, 0.44, d, 0.13, tint); flask(l, 0.45, d, 0.58, tint);
-      sandTop(l, d, h, rng() < 0.4);
+      lid(l, d, h, rng() < 0.4);
       f.chips(0, 0, l * 0.62, 16, p.y || 0 ? 0.004 : 0, 0.028);
     },
     ingots(p) {
@@ -155,7 +169,7 @@ export function createProps(kit, f) {
       // Slag that froze in the channel, still hot underneath.
       kit.add('moltenSlag', chamferBox(l - 0.05, 0.03, d - 0.42, 0.01), M(0, h - 0.3, 0), { grime: 0, streak: 0, vary: 0, shadow: false });
       for (let i = 0; i < l * 7; i++) {
-        kit.add('basaltFloor', f.rock(), M(rng.range(-0.49, 0.49) * l, h - 0.285, rng.range(-0.24, 0.24) * d, rng() * 6, 0, 0, rng.range(0.1, 0.19), 0.06, rng.range(0.08, 0.16)), { tint: SOOT, shadow: false });
+        kit.add('rubble', f.rock(), M(rng.range(-0.49, 0.49) * l, h - 0.285, rng.range(-0.24, 0.24) * d, rng() * 6, 0, 0, rng.range(0.1, 0.19), 0.06, rng.range(0.08, 0.16)), { tint: SOOT, shadow: false });
       }
       f.skirt(l, d, 14);
     },
@@ -182,7 +196,7 @@ export function createProps(kit, f) {
       for (const x of [-l * 0.3, l * 0.3]) f.box('charredWood', 0.14, 0.1, d - 0.1, x, y1 + 0.03, 0);
       kit.in(M(0.03, 0, 0, 0.05), () => {
         flask(l - 0.12, 0.54, d - 0.1, y1 + 0.08, TEAL); flask(l - 0.12, 0.54, d - 0.1, y1 + 0.63, TEAL);
-        sandTop(l - 0.12, d - 0.1, h + 0.01, false);
+        lid(l - 0.12, d - 0.1, h + 0.01, false);
       });
       f.chain(v3(-l * 0.18, h + 0.02, d / 2 - 0.02), v3(-l * 0.18, 0.75, d / 2 + 0.03), 0.9);
       f.chain(v3(-l * 0.18, h + 0.03, d / 2 - 0.04), v3(-l * 0.12, h + 0.03, -d / 2 + 0.05), 0.9);
@@ -316,7 +330,7 @@ export function createProps(kit, f) {
             f.rivets(v3(x + 0.09, 0.56, s * 0.3), v3(x + 0.09, top - 0.24, s * (w - 0.07)), 4, v3(0, -0.4, s).normalize(), 0.018);
           }
         }
-        for (let i = 0; i < 17; i++) kit.add(i % 9 === 4 ? 'moltenSlag' : 'basaltFloor', f.rock(), M(rng.range(-0.45, 0.45) * L, top - 0.12 + rng.range(-0.03, 0.05), rng.range(-0.32, 0.32) * d, rng() * 6, rng() * 3, 0, rng.range(0.12, 0.25)), { tint: i % 9 === 4 ? undefined : SOOT, grime: 0, vary: 0.4 });
+        for (let i = 0; i < 17; i++) kit.add(i % 9 === 4 ? 'moltenSlag' : 'rubble', f.rock(), M(rng.range(-0.45, 0.45) * L, top - 0.12 + rng.range(-0.03, 0.05), rng.range(-0.32, 0.32) * d, rng() * 6, rng() * 3, 0, rng.range(0.12, 0.25)), { tint: i % 9 === 4 ? undefined : SOOT, grime: 0, vary: 0.4 });
       });
       f.chain(v3(l / 2 - 0.02, 0.36, 0.08), v3(l / 2 + 0.16, 0.05, 0.2), 0.9);
       // Spilt load seats the wheels.
@@ -424,7 +438,7 @@ export function createProps(kit, f) {
       if (z > 0) q.setXYZ(i, x * (1 - k * 0.12), y - k * 0.05 * h, z + k * r * 0.26);
     }
     kit.add('blackIron', f.creased(shell, 0.6), null, { tint: IRON });
-    kit.add(hot ? 'moltenSlag' : 'basaltFloor', lathe([[r * 0.85, 0], [0, 0.03]], 26, { wobble: 0.03 }), M(0, h * 0.72, 0), { tint: hot ? undefined : SOOT, grime: 0 });
+    kit.add(hot ? 'moltenSlag' : 'rubble', lathe([[r * 0.85, 0], [0, 0.03]], 26, { wobble: 0.03 }), M(0, h * 0.72, 0), { tint: hot ? undefined : SOOT, grime: 0 });
     for (const t of [0.22, 0.62]) {
       const R = r * (0.86 + 0.12 * ((h * t - 0.16) / (h - 0.28)));
       kit.add('rivetPlate', lathe([[R, h * t - 0.09], [R + 0.035, h * t - 0.08], [R + 0.035, h * t + 0.08], [R, h * t + 0.09]], 60));
@@ -441,7 +455,7 @@ export function createProps(kit, f) {
     for (let i = 0; i < n; i++) {
       const s = rng() < 0.5 ? -1 : 1, onEnd = rng() < 0.3, k = rng.range(0.03, 0.1);
       const x = onEnd ? s * (l / 2 + rng.range(0, 0.25)) : rng.range(-0.5, 0.5) * l, z = onEnd ? rng.range(-0.5, 0.5) * d : s * (d / 2 + rng.range(0, 0.25));
-      kit.add('rubble', f.rock(), M(x, k * 0.3, z, rng() * 6, rng() * 3, 0, k), { vary: 0.4, shadow: k > 0.07 });
+      if (f.grounded(x, z)) kit.add('rubble', f.rock(), M(x, k * 0.3, z, rng() * 6, rng() * 3, 0, k), { vary: 0.4, shadow: k > 0.07 });
     }
     f.chips(0, 0, l * 0.6, n, 0.0, 0.03);
   };
@@ -511,18 +525,25 @@ export function createProps(kit, f) {
       f.boltRing(v3(0, 1.11, 2.96), v3(0, 1, 0), 0.3, 4, 0.035);
     });
     kit.in(M(0, 1.35, 0, 0, -0.1, 0.05), () => {
-      // Shell with real wall thickness; the crack is a missing wedge.
-      const arc = Math.PI * 2 - 0.3, prof = [[0, -0.05], [1.3, 0], [2, 0.3], [2.42, 0.85], [2.62, 1.6], [2.72, 2.6], [2.8, 3.5], [2.95, 3.56], [2.97, 3.78], [2.92, 3.84], [2.62, 3.84], [2.52, 3.6], [2.44, 2.6], [2.36, 1.7]];
-      kit.add('blackIron', tearArc(lathe(prof, 96, { arc, wobble: 0.035, seed: 4 }), arc, 3), M(0, 0, 0, 1.42), { tint: [0.9, 0.86, 0.84], streak: 1 });
-      kit.add('moltenSlag', lathe([[2.44, 1.5], [2.2, 2.35], [0, 2.4]], 40, { wobble: 0.04 }), null, { grime: 0, streak: 0, vary: 0, shadow: false });
-      for (let i = 0; i < 46; i++) { const a = rng() * 6.283, q = Math.sqrt(rng()) * 2.1; kit.add('basaltFloor', f.rock(), M(Math.cos(a) * q, 2.4, Math.sin(a) * q, a, 0, 0, rng.range(0.2, 0.46), 0.09, rng.range(0.18, 0.4)), { tint: SOOT, shadow: false }); }
+      // Cast shell with real wall thickness; the crack is a missing wedge and both its lips show the full section.
+      const arc = Math.PI * 2 - 0.3, lip = -Math.PI / 2;
+      const outer = [[0, -0.05], [1.3, 0], [2, 0.3], [2.42, 0.85], [2.62, 1.6], [2.72, 2.6], [2.8, 3.5], [2.95, 3.56], [2.97, 3.78], [2.92, 3.84]];
+      kit.add('blackIron', splitShell(outer, [[0, 0.22], [1.15, 0.28], [1.74, 0.52], [2.1, 0.98], [2.3, 1.66], [2.4, 2.6], [2.48, 3.58], [2.6, 3.84]], arc), M(0, 0, 0, 1.42), { tint: [0.9, 0.86, 0.84], streak: 1 });
+      // The melt stands back from the lips, lower where it ran out.
+      const melt = lathe([[2.44, 2.36], [2.1, 2.42], [1.2, 2.35], [0, 2.42]], 56, { wobble: 0.04 }), mp = melt.attributes.position;
+      for (let i = 0; i < mp.count; i++) {
+        const r = Math.hypot(mp.getX(i), mp.getZ(i)), off = Math.abs(Math.atan2(mp.getZ(i), mp.getX(i)) - lip), near = Math.max(0, 1 - off / 0.75), R = Math.min(r, 2.44 - 0.42 * Math.min(1, near * 2));
+        if (r > 0.01) mp.setXYZ(i, (mp.getX(i) * R) / r, mp.getY(i) - 0.22 * near * (r / 2.44) ** 3, (mp.getZ(i) * R) / r);
+      }
+      kit.add('moltenSlag', crease(melt, 0.9), null, { grime: 0, streak: 0, vary: 0, shadow: false });
+      for (let i = 0; i < 46; i++) { const a = rng() * 6.283, q = Math.sqrt(rng()) * 2; if (q < 1.6 || Math.abs(a - 4.712) > 0.7) kit.add('rubble', f.rock(), M(Math.cos(a) * q, 2.4, Math.sin(a) * q, a, 0, 0, rng.range(0.2, 0.46), 0.09, rng.range(0.18, 0.4)), { tint: SOOT, shadow: false }); }
       // The bands parted with the shell, a little short of the crack.
       for (const [y, r] of [[1.15, 2.56], [2.35, 2.74], [3.25, 2.82]]) {
         kit.add('rivetPlate', lathe([[r - 0.08, y - 0.13], [r + 0.03, y - 0.12], [r + 0.03, y + 0.12], [r - 0.08, y + 0.13]], 64, { arc: arc - 0.24 }), M(0, 0, 0, 1.3), { tint: RUST });
         for (let i = 0; i < 44; i++) { const a = -1.3 + ((i + 0.5) / 44) * (arc - 0.24), d = v3(Math.cos(a), 0, Math.sin(a)); f.rivets(d.clone().multiplyScalar(r + 0.028).setY(y), v3(), 1, d, 0.036); }
       }
-      // Hot core behind the crack, from the floor of the bowl up to the melt.
-      kit.add('moltenSlag', lathe([[0.4, 0.06], [1.3, 0.12], [1.9, 0.42], [2.28, 0.95], [2.42, 1.6], [2.45, 2.42]], 14, { arc: 1.1, wobble: 0.05 }), M(0, 0, 0, Math.PI / 2 + 0.55), { grime: 0, streak: 0, vary: 0, shadow: false });
+      // Hot core behind the crack, a hand's depth inside the wall, from the floor of the bowl up to the melt.
+      kit.add('moltenCore', crease(lathe(subdivide([[0.3, 0.3], [1.1, 0.36], [1.56, 0.66], [1.86, 1.12], [2, 1.7], [2.03, 2.26]], 0.16), 30, { arc: 1.7, wobble: 0.14, seed: 2 }), 1.2), M(0, 0, 0, Math.PI / 2 + 0.85), { grime: 0, streak: 0, vary: 0, shadow: false });
       for (const s of [-1, 1]) {
         kit.add('blackIron', drum(0.42, 0.7, 26, 0.04), M(s * 3.02, 2.35, 0.2, 0, 0, Math.PI / 2));
         f.boltRing(v3(s * 3.36, 2.35, 0.2), v3(s, 0, 0), 0.3, 8, 0.045);
@@ -534,10 +555,30 @@ export function createProps(kit, f) {
       f.box('rivetPlate', 0.4, 0.3, 1.15, s * 3.12, 3.42, 0.1, { c: 0.03 });
       f.rivets(v3(s * 3.3, 1.8, -0.36), v3(s * 3.3, 3.2, -0.22), 7, v3(s, 0, 0), 0.03); f.rivets(v3(s * 3.3, 1.8, 0.56), v3(s * 3.3, 3.2, 0.42), 7, v3(s, 0, 0), 0.03);
     }
-    // Slag tongue: hot heart under a broken crust, stopping inside the plinth.
-    for (let i = 0; i < 40; i++) {
-      const t = rng(), a = -Math.PI / 2 - 0.12 + rng.range(-0.22, 0.22) * (1 + t), r = 2.3 + t * 1.15, y = 1.9 - t * 0.95;
-      kit.add(i % 5 === 0 ? 'moltenSlag' : 'basaltFloor', f.rock(), M(Math.cos(a) * r, y, Math.sin(a) * r, rng() * 6, 0, 0, rng.range(0.16, 0.34), rng.range(0.1, 0.2), rng.range(0.16, 0.3)), { tint: i % 5 ? SOOT : undefined, grime: 0 });
+    // Slag that ran out and froze: it fell between the shell and the ring beam and spread on the plinth.
+    const sheet = (rows, cols, at) => {
+      const pos = [], idx = [], g = new THREE.BufferGeometry();
+      for (let j = 0; j <= rows; j++) for (let k = 0; k <= cols; k++) pos.push(...at(j / rows, k / cols));
+      for (let j = 0; j < rows; j++) for (let k = 0; k < cols; k++) { const q = j * (cols + 1) + k, r = q + cols + 1; idx.push(q, q + 1, r, q + 1, r + 1, r); }
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+      kit.add('slagCrust', crease(g, 0.8), null, { tint: [0.16, 0.15, 0.15], grime: 0, streak: 0, vary: 0, shadow: false });
+    };
+    const mouth = -Math.PI / 2 - 0.12;
+    const fall = subdivide([[1.95, 2.35], [2.35, 2.08], [2.56, 1.82], [2.63, 1.45], [2.68, 1.05]], 0.05);
+    sheet(fall.length - 1, 14, (t, v) => {
+      const [r, y] = fall[Math.round(t * (fall.length - 1))], u = v * 2 - 1, d = 0.1 * (1 - u * u) * (0.5 + 0.9 * noise3(t * 7, u * 3, 1));
+      const a = mouth + (u * 0.26 * (0.65 + 0.7 * noise3(t * 6, 3, u < 0 ? 2 : 7))) / r;
+      return [Math.cos(a) * (r + d * 0.8), y + d * 0.6, Math.sin(a) * (r + d * 0.8)];
+    });
+    sheet(12, 48, (t, v) => {
+      const a = v * Math.PI * 2, c = Math.cos(a), q = Math.sin(a), reach = 0.62 + 0.75 * noise3(c * 2.2 + 4, q * 2.2, 5), x = c * 0.72 * reach * t, out = q * 0.4 * reach * t;
+      const h = (1 - t * t) ** 0.55 * (0.05 + 0.16 * noise3(x * 4, out * 4, 2)) + 0.016 * Math.sin(t * 24 + 4 * noise3(x * 3, out * 3, 6)) * (1 - t);
+      return [Math.cos(mouth) * (2.95 + out) - Math.sin(mouth) * x, 1.035 + h, Math.sin(mouth) * (2.95 + out) + Math.cos(mouth) * x];
+    });
+    // Crust that broke off as it cooled lies on the plinth to both sides.
+    for (let i = 0; i < 22; i++) {
+      const s = i % 2 ? 1 : -1, a = -Math.PI / 2 - 0.12 + s * rng.range(0.2, 0.5), r = rng.range(3.22, R - 0.08), k = rng.range(0.05, 0.15);
+      kit.add('basaltFloor', f.rock(), M(Math.cos(a) * r, 1.055 + k * 0.28, Math.sin(a) * r, rng() * 6, 0, 0, k, k * 0.6, k), { tint: SOOT, grime: 0 });
     }
     kit.pop();
     f.skirt(R * 1.9, R * 1.9, 30);

@@ -418,6 +418,8 @@ export async function create(ctx) {
       motion.uniforms.uInvVP.value.copy(invViewProj);
       // The shutter is a share of a 60 Hz frame, so blur length does not depend on the frame rate.
       motion.uniforms.uShutter.value = grade.shutter * THREE.MathUtils.clamp(1 / 60 / Math.max(raw, 1e-3), 0.25, 2);
+      const hero = ctx.systems.player?.pos;
+      if (hero) motion.uniforms.uHero.value.set(hero.x, hero.y, hero.z, 1);
       motion.uniforms.uRadial.value = pulses.explosion.v * 0.10 + pulses.damage.v * 0.02;
       blit(motion, T.post[next]);
       image = T.post[next].texture;
@@ -501,9 +503,24 @@ export async function create(ctx) {
     drawn = false;
   }
 
+  /**
+   * The first picture, with everything in it: what is hidden, and what is behind the camera. The driver finishes a program
+   * only when it is first drawn with a given vertex layout, so guns and effects that appear later must be drawn here.
+   */
+  function drawAll() {
+    const undo = [], holdsLight = (o) => { let f = false; o.traverse((c) => { f = f || c.isLight; }); return f; };
+    scene.traverse((o) => {
+      // The number of visible lamps is part of every program, so those stay as they are.
+      if (!o.visible && !holdsLight(o)) { o.visible = true; undo.push(() => { o.visible = false; }); }
+      if (o.geometry && o.frustumCulled) { o.frustumCulled = false; undo.push(() => { o.frustumCulled = true; }); }
+    });
+    try { render(0); } finally { undo.forEach((f) => f()); }
+    reset = true;
+  }
+
   const api = {
     sun, sky, grade, targets: T, stats: { gpu: timer.ms, tris: timer.tris },
-    render, setSize, prewarm, compiled,
+    render, drawAll, setSize, prewarm, compiled,
     cut() { reset = true; },
     captureSky() { syncSunNow(); sky.capture(); },
     addShake(amp = 0.5, dur = 0.4) {

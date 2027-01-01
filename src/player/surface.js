@@ -9,20 +9,22 @@ export const LAYER = { steel: 0, quilt: 1, rubber: 2, web: 3, hide: 4, cast: 5, 
 
 /** tile: metres covered by one repeat of the detail layer. wear: how readily edges chip to bare metal or thread. */
 export const SURF = {
-  plate: { color: 0x34363a, rough: 0.44, metal: 0.72, layer: LAYER.steel, tile: 0.42, wear: 0.8 },
-  plateDark: { color: 0x232528, rough: 0.52, metal: 0.66, layer: LAYER.steel, tile: 0.36, wear: 0.65 },
+  plate: { color: 0x2b2f36, rough: 0.36, metal: 0.84, layer: LAYER.steel, tile: 0.42, wear: 0.8 },
+  plateDark: { color: 0x1a1d22, rough: 0.42, metal: 0.8, layer: LAYER.steel, tile: 0.36, wear: 0.65 },
   /** Faded hull paint on the salvaged hatch cover: the palest large shape on her. */
   hatch: { color: 0x64776d, rough: 0.46, metal: 0.12, layer: LAYER.steel, tile: 0.34, wear: 0.95 },
   steel: { color: 0x8b8a86, rough: 0.36, metal: 1, layer: LAYER.turned, tile: 0.16, wear: 0.3 },
   iron: { color: 0x55555a, rough: 0.52, metal: 0.95, layer: LAYER.cast, tile: 0.2, wear: 0.6 },
   brass: { color: 0x7c6440, rough: 0.46, metal: 1, layer: LAYER.cast, tile: 0.22, wear: 0.5, patina: 0.5 },
   copper: { color: 0xc67a52, rough: 0.42, metal: 1, layer: LAYER.turned, tile: 0.12, wear: 0.4, patina: 0.8 },
-  quilt: { color: 0x575345, rough: 0.9, metal: 0, layer: LAYER.quilt, tile: 0.22, wear: 0.1 },
-  canvas: { color: 0x625c4a, rough: 0.88, metal: 0, layer: LAYER.canvas, tile: 0.11, wear: 0.3 },
-  rubber: { color: 0x2d3134, rough: 0.62, metal: 0, layer: LAYER.rubber, tile: 0.1, wear: 0.2 },
-  web: { color: 0x4a4434, rough: 0.86, metal: 0, layer: LAYER.web, tile: 0.05, wear: 0.35 },
-  hide: { color: 0x4b3a2b, rough: 0.66, metal: 0, layer: LAYER.hide, tile: 0.09, wear: 0.4 },
-  hideDark: { color: 0x302a26, rough: 0.64, metal: 0, layer: LAYER.hide, tile: 0.08, wear: 0.35 },
+  quilt: { color: 0x625b4b, rough: 0.94, metal: 0, layer: LAYER.quilt, tile: 0.22, wear: 0.1 },
+  canvas: { color: 0x5f5848, rough: 0.92, metal: 0, layer: LAYER.canvas, tile: 0.11, wear: 0.3 },
+  /** Trousers: a darker, heavier cloth than the jacket, so the legs part from the trunk and the boots from the legs. */
+  drill: { color: 0x45413a, rough: 0.96, metal: 0, layer: LAYER.canvas, tile: 0.14, wear: 0.2 },
+  rubber: { color: 0x15181b, rough: 0.46, metal: 0, layer: LAYER.rubber, tile: 0.1, wear: 0.2 },
+  web: { color: 0x2f2a21, rough: 0.88, metal: 0, layer: LAYER.web, tile: 0.05, wear: 0.35 },
+  hide: { color: 0x4a2e1c, rough: 0.6, metal: 0, layer: LAYER.hide, tile: 0.09, wear: 0.4 },
+  hideDark: { color: 0x231914, rough: 0.56, metal: 0, layer: LAYER.hide, tile: 0.08, wear: 0.35 },
 };
 
 const mod = (a, n) => ((a % n) + n) % n;
@@ -209,6 +211,9 @@ function textures(renderer) {
   return shared;
 }
 
+/** Body parts that shade one another, as capsules. Filled in by the rig before each draw. */
+export const SHADES = 11;
+
 const VERT_HEAD = /* glsl */`
 attribute vec4 aSurf; attribute vec4 aMask;
 varying vec4 vSurf; varying vec4 vMask; varying vec3 vBind; varying vec3 vBindN; varying vec2 vDUv;
@@ -220,12 +225,26 @@ vSurf = aSurf; vMask = aMask; vBind = position; vBindN = normal; vDUv = uv;
 const FRAG_HEAD = /* glsl */`
 uniform mediump sampler2DArray tDetail; uniform sampler2D tSuit;
 uniform float uWet, uFade, uHeat; uniform vec3 uStripe, uRim;
+uniform vec4 uOccA[${SHADES}], uOccB[${SHADES}], uFloor;
 varying vec4 vSurf; varying vec4 vMask; varying vec3 vBind; varying vec3 vBindN; varying vec2 vDUv;
-vec3 suitAlb; vec4 suitDet; float suitRough, suitMetal, suitCav, suitHot, suitBead;
+vec3 suitAlb; vec4 suitDet; float suitRough, suitMetal, suitCav, suitHot, suitBead, suitOcc;
 // Two planar lookups in the bind pose, blended by facing: never swims and has no seams at uv edges.
 vec4 suitNoise(float s) {
   vec3 w = abs(vBindN); w.xz += 0.001; float k = smoothstep(0.35, 0.65, w.x / (w.x + w.z));
   return mix(texture2D(tSuit, vBind.xy * s), texture2D(tSuit, vBind.zy * s + 0.37), k);
+}
+// Light the rest of her body keeps off this point: the pack off the back, the skirt and trunk off the thighs, arms off the
+// flanks. Each part is a capsule in view space; the ground takes what would come from below.
+float suitShade(vec3 P, vec3 N) {
+  float o = 1.0;
+  for (int i = 0; i < ${SHADES}; i++) {
+    vec3 a = uOccA[i].xyz, ab = uOccB[i].xyz - a;
+    vec3 d = a + ab * clamp(dot(P - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0) - P;
+    float l2 = max(dot(d, d), 1e-5), r = uOccA[i].w;
+    o *= 1.0 - 0.88 * clamp(dot(N, d) * inversesqrt(l2) * 0.9 + 0.1, 0.0, 1.0) * min(1.0, r * r / l2);
+  }
+  float h = max(0.0, dot(uFloor.xyz, P) + uFloor.w);
+  return o * (1.0 - 0.7 * (0.5 - 0.5 * dot(N, uFloor.xyz)) * exp(-h * 4.5));
 }
 float suitDither() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); }
 `;
@@ -278,7 +297,7 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
     // Cloth and rubber fade and fray where they stand proud.
     float worn = smoothstep(0.55, 0.95, hgt * 0.55 + edge * 0.5 + (n2.y - 0.4) * 0.7) * vSurf.w * 2.0;
     suitAlb = mix(suitAlb, suitAlb * 1.65 + 0.012, clamp(worn, 0.0, 1.0));
-    suitAlb *= cloth ? mix(layer == 1 ? 0.58 : 0.4, 1.06, smoothstep(0.15, 0.72, hgt)) : 0.8 + 0.3 * hgt;
+    suitAlb *= cloth ? mix(layer == 1 ? 0.84 : 0.5, 1.04, smoothstep(0.15, 0.72, hgt)) : 0.8 + 0.3 * hgt;
     // Salt bloom where sea water has dried.
     suitAlb = mix(suitAlb, vec3(0.3, 0.29, 0.26), smoothstep(0.6, 0.85, n2.x * 0.6 + n1.y * 0.4) * 0.16 * float(cloth));
   }
@@ -287,10 +306,10 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
   suitAlb = mix(suitAlb, vec3(0.03, 0.029, 0.027), grime * 0.62);
   suitRough = mix(suitRough, 0.88, grime * 0.55);
   suitMetal *= 1.0 - grime * 0.55;
-  float silt = smoothstep(0.42, 0.0, vBind.y + (n2.y - 0.5) * 0.4) * (0.35 + 0.65 * n3.y);
-  suitAlb = mix(suitAlb, vec3(0.13, 0.115, 0.09), silt * 0.55);
+  float silt = smoothstep(0.24, 0.0, vBind.y + (n2.y - 0.5) * 0.4) * (0.35 + 0.65 * n3.y);
+  suitAlb = mix(suitAlb, vec3(0.13, 0.115, 0.09), silt * 0.4);
   suitRough = mix(suitRough, 0.8, silt * 0.5);
-  suitCav = mix(0.35, 1.0, ao);
+  suitCav = mix(0.16, 1.0, smoothstep(0.05, 0.95, ao));
 
   // Rain. Cloth soaks it up and darkens; hard parts carry a film on top, runs down the sides, and beads between them.
   float upF = clamp(vBindN.y * 0.6 + 0.4, 0.0, 1.0);
@@ -339,7 +358,8 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
   const { detail, noise } = textures(ctx.renderer);
   const u = {
     tDetail: { value: detail }, tSuit: { value: noise }, uWet: { value: wet }, uFade: { value: 1 },
-    uHeat: { value: 0 }, uRim: { value: new THREE.Color(0.36, 0.36, 0.35) }, uStripe: { value: new THREE.Color(stripe) },
+    uHeat: { value: 0 }, uFloor: { value: new THREE.Vector4(0, 1, 0, 0) },
+    uOccA: { value: Array.from({ length: SHADES }, () => new THREE.Vector4()) }, uOccB: { value: Array.from({ length: SHADES }, () => new THREE.Vector4()) }, uRim: { value: new THREE.Color(0.36, 0.36, 0.35) }, uStripe: { value: new THREE.Color(stripe) },
   };
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
   m.name = 'warden-suit';
@@ -353,12 +373,15 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = suitMetal;')
       .replace('#include <normal_fragment_maps>', FRAG_NORMAL)
       .replace('#include <emissivemap_fragment>', `totalEmissiveRadiance += vec3(1.0, 0.24, 0.04) * suitHot * suitHot * 2.2;
-        // A cool edge from above and a little fill keep her readable against dark ground and backlight.
+        // A trace of cool light from above, enough to find her outline in the dark and no more: shade has to stay shade.
+        suitOcc = suitShade(-vViewPosition, normal);
         {
           vec3 vd = normalize(vViewPosition);
-          float sky = 0.35 + 0.65 * clamp(dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz) * 0.5 + 0.5, 0.0, 1.0);
-          float rim = pow(1.0 - clamp(dot(normal, vd), 0.0, 1.0), 3.5);
-          totalEmissiveRadiance += uRim * suitCav * sky * (suitAlb * 0.27 + rim * 0.07);
+          float up = dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), sky = 0.12 + 0.88 * clamp(up * 0.5 + 0.5, 0.0, 1.0);
+          float rim = pow(1.0 - clamp(dot(normal, vd), 0.0, 1.0), 3.5) * smoothstep(-0.1, 0.6, up);
+          // Cool from the sky, warmer where the floor sends it back; where she touches cover or herself there is none.
+          vec3 tone = mix(vec3(1.0, 0.82, 0.66), vec3(0.94, 1.0, 1.06), clamp(up * 0.5 + 0.5, 0.0, 1.0));
+          totalEmissiveRadiance += uRim * tone * suitCav * suitOcc * cwAmbient(-vViewPosition) * sky * (suitAlb * 0.08 + rim * 0.018);
         }`)
       .replace('#include <aomap_fragment>', `
         // Beside a furnace the lamp light would burn her out to one flat colour: roll the top off and keep the shape.
@@ -368,11 +391,12 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
           float glint = max(max(reflectedLight.directSpecular.r, reflectedLight.directSpecular.g), reflectedLight.directSpecular.b), hotter = max(0.0, glint - 1.1);
           reflectedLight.directSpecular *= glint > 1.1 ? (1.1 + hotter / (1.0 + hotter * 0.7)) / glint : 1.0;
         }
-        reflectedLight.indirectDiffuse *= suitCav;
-        reflectedLight.indirectSpecular *= clamp(pow(suitCav, 1.4) + 0.05, 0.0, 1.0);
+        reflectedLight.indirectDiffuse *= suitCav * suitOcc;
+        reflectedLight.directDiffuse *= mix(0.6, 1.0, suitOcc);
+        reflectedLight.indirectSpecular *= clamp(pow(suitCav, 1.4) + 0.05, 0.0, 1.0) * mix(0.25, 1.0, suitOcc);
         reflectedLight.directSpecular *= mix(0.55, 1.0, suitCav);`);
   };
-  m.customProgramCacheKey = () => 'warden-suit-10';
+  m.customProgramCacheKey = () => 'warden-suit-12';
   return m;
 }
 

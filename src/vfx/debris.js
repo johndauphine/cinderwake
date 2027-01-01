@@ -161,22 +161,7 @@ function chunkGeo(rng, sy, sx = 1, sz = 1) {
   return slab(pts, sy, 0.2, warp, { top: s, bottom: s, rim: s }).toNonIndexed();
 }
 
-/** Cooled slag: a low, lumpy dome. */
-function lumpGeo(rng) {
-  const g = new THREE.IcosahedronGeometry(0.5, 3), p = g.attributes.position, tag = new Float32Array(p.count * 3), k = [rng() * 6, rng() * 6, rng() * 6];
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const s = 1 + 0.22 * Math.sin(x * 9 + k[0]) * Math.sin(z * 8 + k[1]) + 0.12 * Math.sin(y * 13 + x * 11 + k[2]);
-    p.setXYZ(i, x * s * 1.15, y * s * 0.42, z * s * 0.9); tag[i * 3] = 0.25;
-  }
-  g.setAttribute('aSurf', new THREE.BufferAttribute(tag, 3));
-  // The triangles share no vertices, so computed normals would facet it; a dome's own normal is smooth.
-  const N = g.attributes.normal, v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) { v.set(p.getX(i) / 1.3, p.getY(i) / 0.18, p.getZ(i) / 0.8).normalize(); N.setXYZ(i, v.x, v.y, v.z); }
-  return g;
-}
-
-const KINDS = ['shardA', 'shardB', 'shardC', 'stone', 'splinter', 'scrap', 'lump'];
+const KINDS = ['shardA', 'shardB', 'shardC', 'stone', 'splinter', 'scrap'];
 
 export class Debris {
   constructor(rng, group, scale) {
@@ -187,7 +172,7 @@ export class Debris {
     const g = rng.fork ? rng.fork(5) : rng;
     const geos = {
       shardA: shardGeo(g, 6, 0.75), shardB: shardGeo(g, 8, 0.6), shardC: shardGeo(g, 5, 1.1),
-      stone: chunkGeo(g, 0.62), splinter: chunkGeo(g, 0.07, 0.16, 1.6), scrap: chunkGeo(g, 0.10, 1.0, 0.6), lump: lumpGeo(g),
+      stone: chunkGeo(g, 0.62), splinter: chunkGeo(g, 0.07, 0.16, 1.6), scrap: chunkGeo(g, 0.10, 1.0, 0.6),
     };
     geos.stone.computeVertexNormals(); geos.splinter.computeVertexNormals(); geos.scrap.computeVertexNormals();
     const mats = {

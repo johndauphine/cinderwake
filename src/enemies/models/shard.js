@@ -104,16 +104,16 @@ export function sculpt(s) {
     [[0.026, -0.075, 0.21], [0.05, -0.085, 0.1], [0.066, -0.07, -0.05]],
     [[0.03, -0.03, 0.235], [0.074, -0.005, 0.1], [0.09, 0.005, -0.06]],
     [[0.024, 0.01, 0.17], [0.034, 0.05, 0.07], [0.042, 0.075, -0.06]]], { t: 0.01, soft: 0.3, snap: { l: 0.04, r: 0.02 } }));
-  // Pale splinters fanned out from both halves like a broken bowl, each at its own angle: what shows of it at a distance.
-  const splinter = (foot, tip, w, snap) => {
-    const mid = foot.map((a, i) => mix(a, tip[i], 0.55));
+  // A torn sail of pale fins, each broad at its foot and broken to a point, overlapping down the back of the head: what shows of it at a distance.
+  const fin = (foot, tip, w, snap) => {
+    const mid = foot.map((a, i) => mix(a, tip[i], 0.5));
     s.slab([
       [[foot[0] - 0.008, foot[1], foot[2] + w], [foot[0] + 0.014, foot[1] - 0.005, foot[2]], [foot[0], foot[1], foot[2] - w]],
-      [[mid[0], mid[1], mid[2] + w * 1.25], [mid[0] + 0.012, mid[1], mid[2]], [mid[0], mid[1], mid[2] - w * 1.1]],
-      [[tip[0], tip[1] - 0.03, tip[2] + w * 0.75], [tip[0] + 0.006, tip[1], tip[2]], [tip[0], tip[1] - 0.055, tip[2] - w * 0.6]]], { t: 0.011, pitch: 0.034, soft: 0.3, snap });
+      [[mid[0], mid[1], mid[2] + w * 0.72], [mid[0] + 0.012, mid[1], mid[2]], [mid[0], mid[1] - 0.01, mid[2] - w * 0.55]],
+      [[tip[0], tip[1] - 0.02, tip[2] + w * 0.12], [tip[0] + 0.004, tip[1], tip[2]], [tip[0], tip[1] - 0.02, tip[2] - w * 0.1]]], { t: 0.011, pitch: 0.034, soft: 0.2, corner: 0.02, snap });
   };
-  s.use('white'); splinter([0.062, 0.05, 0.02], [0.125, 0.27, -0.06], 0.05, { t: 0.03 }); splinter([0.068, 0.06, -0.1], [0.2, 0.25, -0.2], 0.05, { t: 0.02, r: 0.02 });
-  mirrored(() => { splinter([0.058, 0.04, 0.0], [0.15, 0.2, -0.07], 0.045, { t: 0.04 }); s.use('celadon'); splinter([0.06, 0.05, -0.08], [0.17, 0.15, -0.19], 0.036, { t: 0.02 }); });
+  s.use('white'); fin([0.05, 0.055, 0.06], [0.1, 0.3, -0.13], 0.085, { r: 0.02 }); fin([0.064, 0.065, -0.03], [0.19, 0.27, -0.26], 0.085, { r: 0.03 }); fin([0.07, 0.06, -0.11], [0.27, 0.17, -0.37], 0.07, { l: 0.02 });
+  mirrored(() => { fin([0.05, 0.045, 0.02], [0.17, 0.2, -0.15], 0.085, { t: 0.06, r: 0.02 }); s.use('celadon'); fin([0.06, 0.05, -0.08], [0.26, 0.13, -0.3], 0.07, { r: 0.03 }); });
 
   for (const [k, x] of [['L', 1], ['R', -1]]) limbs(s, b, k, x);
 }
@@ -130,17 +130,17 @@ function limbs(s, b, k, x) {
     [[-0.02, 0.05, 0.05], [0.025, 0.09, -0.02], [0.015, 0.12, -0.12]]], { t: 0.011, snap: x > 0 ? { b: 0.03 } : { b: 0.07, r: 0.03 } }));
   s.use('brass').at({ p: [0.09 * x, -0.045, 0.0], r: [0, 0, -HALF * x] }, () => s.bolt(0.01));
 
-  // Knife: a long blade of burnt, chipped iron running past the elbow as a spur, with one scale of glaze left on it.
+  // Knife: a long pale blade with an iron spine, running past the elbow as a spur and clasped by one iron scale.
   b(`blade${k}`, 'iron'); hinge(s, 0.036, 0.04);
   s.loft([{ p: [0, 0.14, -0.045], w: 0.006, h: 0.012, e: 3 }, { p: [0, 0.05, -0.02], w: 0.012, h: 0.022, e: 4 }, { p: [0, -0.1, -0.012], w: 0.013, h: 0.024, e: 4 }, { p: [0, -0.34, 0.008], w: 0.011, h: 0.02, e: 4 }, { p: [0, -0.54, -0.008], w: 0.009, h: 0.017, e: 4 }, { p: [0, -0.655, -0.04], w: 0.002, h: 0.004, e: 3 }], { segs: 10, steps: 4 });
   outside(() => {
-    s.slab([
+    s.use(x > 0 ? 'celadon' : 'white').slab([
       [[0.01, -0.61, -0.005], [0.014, -0.6, -0.022], [0.011, -0.58, -0.034]],
       [[0.009, -0.42, 0.072], [0.024, -0.42, 0.022], [0.014, -0.4, -0.018]],
       [[0.009, -0.16, 0.082], [0.027, -0.16, 0.01], [0.015, -0.14, -0.04]],
       [[0.01, 0.04, 0.035], [0.027, 0.06, -0.03], [0.016, 0.04, -0.06]],
       [[0.011, 0.23, -0.075], [0.015, 0.25, -0.095], [0.012, 0.21, -0.105]]], { t: 0.0095, chip: 0.01, pitch: 0.03, wear: 0.6, snap: { l: 0.016 } });
-    s.use(x > 0 ? 'white' : 'celadon').slab([
+    s.use('iron').slab([
       [[0.024, -0.34, 0.045], [0.036, -0.4, 0.012], [0.024, -0.33, -0.01]],
       [[0.027, -0.14, 0.062], [0.042, -0.16, 0.01], [0.026, -0.15, -0.032]],
       [[0.022, 0.05, 0.02], [0.034, 0.1, -0.025], [0.022, 0.07, -0.05]]], { t: 0.008, pitch: 0.03, snap: { b: 0.05, r: 0.012 } });

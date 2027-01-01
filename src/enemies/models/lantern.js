@@ -10,11 +10,12 @@ export const DIM = { hover: 2.3, tail: 0.15 };
 
 export const rig = new Rig()
   .bone('core', null)
-  .bone('husk', 'core', [0, 0, 0], { hp: 60, part: 'body' })
+  .bone('cheekL', 'core', [0, 0, 0], { hp: 36, part: 'body' })
+  .bone('cheekR', 'core', [0, 0, 0], { hp: 30, part: 'body' })
   .bone('crest', 'core', [0, 0.26, -0.1], { hp: 40, part: 'head' })
   .bone('emitter', 'core', [0, -0.03, 0.22])
-  .bone('ringA', 'core', [0, 0, -0.2])
-  .bone('ringB', 'ringA', [0, 0, -0.1])
+  .bone('ringA', 'core', [0, 0, -0.2], { hp: 999, part: 'hoop' })
+  .bone('ringB', 'ringA', [0, 0, -0.1], { hp: 999, part: 'hoop' })
   .bone('tail0', 'core', [0, -0.4, 0]);
 for (let i = 1; i < 5; i++) rig.bone(`tail${i}`, `tail${i - 1}`, [0, -DIM.tail, 0]);
 
@@ -37,15 +38,15 @@ export function sculpt(s) {
   // Husk: a split prow. The left cheek is whole and runs far back, the right one broke off short; a cowl roofs the emitter.
   const slab = { t: 0.018, chip: 0.006, pitch: 0.028 };
   const keen = { ...slab, soft: 0.3 };
-  b('husk', 'white').slab([
+  b('cheekL', 'white').slab([
     [[0.12, -0.1, 0.5], [0.25, -0.27, 0.1], [0.24, -0.14, -0.24]],
     [[0.125, 0.0, 0.6], [0.33, 0.0, 0.1], [0.33, 0.06, -0.42]],
     [[0.12, 0.1, 0.46], [0.24, 0.29, 0.04], [0.22, 0.2, -0.3]]], { ...keen, snap: { b: 0.04, t: 0.03 }, mark: { u: 0.5, v: 0.5, size: 0.1 } });
-  s.use('celadon').slab([
+  b('cheekR', 'celadon').slab([
     [[-0.22, -0.13, -0.1], [-0.26, -0.24, 0.08], [-0.14, -0.1, 0.38]],
     [[-0.31, 0.05, -0.14], [-0.32, 0.04, 0.1], [-0.13, 0.0, 0.44]],
     [[-0.2, 0.26, -0.1], [-0.23, 0.29, 0.05], [-0.14, 0.1, 0.36]]], { ...keen, snap: { b: 0.06, l: 0.06 } });
-  s.use('white').slab([
+  b('cheekL', 'white').slab([
     [[-0.06, 0.12, 0.4], [0.0, 0.11, 0.52], [0.06, 0.12, 0.4]],
     [[-0.12, 0.23, 0.2], [0.0, 0.29, 0.24], [0.13, 0.24, 0.2]],
     [[-0.05, 0.36, -0.04], [0.01, 0.42, -0.08], [0.07, 0.37, -0.04]]], { ...keen, snap: { l: 0.02 } });
@@ -54,10 +55,10 @@ export function sculpt(s) {
     [[0.18, -0.2, -0.15], [0.07, -0.3, -0.24], [0.0, -0.24, -0.23]],
     [[0.25, 0.01, -0.18], [0.1, 0.0, -0.32], [-0.01, 0.0, -0.31]],
     [[0.2, 0.16, -0.17], [0.08, 0.22, -0.28], [0.02, 0.15, -0.27]]], { ...slab, snap: { t: 0.06 } });
-  s.use('white').slab([
+  b('cheekR', 'white').slab([
     [[-0.09, -0.1, -0.26], [-0.18, -0.15, -0.21], [-0.23, -0.08, -0.12]],
     [[-0.08, 0.2, -0.27], [-0.17, 0.25, -0.21], [-0.21, 0.16, -0.12]]], { ...slab, snap: { b: 0.05, t: 0.04 } });
-  s.use('brass'); for (const [x, y, z, a] of [[0.325, -0.02, 0.1, -HALF], [-0.33, 0.05, 0.09, HALF]]) s.at({ p: [x, y, z], r: [0, 0, a] }, () => s.bolt(0.016));
+  for (const [n, x, y, z, a] of [['cheekL', 0.325, -0.02, 0.1, -HALF], ['cheekR', -0.33, 0.05, 0.09, HALF]]) b(n, 'brass').at({ p: [x, y, z], r: [0, 0, a] }, () => s.bolt(0.016));
 
   // Crest: three blades laid well back, none the same length.
   b('crest', 'white').slab([
@@ -93,8 +94,8 @@ export function sculpt(s) {
       [[-w, 0, r + 0.012], [0, 0, r + 0.045], [w, 0, r + 0.0]],
       [[-w * 0.7, up * 0.8, r - 0.02], [-w * 0.1, up, r + 0.0], [w * 0.4, up * 0.6, r - 0.03]]], { ...slab, t: 0.013, snap: { t: 0.03, b: 0.03 } }));
   });
-  b('ringA'); hoop(0.45, 0.02, -0.5, 4.1, [[HALF, 0.11, 0.3, 0.05, 'white'], [3.5, 0.08, 0.2, 0.06, 'celadon']]);
-  b('ringB'); hoop(0.58, 0.022, 0.0, 3.3, [[0.5, 0.14, 0.36, 0.06, 'white'], [2.7, 0.1, 0.27, 0.06, 'celadon']]);
+  b('ringA'); hoop(0.45, 0.028, -0.5, 4.1, [[HALF, 0.11, 0.3, 0.05, 'white'], [3.5, 0.08, 0.2, 0.06, 'celadon']]);
+  b('ringB'); hoop(0.58, 0.031, 0.0, 3.3, [[0.5, 0.14, 0.36, 0.06, 'white'], [2.7, 0.1, 0.27, 0.06, 'celadon']]);
 
   // Tail: a chain of iron links with a splinter wedged in each, ending in a barb.
   for (let i = 0; i < 5; i++) {

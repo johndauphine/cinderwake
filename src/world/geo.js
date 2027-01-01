@@ -148,16 +148,16 @@ export function chamferBox(w, h, d, c = 0.02) {
 }
 
 /** Rough-hewn stone block: worn corners, uneven faces, the odd broken edge. */
-export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, chip = 0.5, slant = false, joint = false, open = false, flank = false, seam = null } = {}) {
+export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, chip = 0.5, slant = false, joint = false, open = false, flank = false, seam = null, cuts: broken = 0, wear = 0 } = {}) {
   const n = (v) => Math.max(1, Math.min(6, Math.round(v / seg)));
   const src = new THREE.BoxGeometry(w, h, d, n(w) + 1, n(h) + 1, n(d));
   const p = src.attributes.position, s = rng() * 900;
   const cuts = [];
-  if (rng() < chip) {
-    const k = rng() < 0.3 ? 2 : 1;
+  if (broken || rng() < chip) {
+    const k = broken || (rng() < 0.3 ? 2 : 1);
     for (let i = 0; i < k; i++) {
-      const dir = V(rng.pick([-1, 1]) * rng.range(0.4, 1), rng.pick([-1, 1]) * rng.range(0.4, 1), rng.range(0.2, 1)).normalize();
-      cuts.push({ dir, off: (Math.abs(dir.x) * w + Math.abs(dir.y) * h + Math.abs(dir.z) * d) / 2 - rng.range(0.05, 0.16) });
+      const dir = V(rng.pick([-1, 1]) * rng.range(0.4, 1), rng.pick([-1, 1]) * rng.range(0.4, 1), rng.range(0.2, 1) * (broken ? rng.pick([-1, 1]) : 1)).normalize();
+      cuts.push({ dir, off: (Math.abs(dir.x) * w + Math.abs(dir.y) * h + Math.abs(dir.z) * d) / 2 - (broken ? rng.range(0.1, 0.26) : rng.range(0.05, 0.16)) });
     }
   }
   // A block sheared through on its way down.
@@ -168,7 +168,9 @@ export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, 
     // Pull corners and edges in.
     const ex = Math.max(0, Math.abs(q.x) - w / 2 + round) / round, ey = Math.max(0, Math.abs(q.y) - h / 2 + round) / round;
     const ez = Math.max(0, Math.abs(q.z) - d / 2 + round) / round;
-    const e = Math.max(0, Math.hypot(ex, ey, ez) - 1) * round * 0.75;
+    let e = Math.max(0, Math.hypot(ex, ey, ez) - 1) * round * 0.75;
+    // Arrises are knocked off in bites of different depth.
+    if (wear) e += wear * Math.max(Math.min(ex, ey), Math.min(ex, ez), Math.min(ey, ez)) * Math.max(0, noise3(q.x * 5 + s, q.y * 5, q.z * 5) - 0.3);
     const wob = (fbm3(q.x * 1.9 + s, q.y * 1.9, q.z * 1.9 + s, 3) - 0.5) * 2 * amp;
     const l = q.length() || 1;
     q.x -= (q.x / l) * e - Math.sign(q.x) * (ex > 0.99 ? wob : 0);
@@ -180,7 +182,7 @@ export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, 
     }
     p.setXYZ(i, q.x, q.y, q.z);
   }
-  const g = crease(src, 0.62);
+  const g = crease(src, broken ? 0.38 : 0.62);
   if (joint) {
     // Faces inside a wall joint see little light; without this, lamps outline every block.
     const r = g.attributes.position, nr = g.attributes.normal, sh = new Float32Array(r.count);
@@ -282,19 +284,51 @@ export function lathe(profile, seg = 24, { arc = Math.PI * 2, wobble = 0, seed =
   return make(pos, nor, uv, idx);
 }
 
-/** Tears the two open edges of a partial lathe: rim points wander along the arc by height. */
-export function tearArc(g, arc, seed, reach = 0.3, amp = 0.2) {
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    let a = Math.atan2(z, x);
-    if (a < -1e-4) a += Math.PI * 2;
-    const k0 = Math.max(0, 1 - a / reach), k1 = Math.max(0, 1 - (arc - a) / reach);
-    const w = (s) => (noise3(y * 2.3 + s, s, 1) + 0.6 * noise3(y * 7.1, s, 3) - 0.8) * amp;
-    const d = k0 * w(seed) + k1 * w(seed + 9), c = Math.cos(d), s = Math.sin(d);
-    p.setX(i, x * c - z * s); p.setZ(i, x * s + z * c);
+/** Cuts the legs of a polyline into pieces no longer than `step`; corners stay. */
+export function subdivide(line, step) {
+  const out = [line[0]];
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1], b = line[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step);
+    for (let k = 1; k <= n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
   }
-  return g;
+  return out;
+}
+
+/**
+ * Cast vessel split open: outer and inner wall over an arc, with the full thickness showing in two torn lips.
+ * Both profiles run bottom to top as [r, y]. Edges wander by height and bulge mid-wall, so each lip has broken bevels.
+ */
+export function splitShell(outer, inner, arc, { seg = 50, seed = 4, wobble = 0.035, reach = 0.3, amp = 0.2 } = {}) {
+  const o = subdivide(outer, 0.19), n = subdivide(inner, 0.19), line = [...o, ...n.slice().reverse()], pos = [], idx = [];
+  const drift = (y, s) => (noise3(y * 2.3 + s, s, 1) + 0.6 * noise3(y * 7.1, s, 3) + 0.4 * noise3(y * 17, s, 5) - 1) * amp;
+  const at = (r, y, a, push = 0) => {
+    const c = Math.cos(a), s = Math.sin(a), k = r * (1 + (noise3(c * 1.7 + seed, y * 1.3, s * 1.7) - 0.5) * wobble);
+    const b = a + Math.max(0, 1 - a / reach) * drift(y, seed) + Math.max(0, 1 - (arc - a) / reach) * drift(y, seed + 9) + push;
+    pos.push(Math.cos(b) * k, y, Math.sin(b) * k);
+  };
+  const grid = (rows, cols, base, flip) => {
+    for (let j = 0; j < rows - 1; j++) for (let k = 0; k < cols - 1; k++) {
+      const a = base + j * cols + k, b = a + cols;
+      if (flip) idx.push(a, a + 1, b, a + 1, b + 1, b); else idx.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+  };
+  for (const [r, y] of line) for (let k = 0; k <= seg; k++) at(r, y, (k / seg) * arc);
+  grid(line.length, seg + 1, 0, false);
+  for (const end of [0, arc]) {
+    const base = pos.length / 3, out = end ? 1 : -1;
+    o.forEach(([r, y], j) => {
+      const t = (j / (o.length - 1)) * (n.length - 1), i = Math.min(n.length - 2, Math.floor(t)), q = [n[i][0] + (n[i + 1][0] - n[i][0]) * (t - i), n[i][1] + (n[i + 1][1] - n[i][1]) * (t - i)];
+      [0, 0.2, 0.5, 0.8, 1].forEach((u, k) => {
+        const R = r + (q[0] - r) * u, bulge = k % 4 ? (0.05 + 0.13 * noise3(y * 6.5, k * 1.7, seed + end)) * (k === 2 ? 1 : 0.62) : 0;
+        at(R, y + (q[1] - y) * u, end, (out * bulge) / Math.max(0.6, R));
+      });
+    });
+    grid(o.length, 5, base, !end);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return crease(g, 0.55);
 }
 
 /** Closed cylinder with chamfered rims, along Y, centred. */
@@ -442,7 +476,7 @@ export function chainLink(half = 0.075, w = 0.045, r = 0.016) {
 }
 
 /** Domed rivet head on +Y. */
-export const rivetHead = (r = 0.022) => lathe([[r * 1.1, 0], [r * 0.88, r * 0.5], [0, r * 0.82]], 6);
+export const rivetHead = (r = 0.022) => lathe([[r * 1.1, 0], [r * 0.88, r * 0.5], [0, r * 0.82]], r < 0.03 ? 5 : 6);
 
 /** Hex nut with a stud end on +Y; the smallest go without the stud. */
 export function hexBolt(r = 0.03) {
@@ -451,7 +485,7 @@ export function hexBolt(r = 0.03) {
 }
 
 /** Pipe flange about Y: two bolted plates with a gasket gap. */
-export function flange(r, w = 0.09, seg = r > 0.15 ? 20 : r > 0.09 ? 18 : 12) {
+export function flange(r, w = 0.09, seg = r > 0.15 ? 16 : r > 0.09 ? 14 : 10) {
   const R = r * 1.5 + 0.025, h = w / 2, g = 0.006;
   return lathe([[r, -h - 0.03], [r * 1.12, -h - 0.02], [r * 1.18, -h], [R - 0.008, -h], [R, -h + 0.008], [R, -g - 0.004], [R - 0.012, -g],
     [R - 0.012, g], [R, g + 0.004], [R, h - 0.008], [R - 0.008, h], [r * 1.18, h], [r * 1.12, h + 0.02], [r, h + 0.03]], seg);
@@ -552,7 +586,13 @@ export function roofSheet(w, len, rng, tear = 0.4) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
-  return crease(g, 0.12);
+  const out = crease(g, 0.12);
+  /** Height of the sheet at x, z, or null where it is torn away. */
+  out.userData.at = (x, z) => {
+    const v = (z / len + 0.5) * nz, j = Math.min(nz - 1, Math.max(0, Math.floor(v))), [a, b] = ends.map((e) => e[j][0] + (e[j][1] - e[j][0]) * (v - j));
+    return x > a + 0.04 && x < b - 0.04 ? lift(x, z) : null;
+  };
+  return out;
 }
 
 // ---------------------------------------------------------------- merging

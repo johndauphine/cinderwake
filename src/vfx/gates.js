@@ -8,11 +8,39 @@ import { MAX_GLOWS } from './particles.js';
 
 // ---- falling water -------------------------------------------------------------------------------------------------
 
-const WATER_VERT = (b) => /* glsl */`${b.vertex}
-attribute vec4 aLayer;            // start depth, outward speed, seed, half width; half width < 0 marks the foam at the foot
-uniform float uTime, uDrop;
+/** Light on water, per vertex. Needs the bridge's vertex code and the shared uniforms. */
+export const WATER_LIGHT = /* glsl */`
 uniform vec3 uSunDir, uSunCol, uSky, uGround;
 uniform vec4 uGlowPos[${MAX_GLOWS}]; uniform vec3 uGlowCol[${MAX_GLOWS}];
+void waterLight(vec3 p, vec3 normal, out vec3 amb, out vec3 key){
+  amb = mix(uGround, uSky, 0.72); key = uSunCol * sunAt(p) * (0.35 + 0.4 * abs(dot(normal, uSunDir)));
+  for (int j = 0; j < ${MAX_GLOWS}; j++) {
+    if (uGlowPos[j].w <= 0.0) continue;
+    vec3 d = uGlowPos[j].xyz - p; float q = dot(d, d), r = uGlowPos[j].w, f = max(1.0 - q / (r * r), 0.0);
+    vec3 c = uGlowCol[j] * f * f / (q + 0.6);
+    key += c / (1.0 + max(c.r, c.g) * 0.5) * 0.5;
+  }
+}`;
+/** Aerated water scatters like milk. Clear water shows what is behind it, bent and darkened, under a tight highlight. */
+export const WATER_SHADE = (b) => /* glsl */`
+/** What lies behind, bent by the surface: last frame at half size, which is blurred enough to hide that it is a frame old. */
+vec3 behind(vec2 bend){
+  ${b.on ? 'if (cwOn > 0.5) { vec2 uv = clamp(gl_FragCoord.xy * cwRes.zw + bend, vec2(0.004), vec2(0.996)); return min(textureLod(cwPrev, uv, 1.0).rgb, vec3(4.0)); }' : ''}
+  return vec3(0.02, 0.03, 0.03);
+}
+vec3 waterShade(vec3 amb, vec3 key, float slope, float lift, float clear){
+  vec3 sun = mix(vec3(dot(key, vec3(0.3, 0.55, 0.15))), key, 0.55), sky = mix(vec3(dot(amb, vec3(0.3, 0.55, 0.15))), amb, 0.5);
+  float shade = 0.60 + 0.34 * slope + 0.30 * lift, edgeOn = pow(clamp(0.18 + 0.8 * abs(slope) + 0.25 * abs(lift), 0.0, 1.0), 1.6);
+  vec3 white = vec3(0.60, 0.66, 0.66) * (sky * (0.70 + 0.5 * lift) + sun * max(shade, 0.08) * 0.7);
+  vec3 glass = behind(vec2(slope, lift) * 0.028) * vec3(0.46, 0.58, 0.57) + sky * (0.04 + 0.55 * edgeOn);
+  glass += (sun * 1.1 + sky * 0.8) * pow(clamp(0.5 + 0.5 * slope + 0.30 * lift, 0.0, 1.0), 6.0) * 0.42;
+  return mix(white, glass, clear);
+}`;
+
+const WATER_VERT = (b) => /* glsl */`${b.vertex}
+${WATER_LIGHT}
+attribute vec4 aLayer;            // start depth, outward speed, seed, half width; half width < 0 marks the foam at the foot
+uniform float uTime, uDrop;
 uniform highp sampler3D uNoise;
 varying vec3 vW, vAmb, vKey; varying vec2 vX; varying float vTau, vRise; flat varying vec4 vLayer;
 void main(){
@@ -33,20 +61,14 @@ void main(){
   }
   vX = vec2(uv.x * w, uv.y); vLayer = aLayer;
   vec4 wp = modelMatrix * vec4(p, 1.0); vW = wp.xyz;
-  vAmb = mix(uGround, uSky, 0.72);
-  vKey = uSunCol * sunAt(wp.xyz) * (0.35 + 0.4 * abs(dot(normalize(mat3(modelMatrix) * vec3(0.0, 0.3, 1.0)), uSunDir)));
-  for (int j = 0; j < ${MAX_GLOWS}; j++) {
-    if (uGlowPos[j].w <= 0.0) continue;
-    vec3 d = uGlowPos[j].xyz - vW; float q = dot(d, d), r = uGlowPos[j].w, f = max(1.0 - q / (r * r), 0.0);
-    vec3 c = uGlowCol[j] * f * f / (q + 0.6);
-    vKey += c / (1.0 + max(c.r, c.g) * 0.5) * 0.5;
-  }
+  waterLight(vW, normalize(mat3(modelMatrix) * vec3(0.0, 0.3, 1.0)), vAmb, vKey);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
 const WATER_FRAG = (b) => /* glsl */`
 uniform highp sampler3D uNoise; uniform float uTime, uDrop;
 ${b.fragment}
+${WATER_SHADE(b)}
 varying vec3 vW, vAmb, vKey; varying vec2 vX; varying float vTau, vRise; flat varying vec4 vLayer;
 /** Two scales of surface. The broad one left the lip with the water and stretches as it falls; the finer one scrolls at the
  *  mean speed of the fall, skewed by the first, so the sheet folds and clumps instead of combing into straight lines. */
@@ -54,11 +76,6 @@ float film(vec2 q, float down, out vec4 n, out vec4 m){
   n = texture(uNoise, vec3(q.x * 0.62, q.y * 0.50, vLayer.z));
   m = texture(uNoise, vec3(q.x * 1.45 + (n.b - 0.5) * 0.60, down * 0.30 - uTime * 1.15 + (n.g - 0.5) * 0.35, vLayer.z + 0.37));
   return (n.r - 0.5) * 1.5 + (m.r - 0.5) * 1.1;
-}
-/** What lies behind, bent by the surface: last frame at half size, which is blurred enough to hide that it is a frame old. */
-vec3 behind(vec2 bend){
-  ${b.on ? 'if (cwOn > 0.5) { vec2 uv = clamp(gl_FragCoord.xy * cwRes.zw + bend, vec2(0.004), vec2(0.996)); return min(textureLod(cwPrev, uv, 1.0).rgb, vec3(4.0)); }' : ''}
-  return vec3(0.02, 0.03, 0.03);
 }
 void main(){
   vec4 n, m, n1, m1; float a, foam, slope, lift, clear = 0.0;
@@ -90,13 +107,7 @@ void main(){
   }
   a *= softness((viewMatrix * vec4(vW, 1.0)).z, 0.10);
   if (a < 0.004) discard;
-  // Aerated water scatters like milk. Clear water shows what is behind it, bent and darkened, under a tight highlight.
-  vec3 sun = mix(vec3(dot(vKey, vec3(0.3, 0.55, 0.15))), vKey, 0.55), sky = mix(vec3(dot(vAmb, vec3(0.3, 0.55, 0.15))), vAmb, 0.5);
-  float shade = 0.60 + 0.34 * slope + 0.30 * lift, edgeOn = pow(clamp(0.18 + 0.8 * abs(slope) + 0.25 * abs(lift), 0.0, 1.0), 1.6);
-  vec3 white = vec3(0.60, 0.66, 0.66) * (sky * (0.70 + 0.5 * lift) + sun * max(shade, 0.08) * 0.7);
-  vec3 glass = behind(vec2(slope, lift) * 0.028) * vec3(0.46, 0.58, 0.57) + sky * (0.04 + 0.55 * edgeOn);
-  glass += (sun * 1.1 + sky * 0.8) * pow(clamp(0.5 + 0.5 * slope + 0.30 * lift, 0.0, 1.0), 6.0) * 0.42;
-  vec3 col = mix(white, glass, clear);
+  vec3 col = waterShade(vAmb, vKey, slope, lift, clear);
   gl_FragColor = vec4(mix(cwFogOver(col, vW), col, clear * 0.5) * a, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

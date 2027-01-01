@@ -409,10 +409,13 @@ void main() {
 /** Plain copy, used to carry the picture over to targets of another size. */
 export const copy = () => pass('uniform sampler2D tSrc; varying vec2 vUv; void main() { gl_FragColor = textureLod(tSrc, vUv, 0.0); }', { tSrc: null });
 
-/** Motion blur along the prepass velocity, plus a radial push for explosions. */
+/**
+ * Motion blur along the prepass velocity, plus a radial push for explosions. The player's own body gets a third of it:
+ * she is always close and in focus, and full blur turns a swinging boot into a smear. uHero is her feet, in world space.
+ */
 export const motion = () => pass(/* glsl */`
 #include <cw_scene>
-uniform sampler2D tSrc, tPre; uniform mat4 uInvVP; uniform float uShutter; uniform float uRadial;
+uniform sampler2D tSrc, tPre; uniform mat4 uInvVP; uniform float uShutter; uniform float uRadial; uniform vec4 uHero;
 varying vec2 vUv;
 void main() {
   float d = cwSceneDepth(gl_FragCoord.xy); vec2 v;
@@ -422,7 +425,13 @@ void main() {
     v = vUv - (pc.xy / max(pc.w, 1e-3) * 0.5 + 0.5);
   } else v = texelFetch(tPre, ivec2(gl_FragCoord.xy), 0).ba;
   vec2 c = vUv - 0.5;
-  v = v * uShutter + c * dot(c, c) * uRadial;
+  v *= uShutter;
+  if (uHero.w > 0.5 && d < 12.0) {
+    vec3 ray = (cwInvProj * vec4(c * 2.0, 1.0, 1.0)).xyz;
+    vec3 h = (cwInvView * vec4(ray * (d / -ray.z), 1.0)).xyz - uHero.xyz;
+    v *= 1.0 - 0.67 * smoothstep(1.5, 1.1, length(h.xz)) * smoothstep(0.01, 0.06, h.y) * smoothstep(2.6, 2.2, h.y);
+  }
+  v += c * dot(c, c) * uRadial;
   float len = length(v * cwRes.xy), cap = cwRes.y * 0.028;
   vec3 col = textureLod(tSrc, vUv, 0.0).rgb;
   if (len < 0.75) { gl_FragColor = vec4(col, 1.0); return; }
@@ -436,7 +445,7 @@ void main() {
     col += textureLod(tSrc, clamp(uv, vec2(0.001), vec2(0.999)), 0.0).rgb * k; w += k;
   }
   gl_FragColor = vec4(col / w, 1.0);
-}`, { tSrc: null, tPre: null, uInvVP: new THREE.Matrix4(), uShutter: 0.35, uRadial: 0 });
+}`, { tSrc: null, tPre: null, uInvVP: new THREE.Matrix4(), uShutter: 0.35, uRadial: 0, uHero: new THREE.Vector4() });
 
 /** Exposure, bloom, sharpening, film curve, grade, vignette, grain, and the sRGB transfer. */
 export const final = () => pass(/* glsl */`

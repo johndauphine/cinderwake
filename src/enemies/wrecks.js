@@ -1,6 +1,7 @@
 /**
  * How each body falls. Shard and Bellows need their own ragdoll definitions (format: src/physics/ragdoll.js); the
- * Potter uses the standard humanoid. The Lantern is a rigid drum that drags its chain.
+ * Potter uses the standard humanoid. The Lantern is a rigid drum that drags its chain until it strikes the ground, when
+ * the chain tears loose and lies where it drops.
  */
 import * as THREE from 'three';
 import { HUMANOID } from '../physics/ragdoll.js';
@@ -83,14 +84,14 @@ export class Drum {
     this.node.position.toArray(p.wp, 0); this.node.quaternion.toArray(p.wq, 0); p.done[0] = 1;
     const h = Math.min(dt, 1 / 30);
     links.forEach((l, i) => {
-      if (!i) { const v = p.point(0, 0, -0.4, 0); l.at.set(v[0], v[1], v[2]); return; }
+      if (!i && !this.contact) { const v = p.point(0, 0, -0.4, 0); l.was.copy(l.at); l.at.set(v[0], v[1], v[2]); return; }
       const { at, was } = l, x = at.x, y = at.y, z = at.z, floor = this.ground(x, z) + 0.045, rub = at.y <= floor + 0.01 ? 0.7 : 0.985;
       at.x += (x - was.x) * rub; at.y += (y - was.y) * 0.985 - 13 * h * h; at.z += (z - was.z) * rub;
       was.set(x, y, z);
       if (at.y < floor) at.y = floor;
     });
     for (let it = 0; it < 5; it++) for (let i = 1; i < 6; i++) {
-      const a = links[i - 1].at, b = links[i].at, d = Math.max(1e-4, a.distanceTo(b)), k = (d - long[i - 1]) / d, w = i === 1 ? 0 : 0.5;
+      const a = links[i - 1].at, b = links[i].at, d = Math.max(1e-4, a.distanceTo(b)), k = (d - long[i - 1]) / d, w = i === 1 && !this.contact ? 0 : 0.5;
       const dx = (b.x - a.x) * k, dy = (b.y - a.y) * k, dz = (b.z - a.z) * k;
       a.x += dx * w; a.y += dy * w; a.z += dz * w; b.x -= dx * (1 - w); b.y -= dy * (1 - w); b.z -= dz * (1 - w);
     }

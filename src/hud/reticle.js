@@ -11,6 +11,8 @@
 import { el, setTransform, setOpacity, setClass, play } from './dom.js';
 
 const NS = 'http://www.w3.org/2000/svg';
+/** Middle radius and half depth of a damage arc with its pointer, in em at size 1. */
+const ARC_MID = 13.6, ARC_HALF = 2;
 const RAD = Math.PI / 180;
 function svg(parent, cls = '') {
   const s = document.createElementNS(NS, 'svg');
@@ -68,7 +70,7 @@ const FIGURES = {
 export function createReticle(centre) {
   const root = el('div', 'ret', centre), figures = {};
   for (const id in FIGURES) {
-    const holder = el('div', '', root), s = svg(holder);
+    const holder = el('div', id, root), s = svg(holder);
     figures[id] = { holder, parts: FIGURES[id](s) };
     holder.style.opacity = 0;
     holder._o = 0;
@@ -84,7 +86,7 @@ export function createReticle(centre) {
     // Ember on a dark backing with a pale line along its spine, so it reads over fire, fog and shadow.
     const d = 'M-34 -100.500Q0 -113 34 -100.500L26 -93.500Q0 -102.500 -26 -93.500zM-11 -111L0 -125L11 -111L0 -108z';
     h.innerHTML = `<svg viewBox="-120 -120 240 240"><path class="u" d="${d}"/><path d="${d}"/><path class="c" d="M-26 -98.500Q0 -107.500 26 -98.500"/></svg>`;
-    return { h, life: 0, yaw: 0 };
+    return { h, life: 0, yaw: 0, size: 1, turn: 0 };
   });
   let spread = 0, last = '';
 
@@ -102,14 +104,20 @@ export function createReticle(centre) {
     struck(yaw, amount) {
       if (yaw === null) return;
       const a = arcs.reduce((m, x) => (x.life < m.life ? x : m));
-      a.life = 1; a.yaw = yaw; a.size = 0.85 + Math.min(0.4, amount / 90);
+      a.life = 1; a.yaw = yaw; a.size = 0.9 + Math.min(0.35, amount / 90);
+    },
+    /** True when a damage arc lies over a marker at this place, in em from the centre. */
+    crosses(x, y) {
+      const r = Math.hypot(x, y), turn = Math.atan2(x, -y);
+      return arcs.some((a) => a.life > 0 && Math.abs(r - ARC_MID * a.size) < ARC_HALF * a.size + 1.5
+        && Math.abs(Math.atan2(Math.sin(turn - a.turn), Math.cos(turn - a.turn))) < 0.34 + 1.5 / r);
     },
     /** @param pxPerRad pixels for one radian at the screen centre @param unit pixels per drawing unit */
     update(st, dt, pxPerRad, unit, camYaw, visible) {
       const id = figures[st.weapon] ? st.weapon : 'tidebreaker';
       if (id !== last) { if (last) setOpacity(figures[last].holder, 0); last = id; }
       const f = figures[id];
-      setOpacity(f.holder, visible ? (st.aiming ? 1 : 0.8) : 0);
+      setOpacity(f.holder, visible ? (st.aiming ? 1 : 0.92) : 0);
       const want = Math.min(120, (st.spread * pxPerRad) / unit);
       spread += (want - spread) * (1 - Math.exp(-22 * dt));
       const k = Math.round(spread * 2) / 2;
@@ -118,7 +126,8 @@ export function createReticle(centre) {
         if (a.life <= 0) continue;
         a.life = Math.max(0, a.life - dt / 1.5);
         // Positive yaw turns left of the camera's forward, screen angles run clockwise.
-        setTransform(a.h, `rotate(${(camYaw - a.yaw).toFixed(3)}rad) scale(${a.size.toFixed(2)})`);
+        a.turn = camYaw - a.yaw;
+        setTransform(a.h, `rotate(${a.turn.toFixed(3)}rad) scale(${a.size.toFixed(2)})`);
         setOpacity(a.h, Math.min(1, a.life * 2.2));
       }
       setClass(root, 'idle', !st.aiming);

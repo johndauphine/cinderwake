@@ -3,7 +3,7 @@
  * reaches into another system directly.
  *
  * api: { t, burst(pos, radius, damage, tag), hurt(enemy, amount, tag), near(pos, radius, skip), heal(n), hpFrac(),
- *        pay(n, why), nearestFort(pos, radius), inCover(), slow(scale, seconds), playerPos() }
+ *        pay(n, why), nearestFort(pos, radius), inCover(), slow(scale, seconds), playerPos(), flasks(n), temper(), refit() }
  * hooks: kill(k), hit(h), cold() after a vent from the red line to cold, struck(d), tick(dt), wave(), fortHit(f, d), fortLost(f), turretHit(e)
  * `k` and `h` are normalised by index.js: { enemy, type, pos, weak, execution, banked, distance, damage }.
  * `glyph` names a drawing in src/hud/glyphs.js.
@@ -83,33 +83,33 @@ export const PERKS = [
     kill(s, api, k) { if (k.weak && k.distance > 20) api.burst(k.pos, 5, 110, 'shard'); },
   },
   {
-    id: 'thorns', name: 'Hooked Iron', glyph: 'barb', group: 'Works',
+    id: 'thorns', name: 'Hooked Iron', glyph: 'barb', group: 'Defences',
     text: 'Barricades cut back. Anything that strikes one is hurt twice as badly as the barricade.',
     fortHit(s, api, f, d) { if (f.type === 'barricade' && d.enemy) api.hurt(d.enemy, d.amount * 2, 'shard'); },
   },
   {
-    id: 'livewire', name: 'Live Wire', glyph: 'bolt', group: 'Works',
+    id: 'livewire', name: 'Live Wire', glyph: 'bolt', group: 'Defences',
     text: 'Arc snares jump from the first enemy caught to two more behind it.',
     chain: 2,
   },
   {
-    id: 'lasttoll', name: 'Last Toll', glyph: 'bell', group: 'Works',
+    id: 'lasttoll', name: 'Last Toll', glyph: 'bell', group: 'Defences',
     text: 'A decoy bell that breaks goes off like a bomb among the crowd it gathered.',
     fortLost(s, api, f) { if (f.type === 'bell') api.burst(f.pos, 7, 320, 'blast'); },
   },
   {
-    id: 'gunnery', name: 'Gun Captain', glyph: 'turret', group: 'Works',
+    id: 'gunnery', name: 'Gun Captain', glyph: 'turret', group: 'Defences',
     text: 'Rivet turrets drop their own target and fire on whatever you hit last, for half again as much damage.',
     focus: true,
   },
   {
-    id: 'salvage', name: 'Working Salvage', glyph: 'wrench', group: 'Works',
-    text: 'Every weak-point kill rivets the pieces onto your nearest damaged fortification.',
+    id: 'salvage', name: 'Working Salvage', glyph: 'wrench', group: 'Defences',
+    text: 'Every weak-point kill rivets the pieces onto your nearest damaged defence.',
     kill(s, api, k) { if (k.weak) api.nearestFort(k.pos, 30)?.repair(0.18); },
   },
   {
     id: 'firstfree', name: 'Foreman', glyph: 'press', group: 'Alloy',
-    text: 'The first fortification or upgrade of every build phase costs nothing.',
+    text: 'The first defence or upgrade of every build phase costs nothing.',
     build(s) { s.free = true; },
     price(s, cost) { return s.free ? 0 : cost; },
     paid(s) { s.free = false; },
@@ -125,6 +125,13 @@ export const PERKS = [
   },
 ];
 
+/** Supplies fill the offer once the perks run low. They act at once and can be taken again and again. */
+export const SUPPLIES = [
+  { id: 'temper', name: 'Tempered Rounds', glyph: 'rivet', group: 'Supplies', text: 'Your weapons hit 5% harder for the rest of the run. Take it again to add more.', take: (api) => api.temper() },
+  { id: 'refit', name: 'Night Shift', glyph: 'wrench', group: 'Supplies', text: 'Every defence is mended, and the lowest one goes up a level.', take: (api) => api.refit() },
+  { id: 'chest', name: 'Pay Chest', glyph: 'ingot', group: 'Supplies', text: '350 Alloy and two ember flasks, now.', take(api) { api.pay(350, 'Pay Chest'); api.flasks(2); } },
+];
+
 /** Holds the perks taken this run and fans hooks out to them. */
 export function createPerkSet(rng, api) {
   let taken = [];
@@ -134,13 +141,17 @@ export function createPerkSet(rng, api) {
     get: (id) => taken.find((p) => p.def.id === id) || null,
     reset() { taken = []; },
     add(id) {
+      const supply = SUPPLIES.find((p) => p.id === id);
+      if (supply) { supply.take(api); return supply; }
       const def = PERKS.find((p) => p.id === id);
       if (!def || set.has(id)) return null;
       const p = { def, s: {} };
       taken.push(p);
       return p;
     },
-    /** Three perks not yet taken, from different groups where possible. */
+    /** Perks neither taken nor in `avoid`. */
+    left: (avoid = []) => PERKS.reduce((n, p) => n + (!set.has(p.id) && !avoid.includes(p.id) ? 1 : 0), 0),
+    /** Three perks not yet taken, from different groups where possible, made up with supplies when there are too few. */
     offer(n = 3, avoid = []) {
       const pool = PERKS.filter((p) => !set.has(p.id) && !avoid.includes(p.id));
       const out = [];
@@ -150,7 +161,7 @@ export function createPerkSet(rng, api) {
         out.push(pick);
         pool.splice(pool.indexOf(pick), 1);
       }
-      return out;
+      return out.concat(SUPPLIES.slice(0, n - out.length));
     },
     run(hook, a, b) {
       for (let i = 0; i < taken.length; i++) {

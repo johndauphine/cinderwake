@@ -171,7 +171,7 @@ export function createFx(ctx, group, kit, f, props, out) {
   // ---------------------------------------------------------------- steam
 
   // Camera-facing puffs animated in the vertex shader: one draw call for the arena. A seventh value marks the foot of a
-  // sluice, where the spray already does the work of a steam source.
+  // sluice, where the spray already does the work of a steam source; its mist stays low, so the culvert behind it shows.
   const vents = [
     [0, 5.4, 0, 1.5, 7, 1], [-31.1, 3.9, 4.2, 0.35, 5, 0.6], [31, 1.6, 14.4, 0.35, 4, 0.6], [-7.4, 3.3, 22.7, 0.4, 4, 0.5], [18.6, 1.7, 23.2, 0.35, 4, 0.6],
     [-20.6, 0, -10.6, 0.7, 4, 0.55], [4.5, 0, -10.6, 0.7, 4, 0.5], [-5.5, 2.6, 19.6, 0.4, 4, 0.5], [9.8, 0.9, -1, 0.7, 4, 0.5], [24, BED + 0.5, -22.6, 1.8, 2.4, 0.8, 1],
@@ -182,14 +182,14 @@ export function createFx(ctx, group, kit, f, props, out) {
   puff.setIndex([0, 1, 2, 0, 2, 3]);
   const org = new Float32Array(count * 4), par = new Float32Array(count * 3);
   vents.forEach(([x, y, z, r, rise, a, foot], i) => {
-    for (let j = 0; j < PUFFS; j++) { org.set([x, y, z, r], (i * PUFFS + j) * 4); par.set([rise, a, j / PUFFS + i * 0.37], (i * PUFFS + j) * 3); }
+    for (let j = 0; j < PUFFS; j++) { org.set([x, y, z, r], (i * PUFFS + j) * 4); par.set([rise, foot ? -a : a, j / PUFFS + i * 0.37], (i * PUFFS + j) * 3); }   // below zero: low mist
     if (!foot) emitters.push({ kind: 'steam', pos: v3(x, y, z), dir: v3(0, 1, 0), radius: r, rate: a });
   });
   puff.setAttribute('org', new THREE.InstancedBufferAttribute(org, 4));
   puff.setAttribute('par', new THREE.InstancedBufferAttribute(par, 3));
   puff.instanceCount = count;
   const steam = new THREE.Mesh(puff, shader(/* glsl */`
-    attribute vec4 org; attribute vec3 par; uniform float t; varying vec2 vQ; varying float vA; varying float vS; varying vec3 vP; varying float vD;
+    attribute vec4 org; attribute vec3 par; uniform float t; varying vec2 vQ; varying float vA; varying float vS; varying vec3 vP; varying float vD; varying float vThin;
     void main() {
       float life = fract(t * 0.11 + par.z), s = par.z * 37.0;
       vec3 c = org.xyz + vec3(sin(s) * org.w * 0.5, life * par.x, cos(s * 1.7) * org.w * 0.5);
@@ -198,16 +198,17 @@ export function createFx(ctx, group, kit, f, props, out) {
       vec4 v = viewMatrix * vec4(c, 1.0);
       float r = s + t * 0.12 * (fract(s) > 0.5 ? 1.0 : -1.0); mat2 R = mat2(cos(r), sin(r), -sin(r), cos(r));
       // Fade close to the lens so nobody walks into a flat card.
-      vA = smoothstep(0.0, 0.18, life) * pow(1.0 - life, 1.4) * par.y * smoothstep(0.8, 3.5, -v.z);
-      v.xy += R * position.xy * size; vQ = position.xy; vS = s; vP = c; vD = -v.z;
+      vA = smoothstep(0.0, 0.18, life) * pow(1.0 - life, 1.4) * abs(par.y) * smoothstep(0.8, 3.5, -v.z);
+      vec2 q = R * position.xy * size; vThin = par.y < 0.0 ? c.y - org.y + q.y : 0.0;
+      v.xy += q; vQ = position.xy; vS = s; vP = c; vD = -v.z;
       gl_Position = projectionMatrix * v;
     }`, /* glsl */`
 
 #include <cw_scene>
-    uniform float t; varying vec2 vQ; varying float vA; varying float vS; varying vec3 vP; varying float vD; ${NOISE}
+    uniform float t; varying vec2 vQ; varying float vA; varying float vS; varying vec3 vP; varying float vD; varying float vThin; ${NOISE}
     void main() {
       float r = length(vQ), n = wf(vQ * 1.6 + vS + vec2(0.0, -t * 0.25));
-      float a = smoothstep(1.0, 0.1, r + (n - 0.5) * 0.9) * (0.4 + n * 0.8) * vA * 0.3 * cwSoft(vD, 0.5);
+      float a = smoothstep(1.0, 0.1, r + (n - 0.5) * 0.9) * (0.4 + n * 0.8) * vA * 0.3 * cwSoft(vD, 0.5) * mix(1.0, 0.25, smoothstep(0.15, 0.75, vThin));
       if (a < 0.003) discard;
       gl_FragColor = vec4(cwApplyFog(mix(vec3(0.12, 0.155, 0.165), vec3(0.34, 0.33, 0.31), n), vP, 1.0, 0.0), a); ${OUT} }`));
   steam.frustumCulled = false; steam.renderOrder = 5;

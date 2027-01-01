@@ -26,9 +26,9 @@ const limbs = (o) => Object.fromEntries(Object.entries(o).flatMap(([bone, part])
 
 export const SPECIES = {
   shard: {
-    ...shardModel, animate: shard, homes: shard.homes, max: 24, detail: 0.235, lod: [8, 18],
+    ...shardModel, animate: shard, homes: shard.homes, max: 24, detail: 0.205, lod: [8, 18],
     hp: 60, radius: 0.42, height: 1.15, eye: 0.9, mass: 60, speed: 6.4, stroll: 2.2, accel: 20, turn: 7.5, poise: 30, stagger: 1.0, glow: 0.12,
-    heat: { chest: 1.1, lames: 1, body: 1.1, neck: 0.3, head: 0.75, mask: 0.75, rump: 1.1 }, fuse: { neck: 1.3, head: 0.85 }, melt: { chest: 0.5, body: 0.5, rump: 0.5, neck: 0.5 }, core: { chest: 'lames', rump: 'haunch', head: 'mask', body: null },
+    heat: { chest: 1.35, lames: 1, body: 1.3, neck: 0.3, head: 1, mask: 0.8, rump: 1.3 }, fuse: { neck: 1.3, head: 0.85 }, melt: { chest: 0.5, body: 0.5, rump: 0.5, neck: 0.5 }, core: { chest: 'lames', rump: 'haunch', head: 'mask', body: null },
     parts: { body: 'body', chest: 'chest', rump: 'rump', neck: 'head', ...limbs({ fore: 'arm', thigh: 'leg' }) }, pad: 0.045,
     doll: ['body', 'chest', 'rump', 'neck', 'head', ...pair((k) => [`fore${k}`, `blade${k}`, `thigh${k}`, `shin${k}`, `toe${k}`])],
   },
@@ -41,20 +41,20 @@ export const SPECIES = {
   bellows: {
     ...bellowsModel, animate: bellows(bellowsBody), homes: bellowsBody.o.homes, max: 8, lod: [13, 28],
     hp: 700, radius: 0.72, height: 2.5, eye: 1.9, mass: 520, speed: 1.75, stroll: 1.1, accel: 3.2, turn: 1.35, poise: 230, stagger: 1.9, glow: 0.1,
-    heat: { spine: 1, apron: 1, flankL: 0.8, flankR: 0.8, bars: 1, chest: 0.8, vent: 1.15, head: 1, mask: 1, brow: 1, handR: 0.9 }, core: { belly: 'apron', vent: null },
+    heat: { spine: 1, apron: 1, apronL: 1, sill: 1, flankL: 0.8, flankR: 0.8, bars: 1, chest: 0.8, vent: 1.15, head: 0.6, mask: 0.6, brow: 0.6, handR: 0.9 }, fuse: { spine: 0.6, bars: 0.5, sill: 0.5, apron: 0.5, apronL: 0.5, flankL: 0.4, flankR: 0.4, handR: 0.6 }, core: { belly: 'apron', vent: null },
     parts: { hips: 'hips', spine: 'body', chest: 'back', vent: 'vent', neck: 'head', ...limbs({ upperArm: 'arm', upperLeg: 'leg' }) }, pad: 0.045,
     extra: [['vent', 'vent', [0, 0, -0.06], [0.17, 0.17, 0.14]]],
   },
   lantern: {
     ...lanternModel, animate: lantern, homes: [], max: 8, lod: [10, 22],
     hp: 180, radius: 0.5, height: 1, eye: 2.3, mass: 70, speed: 3.6, stroll: 1.6, accel: 4.5, turn: 2.4, poise: 70, stagger: 1.7, glow: 0.12, flies: true,
-    heat: { core: 1.1, husk: 1, crest: 0.6, emitter: 1.15 }, fuse: { emitter: 1.1, core: 0.3 }, core: { body: 'husk' },
+    heat: { core: 1.1, cheekL: 1, cheekR: 1, crest: 0.6, emitter: 0.9 }, fuse: { emitter: 1.1, core: 0.3 }, core: { body: 'cheekL' },
     parts: { core: 'body', tail0: 'tail' }, pad: 0.045,
   },
   saint: {
     ...saintModel, animate: saint, homes: saint.homes, max: 1, lod: [30, 60],
     hp: 6000, radius: 1.35, height: 4.4, eye: 3.9, mass: 5200, speed: 1.5, stroll: 1.2, accel: 1.4, turn: 0.55, poise: 1500, stagger: 3.2, glow: 0.12,
-    heat: { body: 0.4, hood: 0.5, crucible: 0.62, halo: 0.25, coreF: 1.45, coreL: 1.45, coreR: 1.45, pit0: 0, pit1: 0, pit2: 0 }, fuse: { crucible: 0.95 }, melt: { coreF: 1, coreL: 1, coreR: 1 }, core: {},
+    heat: { body: 0.4, hood: 0.5, crucible: 0.62, halo: 0.25, coreF: 1.45, coreL: 1.45, coreR: 1.45, pit0: 0, pit1: 0, pit2: 0 }, fuse: { crucible: 0.7 }, melt: { coreF: 1, coreL: 1, coreR: 1 }, core: {},
     parts: { body: 'body', hood: 'head', crucible: 'crucible', ...Object.fromEntries(saintModel.LEGS.map((_, i) => [`hip${i}`, `leg${i}`])) }, pad: 0.05,
   },
 };

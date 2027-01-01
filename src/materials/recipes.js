@@ -71,37 +71,29 @@ export const RECIPES = {
 
   basaltFloor: {
     size: 4, res: 2048, depth: 0.035, scans: ['monastery_stone_floor', 'dark_rock'],
+    // One riven face without joints: the slabs of the mesh bring those, and a second grid would fight them.
     height: /* glsl */`vec4 height(vec2 p) {
-      vec4 b = blocks(p + 0.0012 * vec2(n1(p, 8.0), n2(p, 8.0)), 5.0, 4.0, 0.36, 0.035, 11.0);
-      float chip = sat(n1(p, 4.0) * 1.4) * 0.035 * sat(1.15 - wo(p, 3.0).x * 1.5) + 0.005 * sat(n2(p, 12.0) + 0.3);
-      float d = b.x - chip, face = smoothstep(0.003, 0.017, d);
-      float broke = step(0.7, h1(floor(b.y * 131.0)));
-      float crack = fissure(p, 1.0, 0.012) * broke * face;
-      vec2 c = vec2(b.z, b.w) - 0.5;
-      float dish = -(0.25 - dot(c, c)) * 0.26 * sat(0.6 + n1(p, 1.0));
-      float hf = 0.74 + (b.y - 0.5) * 0.16 + dish + n1(p, 3.0) * 0.07 + (rdg(p, 5.0) - 0.5) * 0.08 + (rdg(p, 19.0) - 0.45) * 0.07
-        + n2(p, 13.0) * 0.05 - smoothstep(0.2, 0.05, wo(p, 5.0).w) * 0.05 * smoothstep(0.0, 0.35, n2(p, 4.0)) - crack * 0.3;
-      float gap = 0.36 + n1(p, 11.0) * 0.1;
-      return vec4(mix(gap, hf, face), b.y, face, max(crack, sat(chip * 24.0) * smoothstep(0.07, 0.01, b.x)));
+      // Split along its bed, the stone breaks off in thin flakes that leave low, ragged steps.
+      float l1 = n1(p, 2.0) + 0.3 * n2(p, 7.0), l2 = n2(p, 3.0) + 0.3 * n1(p, 9.0);
+      float flake = smoothstep(-0.015, 0.03, l1) * 0.07 + smoothstep(0.1, 0.14, l2) * 0.05;
+      float crack = fissure(p, 1.0, 0.012) * smoothstep(0.12, 0.3, n1(p + 0.37, 2.0));
+      float hf = 0.66 + flake + n1(p, 3.0) * 0.07 + (rdg(p, 5.0) - 0.5) * 0.08 + (rdg(p, 19.0) - 0.45) * 0.07
+        + n2(p, 13.0) * 0.05 - smoothstep(0.2, 0.05, wo(p, 5.0).w) * 0.05 * smoothstep(0.0, 0.35, n2(p, 4.0)) - crack * 0.25;
+      return vec4(hf, 0.0, 0.0, crack);
     }`,
     shade: /* glsl */`${SH} {
-      float face = m.y;
-      float id = blocks(p + 0.0012 * vec2(n1(p, 8.0), n2(p, 8.0)), 5.0, 4.0, 0.36, 0.035, 11.0).y;
-      vec2 off = vec2(h1(id * 53.0), h1(id * 29.0));
-      mat2 T = turn(id); vec2 u = T * p * 2.0;
+      vec2 u = p * 2.0, off = vec2(0.31, 0.17);
       vec3 rk = scanCol1(u, off), ar = scanArm1(u, off), fl = scanCol0(p * 2.0, vec2(0.0));
-      g += soften(scanSlope1(u, off) * T, 0.6) * face + scanSlope0(p * 2.0, vec2(0.0)) * mix(0.55, 0.08, face);
+      g += soften(scanSlope1(u, off), 0.6) + scanSlope0(p * 2.0, vec2(0.0)) * 0.08;
       vec3 stone = mix(${C('#161e24')}, ${C('#323f47')}, sat(0.42 + n1(p, 3.0) * 0.55 + n2(p, 21.0) * 0.25));
       stone = mix(stone, ${C('#28313a')}, sat(n2(p, 2.0)) * 0.6) * toned(rk, 0.4, 0.1) * toned(fl, 0.2, 0.1);
-      stone = mix(stone, ${C('#4c5a62')}, edge * 0.35 + m.z * 0.15 * face);
-      vec3 silt = mix(${C('#12161a')}, ${C('#262b2c')}, sat(0.5 + n1(p, 17.0))) * 0.55 * toned(fl, 0.6, 0.2);
-      s.col = mix(silt, stone, face) * (1.0 - 0.6 * cav) * vec3(1.07, 1.21, 1.35);
-      s.ao *= mix(0.4, mix(1.0, ar.r, 0.7), face);
-      float traffic = sat(0.5 + n1(p, 2.0) * 0.9) * face;
+      stone = mix(stone, ${C('#4c5a62')}, edge * 0.35);
+      s.col = stone * (1.0 - 0.6 * cav) * vec3(1.07, 1.21, 1.35);
+      s.ao *= mix(1.0, ar.r, 0.7);
+      float traffic = sat(0.5 + n1(p, 2.0) * 0.9);
       s.rough = clamp(0.88 - traffic * 0.14 + 0.08 * n1(p, 15.0) + 0.06 * n2(p, 27.0) + ar.g * 0.4 - edge * 0.06, 0.6, 0.99);
       s.wear = edge * 0.45;
       s.mask = sat(0.5 - sm(p, 1.0) * 0.7 + (0.68 - h) * 0.5);
-      s.metal = id;
     }`,
   },
 

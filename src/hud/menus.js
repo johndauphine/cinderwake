@@ -10,6 +10,7 @@ import { el, setText, setClass, escapeHtml, play } from './dom.js';
 import { stamp } from './glyphs.js';
 import { ROWS } from './settings.js';
 import { loadCredits, licenceName } from './credits.js';
+import { COLUMNS, FIXED } from './bindings.js';
 
 const LOGO = `<svg class="logo" viewBox="0 0 736 147" role="img" aria-label="CINDERWAKE">
 <defs><linearGradient id="cwl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2eee0"/><stop offset=".62" stop-color="#cfc9b4"/><stop offset="1" stop-color="#8c8a7c"/></linearGradient>
@@ -18,19 +19,11 @@ const LOGO = `<svg class="logo" viewBox="0 0 736 147" role="img" aria-label="CIN
 <text x="0" y="112" textLength="730" lengthAdjust="spacingAndGlyphs" font-size="126" font-weight="700" fill="url(#cwl)" mask="url(#cwm)" style="font-family:Bahnschrift,'DIN Alternate','Segoe UI',sans-serif">CINDERWAKE</text>
 <path d="M-10 92L96 84L128 95L248 78L300 90L398 74L452 86L560 70L610 80L750 66" stroke="url(#cwe)" stroke-width="2.200" fill="none"/></svg>`;
 
-const CONTROLS = [
-  ['Move', 'W A S D', 'Left stick'], ['Look', 'Mouse', 'Right stick'], ['Aim', 'Right mouse', 'LT'], ['Fire', 'Left mouse', 'RT'],
-  ['Cool your gun (hold)', 'R', 'RB'], ['Cover, roll and vault', 'Space', 'A'], ['Run', 'Left Shift', 'Press left stick'],
-  ['Splitter wedge', 'F|middle mouse', 'B'], ['Build, buy or repair (hold)', 'E', 'X'], ['Previous and next in a list', 'Z X|mouse wheel', 'D-pad left, right'],
-  ['Throw ember flask (hold to aim)', 'G', 'LB'], ['Swap weapon', 'Q|1 2 3', 'Y|D-pad left, right'], ['Swap shoulder', 'V', 'D-pad up'],
-  ['Crouch, and stand again', 'C', 'Press right stick'], ['Start the wave early', 'Enter', 'D-pad down'], ['Run record', 'Tab', 'View'], ['Pause', 'Esc', 'Menu'],
-];
-/** Single keys and buttons get a key cap; `|` separates alternatives. */
-const caps = (s, pad) => s.split('|').map((part) => part.split(' ').every((k) => k.length < 3) || /^(Space|Enter|Tab|Esc|View|Menu)$/.test(part)
-  ? part.split(' ').map((k) => `<i class="key ${pad ? 'pad' : ''}">${k}</i>`).join('') : part).join('<span> or </span>');
+/** A gamepad button gets a key cap; a stick or a direction is written out. */
+const padName = (s) => (/^(..?|View|Menu)$/.test(s) ? `<i class="key pad">${s}</i>` : s);
 const time = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-export function createMenus(ctx, root, settings, hooks) {
+export function createMenus(ctx, root, settings, binds, hooks) {
   const stack = [], screens = {};
   let cur = null, raf = 0, sound = true;
   const audio = (n) => sound && ctx.systems.audio?.play?.(n);
@@ -46,7 +39,7 @@ export function createMenus(ctx, root, settings, hooks) {
   /** Registers an element as focusable. `act` runs on activation, `turn(dir)` on left and right. */
   function item(e, act, turn) {
     e._item = { act, turn };
-    e.addEventListener('mousemove', () => { if (cur !== e) focus(e, false); });
+    e.addEventListener('mousemove', () => { if (cur !== e && !asking) focus(e, false); });
     e.addEventListener('click', (ev) => { if (e.tagName === 'A') ev.preventDefault(); focus(e, false); activate(e); });
     e.classList.add('f');
     return e;
@@ -98,6 +91,7 @@ export function createMenus(ctx, root, settings, hooks) {
     if (dx && cur?._item?.turn) { cur._item.turn(dx); audio('ui_hover'); return; }
     const list = itemsOf(s), box = s.e.querySelector('.scroll');
     if (!cur || !s.e.contains(cur)) { focus(list[0]); return; }
+    if (s.inOrder && dy) { focus(list[(list.indexOf(cur) + dy + list.length) % list.length]); return; }
     const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
     let best = null, bd = Infinity;
     for (const e of list) {
@@ -156,10 +150,13 @@ export function createMenus(ctx, root, settings, hooks) {
   pause.back = () => hooks.resume(); pause.leave = 'Resume';
 
   // ---------------------------------------------------------------- settings
-  const set = screen('settings'), sp = el('div', 'panel plate', set.e, '<h1>Settings</h1>'), sbox = el('div', 'scroll', sp), rows = [];
+  const set = screen('settings'), sp = el('div', 'panel plate', set.e, '<h1>Settings</h1>'), sbox = el('div', 'scroll two', sp), rows = [], halves = [el('div', '', sbox), el('div', '', sbox)];
+  // Left and right change a value here, so up and down walk through both columns.
+  set.inOrder = true;
+  let groups = 0, into = halves[0];
   for (const r of ROWS) {
-    if (r.group) { el('div', 'group', sbox, r.group); continue; }
-    const b = el('div', 'row2', sbox);
+    if (r.group) { into = halves[groups++ < 2 ? 0 : 1]; el('div', 'group', into, r.group); continue; }
+    const b = el('div', 'row2', into);
     b.tabIndex = -1;
     el('div', '', b, `${r.label}${r.note ? `<small>${r.note}</small>` : ''}`);
     const mid = el('div', '', b), val = el('div', 'val', b), get = () => settings.values[r.key];
@@ -202,10 +199,35 @@ export function createMenus(ctx, root, settings, hooks) {
   set.opened = () => { rows.forEach((d) => d()); reload.hidden = !settings.needsReload; };
 
   // ---------------------------------------------------------------- controls
-  const ctl = screen('controls'), cp = el('div', 'panel plate', ctl.e, '<h1>Controls</h1>'), cbox = el('div', 'scroll', cp);
-  el('div', 'ctl', cbox, `<div class="h">Action</div><div class="h">Keyboard and mouse</div><div class="h">Gamepad</div>${
-    CONTROLS.map(([what, keys, pad]) => `<div>${what}</div><div>${caps(keys)}</div><div>${caps(pad, true)}</div>`).join('')}`);
-  button(el('div', 'foot', cp), 'Back', () => api.back());
+  const ctl = screen('controls'), cp = el('div', 'panel plate', ctl.e, '<h1>Controls</h1>'), hint = el('p', 'hint', cp), cbox = el('div', 'scroll two', cp), binders = [];
+  const ASK = 'Choose a row, then press its new key or mouse button.';
+  /** The row waiting for its new key, and whether the click that follows belongs to that press. */
+  let asking = null, swallow = false;
+  for (const [name, list] of COLUMNS) {
+    const c = el('div', 'ctl', cbox, `<div class="bind h"><b>${name}</b><span>Key</span><span>Gamepad</span></div>`);
+    for (const [action, label, button, fixed] of list) {
+      const row = el(FIXED.has(action) ? 'div' : 'button', 'bind', c, `<b>${label}</b><span></span><span>${padName(button)}</span>`), k = row.children[1];
+      binders.push(() => { k.innerHTML = asking === row ? 'Press a key' : fixed || binds.names(action).map((n) => `<i class="key">${escapeHtml(n)}</i>`).join(''); });
+      row._action = action;
+      if (!FIXED.has(action)) item(row, () => ask(row));
+    }
+  }
+  function ask(row, text = row ? `Press the new key for \u201c${binds.label(row._action)}\u201d, or Esc to keep the old one.` : ASK) {
+    asking = row; ctl.leave = row ? 'Keep the old key' : 'Back';
+    setText(hint, text);
+    binders.forEach((d) => d());
+    drawLegend();
+  }
+  function give(code) {
+    const a = asking._action, other = code === 'Escape' ? undefined : binds.set(a, code);
+    if (other === null) { setText(hint, 'The browser keeps that key for itself. Press another, or Esc.'); return; }
+    audio(other === undefined ? 'ui_hover' : 'ui_confirm');
+    ask(null, other ? `${binds.label(a)} is now ${binds.name(a)}. ${binds.label(other)} is ${binds.names(other).join(' or ')}.` : ASK);
+  }
+  const cf = el('div', 'foot', cp);
+  button(cf, 'Back', () => api.back());
+  button(cf, 'Restore default keys', () => { binds.reset(); ask(null, 'Every key is back to its default.'); });
+  ctl.opened = () => ask(null);
 
   // ---------------------------------------------------------------- credits
   const cred = screen('credits'), crp = el('div', 'panel plate', cred.e, '<h1>Credits</h1>'), crb = el('div', 'scroll', crp);
@@ -252,9 +274,11 @@ export function createMenus(ctx, root, settings, hooks) {
     h.choices.forEach((p, i) => {
       item(el('button', 'card', cards, `${stamp(p.glyph)}<b>${escapeHtml(p.name)}</b><p>${escapeHtml(p.text)}</p><em>${escapeHtml(p.group)}</em>`), () => hooks.perk(i));
     });
-    setText(lead, `Wave ${h.wave} is held. What you take lasts for the rest of the run.`);
+    const fresh = h.choices.some((p) => !p.take);
+    setText(lead, fresh ? `Wave ${h.wave} is held. Perks last for the rest of the run.` : `Wave ${h.wave} is held. You have every perk, so take supplies.`);
     setText(again3, `Show three others for ${h.rerollCost} Alloy`);
     setClass(again3, 'off', h.alloy < h.rerollCost);
+    again3.hidden = !h.canReroll;
   }
   perk.opened = () => {
     drawPerks();
@@ -270,16 +294,32 @@ export function createMenus(ctx, root, settings, hooks) {
   over.opened = () => {
     const s = horde().summary;
     if (!s) return;
-    const t = s.stats, best = s.best;
+    const best = s.best;
     setText(oh, s.goal ? 'The foundry outlasted you' : 'The foundry is lost');
     setText(big, `${s.record ? 'A new best. ' : ''}You held ${s.cleared} ${s.cleared === 1 ? 'wave' : 'waves'} and went down on wave ${s.wave}.${!s.record && best.wave ? ` Your best is ${best.wave}.` : ''}`);
-    const line = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-    cols.innerHTML = `<dl>${line('Kilnborn broken', t.kills)}${line('Executions', t.executions)}${line('Hot kills', t.hotKills)}${
-      s.accuracy === null ? '' : line('Shots on target', `${Math.round(s.accuracy * 100)}%`)}${line('Alloy earned', t.earned)}${line('Works raised', t.built)}${
-      line('Times down', t.downs)}${line('Time held', time(t.time))}</dl><div class="took">${
-      s.perks.length ? s.perks.map((p) => `<div>${stamp(p.glyph)}<span>${escapeHtml(p.name)}</span></div>`).join('') : '<div>No perks taken</div>'}</div>`;
+    cols.innerHTML = tally(s);
   };
+  function tally(s) {
+    const t = s.stats, line = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+    return `<dl>${line('Kilnborn broken', t.kills)}${line('Executions', t.executions)}${line('Hot kills', t.hotKills)}${
+      s.accuracy === null ? '' : line('Shots on target', `${Math.round(s.accuracy * 100)}%`)}${line('Alloy earned', t.earned)}${line('Defences built', t.built)}${
+      line('Times down', t.downs)}${line('Time held', time(t.time))}</dl><div class="took ${s.perks.length > 8 ? 'many' : ''}">${
+      s.perks.length ? s.perks.map((p) => `<div>${stamp(p.glyph)}<span>${escapeHtml(p.name)}</span></div>`).join('') : '<div>No perks taken</div>'}</div>`;
+  }
   over.back = () => {}; over.leave = ''; over.side = true;
+
+  // ---------------------------------------------------------------- victory: the whole screen, until the player chooses
+  const won = screen('won'), wc = el('div', 'col', won.e, '<h1>The foundry holds</h1>');
+  const wl = el('p', 'big', wc), wb = el('div', 'sum', wc), ws = el('div', 'cols scroll', wb), wf = el('div', 'foot', wc);
+  button(wf, 'Keep holding', () => hooks.holdOn());
+  button(wf, 'Leave for the title', () => hooks.title());
+  won.opened = () => {
+    const s = horde().summary;
+    if (!s) return;
+    setText(wl, `Twenty-five waves in ${time(s.stats.time)}.${s.record ? ' A new best.' : ''} The kilns are still burning, and harder waves will come if you stay.`);
+    ws.innerHTML = tally(s);
+  };
+  won.back = () => {}; won.leave = ''; won.side = true;
 
   // ---------------------------------------------------------------- stack
   function show(s, on) {
@@ -300,6 +340,7 @@ export function createMenus(ctx, root, settings, hooks) {
     if (!s) return;
     e.stopPropagation();
     device(false);
+    if (asking) { e.preventDefault(); if (!e.repeat) give(e.code); return; }
     if (KEY[e.code]) step(...KEY[e.code]);
     else if (e.code === 'Tab') step(0, e.shiftKey ? -1 : 1);
     else if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) activate(cur);
@@ -308,9 +349,15 @@ export function createMenus(ctx, root, settings, hooks) {
     else return;
     e.preventDefault();
   }
-  const onMouse = (e) => { if (top()) { e.stopPropagation(); device(false); } };
+  const onMouse = (e) => {
+    if (!top()) return;
+    e.stopPropagation(); device(false);
+    if (asking) { e.preventDefault(); swallow = e.button === 0; give(`Mouse${e.button}`); }
+  };
+  const onClick = (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } };
   addEventListener('keydown', onKey, true);
   addEventListener('mousedown', onMouse, true);
+  addEventListener('click', onClick, true);
 
   // The game loop may be paused behind a menu, so the pad is read on its own frame callback.
   const held = {};
@@ -324,6 +371,7 @@ export function createMenus(ctx, root, settings, hooks) {
     const x = (p.buttons[15]?.pressed ? 1 : 0) - (p.buttons[14]?.pressed ? 1 : 0) || (Math.abs(p.axes[0]) > 0.5 ? Math.sign(p.axes[0]) : 0);
     const y = (p.buttons[13]?.pressed ? 1 : 0) - (p.buttons[12]?.pressed ? 1 : 0) || (Math.abs(p.axes[1]) > 0.5 ? Math.sign(p.axes[1]) : 0);
     if (x || y || south || east) device(true);
+    if (asking) { if (east) give('Escape'); return; }
     if (!x && !y) next = 0;
     else if (now > next) { step(y ? 0 : x, y); next = now + (next ? 110 : 340); }
     const box = s.e.querySelector('.scroll');
@@ -334,6 +382,21 @@ export function createMenus(ctx, root, settings, hooks) {
 
   const api = {
     screens, cut,
+    /** Shows each screen for a few frames; see prepaint in index.js. */
+    async prepaint(frames) {
+      const card = `${stamp('flask')}<b>Backdraft</b><p>0123456789%, a line of text</p><em>Group</em>`;
+      for (const s of Object.values(screens)) {
+        const was = s.e.getAttribute('style'), on = s.e.classList.contains('on');
+        const box = s === perk ? cards : s.e.querySelector('.foot, .col, .panel') || s.e;
+        const extra = [0, 1, 2].map((i) => el('button', `card f ${i ? '' : 'cur'}`, box, card));
+        s.e.classList.add('on'); s.e.style.opacity = 1;
+        try { await frames(4); } finally {
+          extra.forEach((e) => e.remove());
+          s.e.classList.toggle('on', on);
+          if (was === null) s.e.removeAttribute('style'); else s.e.setAttribute('style', was);
+        }
+      }
+    },
     get open_() { return top()?.name || null; },
     get focused() { return cur; },
     open(name) {
@@ -365,6 +428,7 @@ export function createMenus(ctx, root, settings, hooks) {
       audio('ui_hover');
     },
     closeAll() {
+      asking = null;
       while (stack.length) show(stack.pop(), false);
       root.classList.remove('menu');
       if (cur) { cur.classList.remove('cur'); cur.blur?.(); cur = null; }
@@ -373,6 +437,7 @@ export function createMenus(ctx, root, settings, hooks) {
       cancelAnimationFrame(raf);
       removeEventListener('keydown', onKey, true);
       removeEventListener('mousedown', onMouse, true);
+      removeEventListener('click', onClick, true);
     },
   };
   return api;

@@ -10,7 +10,7 @@ const HIGH = 3.2, WIDE = 0.3;            // how far up a landing foot is tested,
 const SHIN = 0.2, SOLE = 0.4;            // half thickness of the shin, and how far above the foot its test ends
 const CLEAR = 0.15, STEP_UP = 1.45;      // a floor may be this uneven; a prop may be this tall and still be stood on
 /** Reach from the hip in metres, turn from the leg's own bearing in radians, and room to leave the other feet. */
-const REACH = [{ near: 0.8, far: 2.5, swing: 0.6, apart: 0.7 }, { near: 0.3, far: 2.8, swing: 1.15, apart: 0.5 }];
+const REACH = [{ near: 0.8, far: 2.5, swing: 0.6, apart: 0.7 }, { near: 0.3, far: 2.8, swing: 1.15, apart: 0.5 }, { near: 0.1, far: 2.8, swing: 1.8, apart: 0.35 }];
 
 export function createFooting(ctx, ground) {
   const S = ctx.systems, from = new THREE.Vector3(), dir = new THREE.Vector3(), knee = new THREE.Vector3(), found = { top: 0, floor: 0 };
@@ -26,15 +26,16 @@ export function createFooting(ctx, ground) {
   }
 
   /**
-   * True when something stands between the foot at (x, y, z) and its knee. Cast upwards: a sweep ignores whatever it
-   * starts inside, and it is the knee that may be in a wall.
+   * True when something stands between the foot at (x, y, z) and its knee. Cast upwards, as the knee may be in a wall;
+   * a sweep ignores whatever it starts inside, so the ankle is tested by itself.
    */
   function blocked(kx, ky, kz, x, y, z) {
     if (!live()) return false;
     dir.set(kx - x, ky - y, kz - z);
     const l = dir.length() - SOLE;
     dir.normalize();
-    return l > 0 && !!S.physics.sphereCast(from.set(x, y, z).addScaledVector(dir, SOLE), dir, SHIN, l);
+    from.set(x, y, z).addScaledVector(dir, SOLE);
+    return l > 0 && (S.physics.overlapSphere(from, SHIN * 0.6, 1).length > 0 || !!S.physics.sphereCast(from, dir, SHIN, l));
   }
 
   /** The knee of a leg standing at (x, y, z), by the same two-bone solution the pose uses. */

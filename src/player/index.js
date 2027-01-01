@@ -66,8 +66,9 @@ export async function create(ctx) {
     // The flask she is about to throw, stood in her left palm.
     if (!flask && w.build) {
       flask = w.build('flask');
-      const f = rig.rest.handL.clone().sub(rig.rest.lowerArmL).normalize();
-      flask.position.copy(f).multiplyScalar(0.085).add(v.set(-0.045, -0.01, 0.01));
+      const f = rig.rest.handL.clone().sub(rig.rest.lowerArmL).normalize(), palm = new V(f.y, -f.x, 0), box = new THREE.Box3().setFromObject(flask);
+      flask.quaternion.setFromUnitVectors(v.set(0, 1, 0), palm);
+      flask.position.copy(f).multiplyScalar(0.1).addScaledVector(palm, 0.03 - box.min.y);
       rig.bones.handL.add(flask);
     }
     if (flask) flask.visible = anim.holding;
@@ -185,7 +186,7 @@ export async function create(ctx) {
 
       fireT = fire && api.canFire ? 0.9 : Math.max(0, fireT - dt);
       // The gun has to be up before the first round goes, or it would leave the muzzle sideways.
-      if (fire && api.canFire && anim.weights.vent < 0.35 && Math.max(anim.weights.aim, anim.weights.blind) > 0.72) S.weapons?.fire?.();
+      if (fire && api.canFire && anim.weights.vent < 0.35 && anim.raised > 0.88) S.weapons?.fire?.();
       if (cooking !== pose.cooking) { pose.cooking = cooking; if (cooking) anim.throwHold(); else anim.throwRelease(); }
 
       calm += dt;
@@ -201,7 +202,7 @@ export async function create(ctx) {
         draw.copy(b.pos); draw.y += b.stepOffset || 0;
         pose.facing = mover.facing; pose.grounded = b.grounded || mover.state === 'vault'; pose.fall = mover.fall;
         pose.aimYaw = yaw; pose.aimPitch = pitch; pose.aim = mover.aiming; pose.firing = fireT > 0 && !mover.blind; pose.run = mover.running;
-        pose.low = mover.low; pose.cover = mover.cover; pose.coverSide = mover.coverSide; pose.plant = mover.plant; pose.blind = mover.blind; pose.lean = mover.lean;
+        pose.low = mover.low; pose.cover = mover.cover; pose.coverSide = mover.coverSide; pose.plant = mover.plant; pose.over = mover.over; pose.blind = mover.blind; pose.lean = mover.lean;
         pose.vent = !!S.weapons?.venting; pose.trigger = S.input?.down?.('fire') && api.canFire ? 1 : 0;
         pose.weapon = armed;
         anim.update(dt, pose);

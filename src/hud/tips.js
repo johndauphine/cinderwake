@@ -27,22 +27,34 @@ function grouped(list, me) {
   return false;
 }
 
-/** @param key (keyboard, pad, usingPad) => markup for one key cap */
+/** Distance at which a wall counts as beside the player. */
+const BESIDE = 2.6;
+/** True when a cover edge on this floor is within reach. */
+function coverBeside(list, p) {
+  for (const { a, b } of list) {
+    if (Math.abs(a.y - p.y) > 0.6) continue;
+    const x = b.x - a.x, z = b.z - a.z, k = Math.max(0, Math.min(1, ((p.x - a.x) * x + (p.z - a.z) * z) / (x * x + z * z)));
+    if (Math.hypot(a.x + x * k - p.x, a.z + z * k - p.z) < BESIDE) return true;
+  }
+  return false;
+}
+
+/** @param key (action, pad button, usingPad) => markup for one key cap */
 export function createTips(ctx, parent, settings, key) {
   const card = el('div', 'tip', parent), head = el('div', 'do', card), body = el('span', '', card);
   const seen = new Set();
   try { for (const id of JSON.parse(localStorage.getItem(KEY)) || []) seen.add(id); } catch { /* nothing saved yet */ }
 
-  let hits = 0, struckT = 0, bankT = 0;
+  let hits = 0, struckT = 0, bankT = 0, nearCover = false, lookT = 0;
   const fighting = (st) => st.phase === 'combat';
-  /** In order of urgency. `keys` holds [keyboard, pad, what it does]; `locked` replaces the text while the gun is overheated. */
+  /** In order of urgency. `keys` holds [action, pad button, what it does]; `locked` replaces the text while the gun is overheated. */
   const LESSONS = [
     {
-      id: 'cover', keys: [['Space', 'A', 'Take cover']], text: 'Press it beside a low wall. Aim to lean out and fire.',
-      when: (st) => fighting(st) && struckT > 0 && !ctx.systems.player.inCover,
+      id: 'cover', keys: [['evade', 'A', 'Take cover']], text: 'Press it beside a low wall. Aim to lean out and fire.',
+      when: (st) => fighting(st) && struckT > 0 && !ctx.systems.player.inCover && nearCover,
     },
     {
-      id: 'vent', keys: [['R', 'RB', 'Hold to cool your gun']], text: 'It cannot fire while the vents are open. Let go to shut them.',
+      id: 'vent', keys: [['vent', 'RB', 'Hold to cool your gun']], text: 'It cannot fire while the vents are open. Let go to shut them.',
       locked: 'It has overheated. Keep holding until the gun is cold.',
       when: (st) => fighting(st) && (st.heat > 0.62 || st.locked || !!st.vent),
     },
@@ -51,15 +63,15 @@ export function createTips(ctx, parent, settings, key) {
       when: (st) => fighting(st) && seen.has('vent') && st.banked > 0 && !st.locked && !st.vent,
     },
     {
-      id: 'fire', keys: [['Right mouse', 'LT', 'Aim'], ['Left mouse', 'RT', 'Fire']], text: 'Glowing seams and cores take the most damage.',
+      id: 'fire', keys: [['aim', 'LT', 'Aim'], ['fire', 'RT', 'Fire']], text: 'Glowing seams and cores take the most damage.',
       when: (st, foes) => fighting(st) && foes.some(aimable),
     },
     {
-      id: 'flask', keys: [['G', 'LB', 'Throw an ember flask']], text: 'Hold to see its arc, then let go. Best on a group.',
+      id: 'flask', keys: [['throw', 'LB', 'Throw an ember flask']], text: 'Hold to see its arc, then let go. Best on a group.',
       when: (st, foes) => fighting(st) && seen.has('fire') && st.flasks > 0 && grouped(foes, ctx.systems.player.pos),
     },
     {
-      id: 'swap', keys: [['Q', 'Y', 'Swap weapon']], text: 'The Hullgate breaks anything close. The Deepline reaches across the hall.',
+      id: 'swap', keys: [['swap', 'Y', 'Swap weapon']], text: 'The Hullgate breaks anything close. The Deepline reaches across the hall.',
       when: (st) => st.phase === 'build' && st.wave > 1,
     },
   ];
@@ -96,9 +108,12 @@ export function createTips(ctx, parent, settings, key) {
     /** The lesson on screen, for the weapon list and the bench. */
     get current() { return now?.id || null; },
     get low() { return low; },
+    /** True while the card is on screen. */
+    get shown() { return !!card._o; },
     /** @param foes living enemies, nearest first, with `_hudD` (distance squared) and `_hudIn` (on screen) set @param hidden true while something else needs the space */
     update(st, dt, foes, pad, hidden) {
       struckT = Math.max(0, struckT - dt);
+      if ((lookT -= dt) <= 0) { lookT = 0.2; nearCover = coverBeside(ctx.systems.world?.covers || [], ctx.systems.player.pos); }
       const alive = fighting(st) || st.phase === 'clear';
       low = alive && st.hp > 0 && st.hp < (low ? SAFE : LOW);
       now = null;
@@ -114,7 +129,7 @@ export function createTips(ctx, parent, settings, key) {
       }
       if (low) {
         const safe = ctx.systems.player.inCover;
-        draw(`low${safe}${pad}`, safe ? [['', '', 'Stay down']] : [['Space', 'A', 'Find cover']],
+        draw(`low${safe}${nearCover}${pad}`, safe ? [['', '', 'Stay down']] : [nearCover ? ['evade', 'A', 'Take cover'] : ['', '', 'Find cover']],
           safe ? 'Your suit refills once nothing has hit you for four seconds.' : 'Suit pressure is low. One more burst will put you down.', true, pad);
       } else if (now) {
         const text = (st.locked && now.locked) || now.text;
@@ -131,6 +146,8 @@ export function createTips(ctx, parent, settings, key) {
       try { localStorage.removeItem(KEY); } catch { /* nothing was saved */ }
     },
     learn, seen,
+    /** Draws the card again, after a key has changed. */
+    redraw() { drawn = ''; },
     dispose() { off.forEach((f) => f()); },
   };
 }

@@ -52,7 +52,9 @@ function legs(e, dt, S, o, ground, onStep) {
       f[k] = e.pos.x + hx * c + hz * s; f[k + 2] = e.pos.z - hx * s + hz * c; f[k + 1] = e.pos.y + e.rise + (n ? 0.3 : 0.16) * o.size; f[k + 6] = -1; toe = 0.4;
     } else if (S) {
       const ax = S.ankle[n * 4], ay = S.ankle[n * 4 + 1], az = S.ankle[n * 4 + 2] * e.stride + (1 - e.moving) * o.homes[n][1] + o.ahead * e.moving * (e.backwards ? -1 : 1), on = S.ankle[n * 4 + 3];
-      const hx = o.homes[n][0] + sign * ax * 0.6 * e.moving + az * ts * e.moving, hz = az * mix(1, tc, e.moving);
+      // Braced to fire, it stands wider, with the back foot further behind.
+      const set = e.brace * (1 - e.moving), rear = o.homes[n][1] < 0;
+      const hx = o.homes[n][0] * (1 + 0.3 * set) + sign * ax * 0.6 * e.moving + az * ts * e.moving, hz = az * mix(1, tc, e.moving) + (rear ? -0.2 : 0.05) * o.size * set;
       const wx = e.pos.x + hx * c + hz * s, wz = e.pos.z - hx * s + hz * c, g = ground(wx, wz);
       if (f[k + 6] === -1) {
         const off = Math.hypot(wx - f[k], wz - f[k + 2]);
@@ -65,7 +67,7 @@ function legs(e, dt, S, o, ground, onStep) {
         const t = (f[k + 6] = Math.min(1, f[k + 6] + dt / o.shuffle)), h = ease(t);
         f[k] = mix(f[k + 3], wx, h); f[k + 2] = mix(f[k + 5], wz, h); f[k + 1] = mix(f[k + 4], g, h) + Math.sin(Math.PI * t) * 0.085 * o.size;
         if (t >= 1) { f[k + 6] = -1; f[k + 1] = g; onStep?.(e, n); }
-      } else if (f[k + 6] === -2) {
+      } else if (f[k + 6] === -1) { if (rear) toe = e.heel; } else if (f[k + 6] === -2) {
         const d = Math.exp(-11 * dt);
         f[k + 3] *= d; f[k + 4] *= d; f[k + 5] *= d;
         f[k] = wx + f[k + 3]; f[k + 1] = Math.max(g, g + ay * o.lift + f[k + 4]); f[k + 2] = wz + f[k + 5];
@@ -137,6 +139,9 @@ export function potter(body) {
     const ay = notch(spring(e, 2, e.lookYaw, 3.2, 0.58, dt), 0.12, 0.35 * (1 - e.moving)), ap = spring(e, 3, e.lookPitch * aim, 3.2, 0.62, dt);
     const hit = jolted(e), recoil = spring(e, 4, 0, 6, 0.4, dt), jolt = spring(e, 8, 0, 3.4, 0.32, dt), fx = spring(e, 5, 0, 3.1, 0.34, dt) + hit.pitch * 0.3, fz = spring(e, 6, 0, 3.1, 0.34, dt) + hit.roll * 0.3, fy = spring(e, 7, 0, 2.7, 0.34, dt);
     const lean = spring(e, 0, clamp(e.accF * 0.03, -0.16, 0.2), 2.2, 0.5, dt), roll = spring(e, 1, clamp(e.accS * 0.03, -0.14, 0.14), 2.2, 0.5, dt);
+    e.brace = spring(e, 16, e.dead || e.aimW < 0.9 ? 0 : 1, 2.2, 0.8, dt); e.heel = clamp(recoil * 0.45, 0, 0.5);
+    // Each round drives the hips back over the rear foot; the chest and rifle follow.
+    const knocked = recoil * 0.075, sy = Math.sin(e.yaw), cy = Math.cos(e.yaw);
     const blade = aim * (1 - run) * 0.5, R = reaction(e), die = buckle(e), limp = e.dead ? ease(act.k / 0.4) : 0;
     // Which foot leads, -1..1. Hips follow it, chest and rifle answer the other way.
     const f = e.feet, lead = spring(e, 15, clamp(((f[0] - f[FOOT]) * Math.sin(e.yaw) + (f[2] - f[FOOT + 2]) * Math.cos(e.yaw)) / 0.62, -1, 1) * e.moving, 4, 0.55, dt);
@@ -144,8 +149,8 @@ export function potter(body) {
     const stand = root ? root[0] : D.stand - 0.02 + Math.sin(e.phase * Math.PI * 4) * 0.018 * e.moving;
     const sag = 0.045 + low * 0.34 + stun * (R ? 0.04 : 0.16) + die.sag * 0.4 + die.tip * 0.36 - jolt * 0.05 + Math.abs(lead) * 0.018;
     const tx = die.tip * die.x * 0.5, tz = die.tip * die.z * 0.5, c0 = Math.cos(e.yaw), s0 = Math.sin(e.yaw);
-    p.root(id.hips, e.pos.x + tx * c0 + tz * s0 + hit.x * 0.055, e.pos.y + e.rise + stand - 0.012 - sag, e.pos.z - tx * s0 + tz * c0 + hit.z * 0.055, e.yaw - blade * 0.45 + (root ? root[2] * 0.7 : 0) - lead * 0.12,
-      (root ? root[1] * 0.55 : 0) + low * 0.2 + lean + stun * 0.25 + die.tip * die.z * 1.35 + die.sag * 0.12, (root ? root[3] : 0) + roll - die.tip * die.x * 1.35 + die.wobble * 0.12);
+    p.root(id.hips, e.pos.x + tx * c0 + tz * s0 + hit.x * 0.055 - sy * knocked, e.pos.y + e.rise + stand - 0.012 - sag - Math.abs(recoil) * 0.035 - e.brace * 0.03, e.pos.z - tx * s0 + tz * c0 + hit.z * 0.055 - cy * knocked, e.yaw - blade * 0.45 + (root ? root[2] * 0.7 : 0) - lead * 0.12,
+      (root ? root[1] * 0.55 : 0) + low * 0.2 + lean - recoil * 0.09 + stun * 0.25 + die.tip * die.z * 1.35 + die.sag * 0.12, (root ? root[3] : 0) + roll - die.tip * die.x * 1.35 + die.wobble * 0.12);
     carried(e, id.hips, R, D.thigh + D.shin);
     body.legs(e, dt, S, env.ground, env.step);
 
@@ -219,9 +224,13 @@ export function bellows(body) {
     const lean = spring(e, 0, clamp(e.accF * 0.03, -0.1, 0.14), 1.5, 0.45, dt), roll = spring(e, 1, clamp(e.accS * 0.03, -0.1, 0.1), 1.5, 0.45, dt);
     const jolt = spring(e, 8, 0, 3.4, 0.28, dt), R = reaction(e), die = buckle(e), tx = die.tip * die.x * 0.7, tz = die.tip * die.z * 0.7, c0 = Math.cos(e.yaw), s0 = Math.sin(e.yaw);
 
-    const stand = (root ? root[0] : D.stand - 0.03) - 0.03 + jolt * 0.05 - drop * 0.2 - rear * -0.02 - stun * 0.2 - blow * 0.05 - die.sag * 0.42 - die.tip * 0.22;
-    p.root(id.hips, e.pos.x + tx * c0 + tz * s0 + hit.x * 0.07, e.pos.y + e.rise + stand, e.pos.z - tx * s0 + tz * c0 + hit.z * 0.07, e.yaw + (root ? root[2] * 0.5 : 0),
-      (root ? root[1] * 0.4 : 0) + lean + drop * 0.25 - inhale * 0.06 + stun * 0.2 + die.tip * die.z * 1.2 + die.sag * 0.1, (root ? root[3] * 1.5 : 0) + roll - die.tip * die.x * 1.2 + die.wobble * 0.09);
+    // The gout pushes back: it leans into the flame, is driven on to its rear foot in surges, and wrestles the burner.
+    e.brace = spring(e, 4, gout || slam ? 1 : 0, 1.5, 0.8, dt);
+    const surge = blow * (0.65 + 0.35 * Math.sin(e.time * 8.3) * Math.sin(e.time * 3.1 + 1)), back = surge * 0.13, sweep = blow * Math.sin(e.time * 2.3 + e.seed * 6);
+    e.heel = clamp(surge * 0.3, 0, 0.3);
+    const stand = (root ? root[0] : D.stand - 0.03) - 0.03 - e.brace * 0.05 - surge * 0.03 + jolt * 0.05 - drop * 0.2 - rear * -0.02 - stun * 0.2 - blow * 0.05 - die.sag * 0.42 - die.tip * 0.22;
+    p.root(id.hips, e.pos.x + tx * c0 + tz * s0 + hit.x * 0.07 - s0 * back + c0 * sweep * 0.04, e.pos.y + e.rise + stand, e.pos.z - tx * s0 + tz * c0 + hit.z * 0.07 - c0 * back - s0 * sweep * 0.04, e.yaw + (root ? root[2] * 0.5 : 0) + sweep * 0.07,
+      (root ? root[1] * 0.4 : 0) + lean + drop * 0.25 - inhale * 0.1 + blow * 0.13 - surge * 0.09 + stun * 0.2 + die.tip * die.z * 1.2 + die.sag * 0.1, (root ? root[3] * 1.5 : 0) + roll - sweep * 0.04 - die.tip * die.x * 1.2 + die.wobble * 0.09);
     carried(e, id.hips, R, D.thigh + D.shin);
     body.legs(e, dt, S, env.ground, env.step);
 
@@ -238,9 +247,10 @@ export function bellows(body) {
 
     const breath = Math.sin(e.time * 1.25 + e.seed * 6) * 0.018, puff = spring(e, 15, inhale * 0.17 - blow * 0.04 + breath, 3.2, 0.42, dt);
     e.puff = puff;
-    // Drawing breath: the apron slides forward, the flanks open like gills and the bars rise.
+    // Drawing breath: the breastplate slides forward, the sill drops, the flanks open like gills and the bars rise.
     const wide = Math.max(0, puff);
-    p.shift(id.apron, 0, puff * 0.12, puff * 0.6); p.rot(id.apron, -wide * 0.5, 0, 0);
+    for (const n of [id.apron, id.apronL]) { p.shift(n, 0, puff * 0.12, puff * 0.6); p.rot(n, -wide * 0.5, 0, 0); }
+    p.shift(id.sill, 0, -wide * 0.3, wide * 0.2); p.rot(id.sill, wide * 0.5, 0, 0);
     p.shift(id.flankL, wide * 0.35, 0, 0); p.rot(id.flankL, 0, 0, wide * 1.5);
     p.shift(id.flankR, -wide * 0.35, 0, 0); p.rot(id.flankR, 0, 0, -wide * 1.5);
     p.shift(id.bars, 0, wide * 0.3, puff * 0.3);

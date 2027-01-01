@@ -76,6 +76,21 @@ float cwSunAt(vec3 wp) {
   }
   return 1.0;
 }
+/* The same with a soft edge, for surfaces that fill much of the screen, such as the channel. One lookup shows the
+   shadow map's texels as a sawtooth; the noise turns with every frame and the temporal pass evens it out. */
+float cwSunSoft(vec3 wp) {
+  for (int c = 0; c < 2; c++) {
+    vec3 s = (cwSunMat[c] * vec4(wp, 1.0)).xyz;
+    float x0 = float(c) * 0.5;
+    if (s.x > x0 + 0.004 && s.x < x0 + 0.496 && s.y > 0.008 && s.y < 0.992 && s.z < 1.0) {
+      float texel = c == 0 ? cwSunTexel.x : cwSunTexel.y, phi = cwBlue(gl_FragCoord.xy, 5.0) * 6.2831853, sum = 0.0;
+      vec2 k = vec2(0.5, 1.0) * max(0.07, texel * 1.8) * cwSunTexel.w / texel;
+      for (int i = 0; i < 8; i++) sum += textureGrad(cwSunAtlas, vec3(s.xy + cwVogel(i, 8.0, phi) * k, s.z - 0.0004), vec2(0.0), vec2(0.0));
+      return sum / 8.0;
+    }
+  }
+  return 1.0;
+}
 float cwPhase(float c, float g) {
   float g2 = g * g;
   return (1.0 - g2) / (12.566 * pow(max(1.0 + g2 - 2.0 * g * c, 1e-3), 1.5));
@@ -107,7 +122,7 @@ const lit = /* glsl */`
 float cwSunVisibility(vec3 vp) {
   vec4 s = texelFetch(cwScreen, ivec2(gl_FragCoord.xy), 0);
   float lit = s.g;
-  if (cwOn < 0.5 || abs(s.b + vp.z) >= 0.03 + 0.012 * s.b) lit = cwSunAt(transpose(mat3(viewMatrix)) * (vp - viewMatrix[3].xyz));
+  if (cwOn < 0.5 || abs(s.b + vp.z) >= 0.03 + 0.012 * s.b) lit = cwSunSoft(transpose(mat3(viewMatrix)) * (vp - viewMatrix[3].xyz));
   return lit;
 }
 float cwAmbient(vec3 vp) {

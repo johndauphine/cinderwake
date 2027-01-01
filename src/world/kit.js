@@ -34,6 +34,7 @@ export const PAINT = new Map();
 /** Library options for this scale of building: broad patina on pipes, large slow plates on the slag. */
 const TUNE = {
   verdigrisCopper: { scale: 1.8, wear: 0.22 }, moltenSlag: { scale: 2.2, heat: 0.8 }, blackIron: { wear: 0.4 },
+  moltenCore: { of: 'moltenSlag', scale: 1.5, heat: 1.4, flow: [0.05, -0.2, 0.025] }, slagCrust: { of: 'moltenSlag', scale: 0.8, heat: 0.45 },
 };
 
 /** Gives a merged mesh of boards `grainDir`: xyz the world direction of each board's length, w a random 0..1 per board. */
@@ -58,7 +59,8 @@ export function createKit(ctx, group) {
   /** The shared material with vertex colours switched on. 'paintedSteel:#8a3526' asks for a paint colour. */
   function material(name) {
     if (!tinted.has(name)) {
-      const [base, paint] = name.split(':'), m = ctx.systems.materials.get(base, paint ? { tint: paint } : TUNE[base] || {}).clone();
+      const [base, paint] = name.split(':'), { of = base, ...tune } = TUNE[base] || {};
+      const m = name === 'bulb' ? new THREE.MeshStandardMaterial({ color: 0x2a1c0c, emissive: 0xffa54a, emissiveIntensity: 14, roughness: 0.35 }) : ctx.systems.materials.get(of, paint ? { tint: paint } : tune).clone();
       m.vertexColors = true;
       m.name = `world:${name}`;
       tinted.set(name, m);
@@ -141,7 +143,7 @@ export function createKit(ctx, group) {
         }
         const mesh = new THREE.InstancedMesh(shapes.get(name), material(mat), list.length);
         list.forEach((it, i) => { mesh.setMatrixAt(i, it.m); mesh.setColorAt(i, white.setScalar(it.c)); });
-        mesh.castShadow = shadow; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
+        mesh.name = name; mesh.castShadow = shadow; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
         mesh.computeBoundingSphere();
         group.add(mesh);
         stats.tris += (shapes.get(name).index.count / 3) * list.length; stats.meshes++;

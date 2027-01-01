@@ -9,9 +9,9 @@ import * as THREE from 'three';
 import { Spring, ease } from './solve.js';
 
 const V = THREE.Vector3, DEG = Math.PI / 180;
-/** right, up from the feet, back, field of view. Aim sits wide and high, so the receiver shows over the shoulder. over looks across low cover that stands between the lens and her. */
+/** right, up from the feet, back, field of view. Aim sits wide, high and far enough back that the gun is seen in the shoulder, with the left of the picture clear. over looks across low cover that stands between the lens and her. */
 const FRAMES = {
-  walk: [0.74, 1.68, 2.6, 60], aim: [0.57, 1.9, 1.22, 42], crouch: [0.74, 1.26, 2.35, 60], crouchAim: [0.57, 1.46, 1.22, 42], run: [0.64, 1.2, 2.35, 68], low: [0.8, 1.36, 2.5, 60], lowAim: [0.57, 1.86, 1.22, 42], over: [0.7, 1.78, 1.5, 64], high: [0.92, 1.64, 2.5, 60], down: [0.3, 1.0, 2.9, 56],
+  walk: [0.74, 1.68, 2.6, 60], aim: [0.84, 1.98, 1.68, 42], crouch: [0.74, 1.26, 2.35, 60], crouchAim: [0.82, 1.5, 1.68, 42], run: [0.64, 1.2, 2.35, 68], low: [0.8, 1.36, 2.5, 60], lowAim: [0.84, 1.94, 1.68, 42], over: [0.7, 1.78, 1.5, 64], high: [0.92, 1.64, 2.5, 60], down: [0.3, 1.0, 2.9, 56],
 };
 /** The close frame, used in proportion as the boom gets shorter than ROOM. */
 const CLOSE = { right: 0.42, up: 1.84, stoop: 1.45, aimFov: 54, fov: 74 };

@@ -1,6 +1,6 @@
 /**
  * Credits data. Sources come from the asset manifests at run time, so an asset added there is credited here without a
- * code change. A manifest that is absent or empty is skipped. The two motion sources whose licences require credit are
+ * code change. A manifest that is absent or empty is skipped. The motion sources whose licences require credit are
  * also written down below, so they are still shown if the motion manifest is there but fails to load.
  */
 const ROOT = new URL('../../assets/', import.meta.url);
@@ -15,14 +15,19 @@ const REQUIRED = [
     match: /rocketbox/i, name: 'Rocketbox Avatar Library', author: 'Microsoft', license: 'MIT',
     source: 'https://github.com/microsoft/Microsoft-Rocketbox', note: 'Changes made: the clips were converted and retargeted to our own characters.', text: true,
   },
+  {
+    match: /cmu graphics lab/i, name: 'CMU Graphics Lab Motion Capture Database', author: 'Carnegie Mellon University, mocap.cs.cmu.edu', license: 'CMU-mocap',
+    source: 'http://mocap.cs.cmu.edu', note: 'Created with funding from NSF EIA-0196217. The data may be copied, modified and redistributed, but not resold by itself, even in converted form. Changes made: the clips were cut and retargeted to our own character.',
+  },
 ];
 const ENGINE = { name: 'three.js', author: 'three.js authors', license: 'MIT', source: 'https://threejs.org' };
 
-const LICENCE_URLS = { 'CC-BY-4.0': 'https://creativecommons.org/licenses/by/4.0/' };
+const LICENCE_URLS = { 'CC-BY-4.0': 'https://creativecommons.org/licenses/by/4.0/', 'CMU-mocap': 'http://mocap.cs.cmu.edu/faqs.php' };
 const LICENCES = {
   'CC-BY-4.0': 'Creative Commons Attribution 4.0 (CC BY 4.0)',
   'CC0-1.0': 'CC0 1.0, public domain',
   MIT: 'MIT licence',
+  'CMU-mocap': 'CMU terms of use',
 };
 export const licenceName = (id = '') => LICENCES[id] || LICENCES[id.split(',')[0]] || id;
 

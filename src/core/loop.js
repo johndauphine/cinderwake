@@ -12,7 +12,7 @@ const STUBS = {
     };
   },
   render: (ctx) => ({
-    stub: true, sun: null, addShake() {}, pulse() {}, setGrade() {}, async compiled() {},
+    stub: true, sun: null, addShake() {}, pulse() {}, setGrade() {}, async compiled() {}, drawAll() {},
     setSize(w, h) { ctx.renderer.setSize(w, h, false); },
     render() { ctx.renderer.render(ctx.scene, ctx.camera); },
   }),

@@ -21,6 +21,7 @@ import { clamp, kick, LEAP } from './motion/common.js';
 const ACTS = { shard: 'leap', potter: 'aim', bellows: 'gout', lantern: 'veil', saint: 'pour' };
 const _m = new THREE.Vector3(), _d = new THREE.Vector3();
 const HEIGHT = { shard: 1.45, potter: 1.9, bellows: 2.6, lantern: 2.9, saint: 5 };
+const AHEAD = { shard: [0.6, 0.72], bellows: [0.75, 1.75] }; // where a head sits that is thrust forward: metres ahead, and up
 
 export async function lab(ctx, api) {
   const S = ctx.systems, bench = (ctx.bench = { look, pose, view, cover, report: null });
@@ -47,6 +48,7 @@ export async function lab(ctx, api) {
       head: [0.4, 0.75, 0.92, 0.84, 30], low: [0.3, 1.5, 0.1, 0.55, 45], far: [0.4, 15, 1.2, 0.5, 24], close: [0.3, 0.55, 0.72, 0.68, 30],
     }[name];
     const d = Math.max(r * h, 0.9);
+    if (name === 'head' && AHEAD[type]) { const [fwd, up] = AHEAD[type]; shoot(v(at.x + Math.sin(yaw) * fwd + Math.sin(yaw + a) * d, up + 0.15, at.z + Math.cos(yaw) * fwd + Math.cos(yaw + a) * d), v(at.x + Math.sin(yaw) * fwd, up, at.z + Math.cos(yaw) * fwd), fov); return; }
     shoot(v(at.x + Math.sin(yaw + a) * d, y * h, at.z + Math.cos(yaw + a) * d), v(at.x, ty * h, at.z), fov);
   }
 

@@ -58,6 +58,61 @@ function overlay(ctx, api) {
   ctx.scene.add(g);
 }
 
+/**
+ * Lists what nothing holds up. Surfaces are sampled into a grid of cells and filled from the ground; cells the fill cannot
+ * reach are adrift. It steps `wide` cells sideways and one up or down. `skip` meshes stay out of the grid. Returns the clusters, largest first, and a test for reached cells.
+ */
+function adrift(meshes, [x0, y0, z0, x1, y1, z1], cell, ground, { skip = () => false, wide = 1 } = {}) {
+  const nx = Math.ceil((x1 - x0) / cell), ny = Math.ceil((y1 - y0) / cell), nz = Math.ceil((z1 - z0) / cell), grid = new Uint8Array(nx * ny * nz), stack = [];
+  const at = (x, y, z) => { const i = Math.floor((x - x0) / cell), j = Math.floor((y - y0) / cell), k = Math.floor((z - z0) / cell); return i < wide || j < 1 || k < wide || i >= nx - wide || j > ny - 2 || k >= nz - wide ? -1 : i + nx * (j + ny * k); };
+  const P = [0, 1, 2].map(() => new THREE.Vector3()), m = new THREE.Matrix4(), a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Vector3();
+  const mark = (p) => { const c = at(p.x, p.y, p.z); if (c < 0 || grid[c]) return; grid[c] = 1; if (ground(p)) { grid[c] = 2; stack.push(c); } };
+  for (const mesh of meshes) if (!skip(mesh)) {
+    const { index, attributes: { position } } = mesh.geometry;
+    for (let n = 0; n < (mesh.count ?? 1); n++) {
+      if (mesh.isInstancedMesh) mesh.getMatrixAt(n, m).premultiply(mesh.matrixWorld); else m.copy(mesh.matrixWorld);
+      for (let t = 0; t < index.count; t += 3) {
+        P.forEach((p, k) => p.fromBufferAttribute(position, index.getX(t + k)).applyMatrix4(m));
+        // Sweep the two long sides together; the short one bounds the rungs between them.
+        const d = [P[1].distanceTo(P[2]), P[2].distanceTo(P[0]), P[0].distanceTo(P[1])], s = d.indexOf(Math.min(...d)), steps = Math.ceil(Math.max(...d) / (cell * 0.7));
+        for (let i = 0; i <= steps; i++) {
+          a.lerpVectors(P[s], P[(s + 1) % 3], steps ? i / steps : 0); b.lerpVectors(P[s], P[(s + 2) % 3], steps ? i / steps : 0);
+          const rungs = Math.ceil(a.distanceTo(b) / (cell * 0.7));
+          for (let k = 0; k <= rungs; k++) mark(rungs ? q.lerpVectors(a, b, k / rungs) : a);
+        }
+      }
+    }
+  }
+  const fill = (to, seen) => { while (stack.length) { const c = stack.pop(); seen?.push(c); for (let k = -wide; k <= wide; k++) for (let j = -1; j < 2; j++) for (let i = -wide; i <= wide; i++) { const e = c + i + nx * (j + ny * k); if (grid[e] === 1) { grid[e] = to; stack.push(e); } } } };
+  fill(2);
+  const loose = [];
+  for (let c = 0; c < grid.length; c++) if (grid[c] === 1) {
+    const seen = [], sum = [0, 0, 0];
+    grid[c] = 3; stack.push(c); fill(3, seen);
+    for (const e of seen) { sum[0] += e % nx; sum[1] += Math.floor(e / nx) % ny; sum[2] += Math.floor(e / (nx * ny)); }
+    loose.push({ cells: seen.length, at: [x0, y0, z0].map((o, i) => +(o + (sum[i] / seen.length + 0.5) * cell).toFixed(1)) });
+  }
+  return { loose: loose.sort((p, q) => q.cells - p.cells), held(p) { const c = at(p.x, p.y, p.z); if (c < 0) return false; for (let k = -1; k < 2; k++) for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) if (grid[c + i + nx * (j + ny * k)] === 2) return true; return false; } };
+}
+
+/** Unsupported parts of the arena, chains with nothing at their upper end, and pieces of the skyline that float. */
+function unsupported(api) {
+  const parts = [], link = (m) => m.name === 'link';
+  api.group.traverse((o) => { if (o.isMesh && o.material.name.startsWith('world:')) parts.push(o); });
+  const near = adrift(parts, [-37, -3, -30, 37, 17, 28], 0.15, (p) => p.y < api.heightAt(p.x, p.z) + 0.12 || p.y < -0.5, { skip: link }), far = adrift([api.group.getObjectByName('skyline')], [-460, -12, -500, 460, 130, 70], 1.6, (p) => p.y < -2, { wide: 4 });
+  // Links that touch are one chain; the highest of each needs something solid beside it.
+  const m = new THREE.Matrix4(), links = [], chains = [];
+  for (const mesh of parts.filter(link)) for (let n = 0; n < mesh.count; n++) { mesh.getMatrixAt(n, m); links.push(new THREE.Vector3().setFromMatrixPosition(m)); }
+  const open = new Set(links);
+  for (const l of links) if (open.delete(l)) {
+    const run = [l];
+    for (const p of run) for (const q of open) if (p.distanceTo(q) < 0.2) { open.delete(q); run.push(q); }
+    const top = run.reduce((p, q) => (q.y > p.y ? q : p));
+    if (!near.held(top)) chains.push(top.toArray().map((v) => +v.toFixed(1)));
+  }
+  return { parts: near.loose, chains, skyline: far.loose };
+}
+
 /** Checks the brief's numbers instead of trusting the drawing. */
 function check(api) {
   const { nav, covers, spawns, fortSpots, playerStart } = api, V = (x, z) => new THREE.Vector3(x, api.heightAt(x, z), z);
@@ -123,6 +178,9 @@ function check(api) {
     }
     if (cut > 24) r.chokes.push([x, z, cut]);
   }
+  const u = unsupported(api);
+  r.unsupported = { parts: u.parts.length, chains: u.chains.length, skyline: u.skyline.length, list: [...u.parts.slice(0, 24), ...u.chains, ...u.skyline.slice(0, 12)] };
+  if (u.parts.length + u.chains.length + u.skyline.length) r.problems.push('parts with no support, see unsupported.list');
   return r;
 }
 

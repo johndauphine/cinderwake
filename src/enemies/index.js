@@ -27,11 +27,15 @@ import { createSlag } from './slag.js';
 import { loadCapture, bake } from './motion/clips.js';
 import { loadReactions } from './motion/reactions.js';
 import { FOOT } from './motion/common.js';
+import { FALL } from './motion/creatures.js';
 import { createFooting } from './footing.js';
+import { createContact } from './contact.js';
 
 /** Footsteps: how far off they carry (m), loudness, and the time within which two feet count as one landing. */
 const STEPS = { shard: { reach: 14, gain: 0.45, pair: 0.075 }, potter: { reach: 24, gain: 0.8, pair: 0 }, bellows: { reach: 38, gain: 1.8, pair: 0 } };
-const DOWN = new THREE.Vector3(0, -1, 0);
+const DOWN = new THREE.Vector3(0, -1, 0), UP = new THREE.Vector3(0, 1, 0);
+/** Half the height of the view one metre away when nobody is aiming. */
+const HIP = Math.tan(31 * Math.PI / 180);
 
 export async function create(ctx) {
   const S = ctx.systems, rng = ctx.rng.fork(40), live = (s) => s && !s.stub;
@@ -51,7 +55,8 @@ export async function create(ctx) {
   const { crowds, ms } = await fire(ctx, surfaces, SPECIES, env);
   const list = [], wrecks = [], pools = Object.fromEntries(Object.keys(SPECIES).map((k) => [k, []]));
   const slag = createSlag(ctx, ground, surfaces.shared.tCrackle);
-  ctx.scene.add(slag.mesh);
+  const contact = createContact(ground);
+  ctx.scene.add(slag.mesh, contact.mesh);
 
   const stats = { load: ms, think: 0, pose: 0, write: 0, drawn: 0 };
   const api = {
@@ -73,7 +78,7 @@ export async function create(ctx) {
     },
     get puppets() { return list.filter((e) => e.puppet); },
     harm: null, update, lateUpdate,
-    dispose() { clear(); for (const c of Object.values(crowds)) ctx.scene.remove(c.group); ctx.scene.remove(slag.mesh); },
+    dispose() { clear(); for (const c of Object.values(crowds)) ctx.scene.remove(c.group); ctx.scene.remove(slag.mesh, contact.mesh); },
   };
   const harm = (api.harm = createHarm(ctx, api, ground)), brain = createBrain(ctx, api, slag, ground);
 
@@ -115,7 +120,7 @@ export async function create(ctx) {
     if (!e.puppet && (type === 'saint' || !(o.spawn || o).kind)) pos = brain.berth(pos, type === 'saint' ? 2.2 : spec.radius);
     const p = S.player?.pos, yaw = o.yaw ?? (p ? Math.atan2(p.x - pos.x, p.z - pos.z) : 0);
     e.reset(pos, yaw, o, rng, ground);
-    e.pounce = 0; e.freeAt = 0; e.charge = 0; e.friend = null; e.veilFx = null; e.gout = null; e.pourFx = null; e.pickT = 0; e.coverT = 0; e.landed = false; e.stepAt = -1;
+    e.pounce = 0; e.freeAt = 0; e.charge = 0; e.friend = null; e.veilFx = null; e.gout = null; e.pourFx = null; e.pickT = 0; e.coverT = 0; e.landed = false; e.stepAt = -1; e.spilt = 0;
     if (!e.puppet) brain.enter(e, o);
     // Settle into the pose before it is seen, and give motion vectors a sensible last frame.
     for (let i = 0; i < 4; i++) e.animate(1 / 60, { ...env, step: null });
@@ -174,7 +179,8 @@ export async function create(ctx) {
   }
 
   function lateUpdate(dt) {
-    const t0 = performance.now(), eyes = ctx.camera.position;
+    // Aiming magnifies, so what the sights bring close is drawn as if it were close.
+    const t0 = performance.now(), eyes = ctx.camera.position, zoom = Math.min(1, Math.tan(ctx.camera.fov * Math.PI / 360) / HIP);
     for (const e of wrecks) {
       if (e.type === 'saint') collapse(e, dt);
       if (harm.rot(e, dt)) e.gone = 1;
@@ -184,35 +190,55 @@ export async function create(ctx) {
     stats.drawn = 0;
     for (const set of [list, wrecks]) for (const e of set) {
       e.glow(dt); e.sync();
-      const c = crowds[e.type], d = e.pos.distanceTo(eyes), [near, mid] = e.spec.lod;
+      const c = crowds[e.type], d = e.pos.distanceTo(eyes) * zoom, [near, mid] = e.spec.lod;
       e.pose.write(c.row(e.slot));
       c.draw(e.slot, api.forceLod ?? (d < near ? 0 : d < mid ? 1 : 2));
       stats.drawn++;
     }
     for (const k in crowds) crowds[k].end();
+    contact.update(list, eyes);
     stats.write = performance.now() - t0;
   }
 
-  /** The Saint is too big to ragdoll: its legs give way in turn, the bell cracks, and the core bursts last. */
+  /** The Saint is too big to ragdoll: see FALL for the order in which it comes apart. */
   function collapse(e, dt) {
-    const k = e.act.k, was = e.collapse;
+    const k = e.act.k, was = e.collapse, at = (t) => was < t && k >= t;
     e.collapse = k;
-    if (was < 1) {
-      e.vel.set(0, 0, 0);
-      const drop = Math.min(1, Math.max(0, (k - 0.12) / 0.3));
-      e.rise = -1.62 * drop * drop - 0.12 * Math.max(0, Math.sin((k - 0.42) * 22)) * Math.exp(-(k - 0.42) * 9) * (k > 0.42 ? 1 : 0);
-      e.springs[0] = 0.24 * drop; e.springs[2] = 0.13 * drop;
-      e.animate(dt, env);
+    if (was < 1) { e.vel.set(0, 0, 0); e.animate(dt, env); }
+    e.falls?.forEach((leg, n) => {
+      if (!at(FALL.first + n * FALL.gap + FALL.leg * 0.65)) return;
+      e.bonePos(`limb${leg}`, _p);
+      S.audio.play?.(n % 2 ? 'impact_metal' : 'ceramic_crack_l', { pos: _p.clone(), gain: 1, rate: 0.8 }); S.render.addShake?.(0.24, 0.35);
+      e.springs[17] -= 2.5;
+      harm.shed(e, e.plate[`guard${leg}`], null, 3);
+    });
+    if (k > FALL.spill && k < FALL.dry) {
+      e.point('crucible', 0, 0.3, 0.64, _p);
+      _ahead.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
+      e.pourFx ||= S.vfx.emitter?.('pour', { pos: _p, dir: _ahead, level: 1, radius: 0.22 }) || null;
+      if (e.pourFx) { e.pourFx.pos.copy(_p); e.pourFx.dir.copy(_ahead); }
+      if (!(e.spilt > k)) { e.spilt = k + 0.055; _p.x += rng.range(-0.5, 0.5); _p.z += rng.range(-0.5, 0.5); _p.y = ground(_p.x, _p.z) + 0.02; S.vfx.slag?.(_p, UP, 2.1, 9); }
+      if (at(FALL.spill + 0.02)) S.audio.play?.('saint_pour', { pos: _p.clone() });
+    } else if (e.pourFx) { e.pourFx.release(); e.pourFx = null; }
+    const c = Math.cos(e.yaw), s = Math.sin(e.yaw), ahead = _ahead.set(e.push.x * c + e.push.z * s, 0.25, e.push.z * c - e.push.x * s);
+    if (at(FALL.halo)) { e.bonePos('halo', _p); S.audio.play?.('impact_metal', { pos: _p.clone(), rate: 0.6 }); harm.shed(e, e.plate.halo, ahead, 3.5); }
+    if (at(FALL.down)) {
+      e.bonePos('body', _p); _p.y = ground(_p.x, _p.z);
+      S.render.addShake?.(0.9, 1); S.audio.play?.('saint_slam', { pos: _p.clone() }); S.vfx.explosion?.(_p, { radius: 5, kind: 'debris' });
+      for (const p of e.plates) if (rng() < 0.35) harm.shed(e, p, null, 4);
     }
-    const at = (t) => was < t && k >= t;
-    if (at(0.42)) {
-      S.render.addShake?.(0.8, 1); S.audio.play?.('saint_slam', { pos: e.pos }); S.vfx.explosion?.(e.pos, { radius: 5, kind: 'debris' });
-      for (const p of e.plates) if (rng() < 0.6) harm.shed(e, p, null, 4);
-    }
-    for (const t of [0.2, 0.55, 0.7]) if (at(t)) { e.bonePos('body', _p); _p.x += rng.range(-0.8, 0.8); _p.y += rng.range(0, 1); S.vfx.shatter?.({ pos: _p, count: 24, scale: 1.7, power: 7 }); }
-    if (at(0.92)) { e.bonePos('body', _p); S.vfx.coreBurst?.(_p, { scale: 2.6 }); S.render.addShake?.(1, 1.1); for (const p of e.plates) harm.shed(e, p, null, 8); }
+    FALL.windows.forEach((t, i) => {
+      if (!at(t)) return;
+      const a = (i * Math.PI * 2) / 3;
+      e.point(`pit${i}`, Math.sin(a) * 0.75, 0.375, Math.cos(a) * 0.75, _p); _p.y = Math.max(_p.y, ground(_p.x, _p.z) + 0.3);
+      e.flare = 1;
+      S.vfx.coreBurst?.(_p, { scale: 1.3 }); S.vfx.shatter?.({ pos: _p, count: 20, scale: 1.6, power: 6 }); S.render.addShake?.(0.45, 0.5);
+      S.audio.play?.('ceramic_shatter_m', { pos: _p.clone(), gain: 1, rate: 0.9 - i * 0.07 });
+      for (const p of e.plates) if (!p.state && rng() < 0.3) harm.shed(e, p, null, 5);
+    });
+    if (at(FALL.last)) { e.flare = 1; e.bonePos('body', _p); S.vfx.coreBurst?.(_p, { scale: 2.6 }); S.render.addShake?.(1, 1.1); for (const p of e.plates) harm.shed(e, p, null, 8); }
   }
-  const _p = new THREE.Vector3(), _foot = new THREE.Vector3();
+  const _p = new THREE.Vector3(), _foot = new THREE.Vector3(), _ahead = new THREE.Vector3();
 
   await warm();
   return api;
@@ -222,5 +248,6 @@ export async function create(ctx) {
     if (!live(S.render) || !S.render.prewarm) return;
     for (const c of Object.values(crowds)) await S.render.prewarm(c.group);
     await S.render.prewarm(slag.mesh);
+    await S.render.prewarm(contact.mesh);
   }
 }

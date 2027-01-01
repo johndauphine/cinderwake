@@ -202,7 +202,7 @@ export function createBrain(ctx, api, slag, ground) {
     e.eyeT = rng() * 0.2; e.sees = false; e.blind = 0; e.lastSeen.copy(S.player?.pos || e.pos);
     e.path = null; e.goal.set(1e3, 0, 1e3); e.routeT = 0; e.leg = 0; e.stuckT = 0; e.stuckN = 0; e.side = rng() < 0.5 ? -1 : 1; e.sidestep = 0;
     e.mood = 'enter'; e.moodT = 0; e.wait = 0; e.cover = null; e.burst = 0; e.cool = 0.6 + rng() * 1.5; e.focus = 0; e.pressed = 0; e.lured = null;
-    e.guard = null; e.wards = []; e.role = rng(); e.cores = 0;
+    e.guard = null; e.wards = []; e.role = rng(); e.cores = 0; e.used = {}; e.prowl = 0;
     e.entry = null;
     if (!s.kind) { e.mood = 'hunt'; return; }
     const d = s.dir || _a.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
@@ -391,8 +391,10 @@ export function createBrain(ctx, api, slag, ground) {
       return;
     }
     // Without a turn to strike, or still recovering, it prowls round the player just out of reach.
+    // A couple of seconds of that is enough: then it stops resting and comes as soon as another has finished.
+    if (e.prowl > 2.2) e.cool = Math.min(e.cool, 0);
     const wary = d < 7 && (e.cool > 0.25 || (!held.blade.has(e) && held.blade.size >= TOKENS.blade));
-    if (wary) strafe(e, d, dt, 1.5, 3.9 + e.seed * 1.3); else if (d < 1.7) e.want.set(0, 0, 0); else {
+    if (wary) { e.prowl += dt; strafe(e, d, dt, 1.5, 3.9 + e.seed * 1.3); } else if (d < 1.7) e.want.set(0, 0, 0); else {
       // Come in on a curve; a straight charge is easy to read and dull to watch.
       const w = d > 6 ? Math.sin(e.time * 0.9 + e.seed * 6) * Math.min(4, d * 0.3) : 0;
       go(e, _c.set(target.x - ((target.z - e.pos.z) / (d || 1)) * w, target.y, target.z + ((target.x - e.pos.x) / (d || 1)) * w), s.speed);
@@ -402,7 +404,7 @@ export function createBrain(ctx, api, slag, ground) {
     if (d < 2.1 && claim(e, 'blade')) { e.begin('slash', 1.0, rng() < 0.5 ? -1 : 1); done(e, 0.9 + rng()); }
     else if (d > 3 && d < 5.8 && e.sees && claim(e, 'blade')) { e.begin('leap', 1.45); done(e, 1.6 + rng() * 1.2); }
   }
-  const done = (e, cool) => { e.cool = e.act.dur + cool / e.aggression; e.mood = 'away'; e.moodT = 0.7 + rng() * 0.7; e.side = rng() < 0.5 ? -1 : 1; e.freeAt = ctx.time.t + e.act.dur; };
+  const done = (e, cool) => { e.prowl = 0; e.cool = e.act.dur + cool / e.aggression; e.mood = 'away'; e.moodT = 0.7 + rng() * 0.7; e.side = rng() < 0.5 ? -1 : 1; e.freeAt = ctx.time.t + e.act.dur; };
 
   // ---- Bellows -----------------------------------------------------------------------------------------------------
 
@@ -412,6 +414,7 @@ export function createBrain(ctx, api, slag, ground) {
     if (a.name === 'gout') {
       e.want.set(0, 0, 0); faceTarget(e, dt, a.k > 0.28 ? 0.32 : 0.8);
       const on = a.k > 0.29 && a.k < 0.9;
+      if (a.k < 0.32) e.primed = Math.max(e.primed, clamp(a.k / 0.24) ** 2);
       e.point('handR', 0, -0.42, 0, _a); e.dir('handR', 0, -1, 0, _b);
       if (on && !e.gout) { e.gout = S.vfx.emitter?.('gout', { pos: _a, dir: _b, level: 1 }) || null; S.audio.play?.('bellows_gout', { pos: _a, follow: e.pos }); }
       if (e.gout) { e.gout.pos.copy(_a); e.gout.dir.copy(_b); e.gout.on = on; if (!on) { e.gout.release(); e.gout = null; } }
@@ -460,8 +463,8 @@ export function createBrain(ctx, api, slag, ground) {
     e.veil = e.wards.length ? 1 : 0;
     if (e.friend && !e.friend.dead) {
       // Behind its friend's shoulder and above it, so the two outlines stay apart from the player's side.
-      const f = e.friend, l = flat(f.pos, target) || 1, bx = (f.pos.x - target.x) / l, bz = (f.pos.z - target.z) / l, w = (e.seed < 0.5 ? -1 : 1) * (f.radius + 1.5);
-      e.perch = Math.max(0, f.height - 1.9) * 0.9;
+      const f = e.friend, l = flat(f.pos, target) || 1, bx = (f.pos.x - target.x) / l, bz = (f.pos.z - target.z) / l, w = (e.seed < 0.5 ? -1 : 1) * (f.radius + 2.2);
+      e.perch = Math.max(0, f.height - 1.9) * 0.9 + 0.2;
       go(e, _c.set(f.pos.x + bx * 1.4 - bz * w, f.pos.y, f.pos.z + bz * 1.4 + bx * w), s.speed);
     } else { e.perch = 0; strafe(e, d, dt, 1.3); }
     faceTarget(e, dt);
@@ -475,6 +478,19 @@ export function createBrain(ctx, api, slag, ground) {
 
   // ---- Crucible Saint ----------------------------------------------------------------------------------------------
 
+  const NEAR = 7.4;
+  /** Backs away from the player, or round to one side if there is no room behind. */
+  function retreat(e, speed) {
+    const n = nav(), away = Math.atan2(e.pos.x - target.x, e.pos.z - target.z);
+    e.want.set(0, 0, 0);
+    for (const turn of [0, 0.7 * e.side, -0.7 * e.side, 1.4 * e.side, -1.4 * e.side]) {
+      const x = Math.sin(away + turn), z = Math.cos(away + turn);
+      if (n?.isWalkable && !(n.isWalkable(e.pos.x + x * 1.4, e.pos.z + z * 1.4) && n.isWalkable(e.pos.x + x * 2.8, e.pos.z + z * 2.8))) continue;
+      e.want.set(x * speed, 0, z * speed);
+      return;
+    }
+  }
+
   function thinkSaint(e, dt) {
     const s = e.spec, d = flat(e.pos, target), a = e.act, rage = 1 + (e.cores || 0) * 0.22;
     e.cool -= dt * rage;
@@ -484,10 +500,13 @@ export function createBrain(ctx, api, slag, ground) {
       if (a.k < 0.8) e.primed = Math.max(e.primed, clamp(a.k / 0.22));
       if (a.k > 0.31 && a.k < 0.82) {
         e.point('crucible', 0, 0.3, 0.64, _a);
-        e.pourFx ||= S.vfx.emitter?.('slag', { pos: _a, level: 2.4, radius: 0.12, rate: 9 }) || null;
-        e.pourFx?.pos.copy(_a);
+        _b.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
+        e.pourFx ||= S.vfx.emitter?.('pour', { pos: _a, dir: _b, level: 1, radius: 0.19 }) || null;
+        if (e.pourFx) { e.pourFx.pos.copy(_a); e.pourFx.dir.copy(_b); }
         if ((e.burn = (e.burn || 0) - dt) <= 0) {
-          e.burn = 0.32; _b.set(_a.x + Math.sin(e.yaw) * 0.5 + rng.range(-0.5, 0.5), 0, _a.z + Math.cos(e.yaw) * 0.5 + rng.range(-0.5, 0.5)); _b.y = ground(_b.x, _b.z) + 0.02;
+          // The slag runs on over the stone: each pool lies further out than the last.
+          const run = 0.5 + clamp((a.k - 0.33) / 0.45) * 4.2;
+          e.burn = 0.24; _b.set(_a.x + Math.sin(e.yaw) * run + rng.range(-0.4, 0.4), 0, _a.z + Math.cos(e.yaw) * run + rng.range(-0.4, 0.4)); _b.y = ground(_b.x, _b.z) + 0.02;
           slag.pool(_b, 1.15, 6, 18 * e.damageScale);
           if (!a.fired) { a.fired = 1; S.audio.play?.('saint_pour', { pos: _a }); }
         }
@@ -496,7 +515,10 @@ export function createBrain(ctx, api, slag, ground) {
     }
     if (e.pourFx) { e.pourFx.release(); e.pourFx = null; }
     if (a.name === 'stamp') {
-      e.want.set(0, 0, 0);
+      // It strides in under the raised pair, and only as far as the blow needs.
+      const stride = a.k < 0.44 ? clamp((d - 5.3) / ((0.5 - a.k) * a.dur), 0, 2.8) : 0;
+      e.want.set(Math.sin(e.yaw) * stride, 0, Math.cos(e.yaw) * stride);
+      e.vel.x = damp(e.vel.x, e.want.x, 5, dt); e.vel.z = damp(e.vel.z, e.want.z, 5, dt);
       if (a.k < 0.4) faceTarget(e, dt);
       if (a.k > 0.58 && !a.fired) {
         a.fired = 1;
@@ -522,14 +544,19 @@ export function createBrain(ctx, api, slag, ground) {
       return;
     }
     const left = go(e, target, s.speed * (0.8 + rage * 0.2));
-    if (d < 4.6) e.want.set(0, 0, 0);
+    // Out of reach it is at its best: the player can see and hit its head, and it has room to throw and pour. It only comes closer to stamp.
+    if (d < NEAR) retreat(e, s.speed * 1.7); else if (d < NEAR + 1.2) e.want.set(0, 0, 0);
     faceTarget(e, dt);
     if (e.cool > 0 || Math.abs(e.lookYaw) > 0.6 || left > 40) return;
-    const roll = rng(), haste = Math.max(0.85, 1 / Math.sqrt(rage));
-    if (d < 5.6 && roll < 0.6) e.begin('stamp', 2.4 * haste);
-    else if (d < 5.6 || (d < 9 && roll < 0.55)) e.begin('pour', 4.6);
-    else e.begin('lob', 2.6 * haste);
-    e.cool = e.act.dur + 1.6;
+    // Too close to throw or pour, it makes room first, unless it is cornered or chased.
+    if (d < NEAR - 0.8 && e.used.stamp > ctx.time.t - 8 && e.cool > -2.5) return;
+    // Whatever it has gone longest without, among the attacks that can reach.
+    const haste = Math.max(0.85, 1 / Math.sqrt(rage)), can = { stamp: d < 9.5, pour: d < 10.5, lob: d > 5.5 };
+    let name = 'lob', longest = -1;
+    for (const k in can) { const idle = can[k] ? ctx.time.t - (e.used[k] ?? -60) + rng() * 4 : -1; if (idle > longest) { longest = idle; name = k; } }
+    e.used[name] = ctx.time.t;
+    e.begin(name, { stamp: 2.4 * haste, pour: 4.6, lob: 2.6 * haste }[name]);
+    e.cool = e.act.dur + 1.3;
     S.audio.play?.('saint_voice', { pos: e.look, gain: 0.8 });
   }
 

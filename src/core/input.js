@@ -1,30 +1,40 @@
 /** Keyboard, mouse and gamepad mapped to named actions. */
-const KEYS = {
+const DEFAULTS = {
+  KeyW: 'forward', KeyS: 'back', KeyA: 'left', KeyD: 'right',
   Space: 'evade', ShiftLeft: 'run', KeyR: 'vent', KeyF: 'melee', KeyE: 'use', KeyG: 'throw', KeyC: 'crouch',
-  Digit1: 'weapon1', Digit2: 'weapon2', Digit3: 'weapon3', KeyQ: 'swap', Tab: 'scores', Enter: 'skip', Escape: 'pause',
-  KeyV: 'shoulder',
+  Digit1: 'weapon1', Digit2: 'weapon2', Digit3: 'weapon3', KeyQ: 'swap', Tab: 'scores', Enter: 'skip',
+  KeyV: 'shoulder', KeyZ: 'prev', KeyX: 'next',
+  Mouse0: 'fire', Mouse1: 'melee', Mouse2: 'aim',
 };
-const MOUSE = { 0: 'fire', 2: 'aim', 1: 'melee' };
+const FIXED = { Escape: 'pause' };
 const PAD = { 0: 'evade', 1: 'melee', 2: 'use', 3: 'swap', 4: 'throw', 5: 'vent', 6: 'aim', 7: 'fire', 8: 'scores', 9: 'pause', 10: 'run', 11: 'crouch', 12: 'shoulder', 13: 'skip', 14: 'weapon2', 15: 'weapon3' };
 const DEAD = 0.16;
 
 export async function create(ctx) {
-  const held = new Set(), injected = new Set();
+  const injected = new Set();
   let now = new Set(), prev = new Set();
   const axes = { x: 0, y: 0 }, look = { x: 0, y: 0 }, mouse = { x: 0, y: 0 };
   let injectedMove = null;
-  const codes = new Set();
+  // Codes held now, and codes that went down since the last frame, so a tap shorter than a frame still counts.
+  const codes = new Set(), taps = new Set(), bindings = {};
 
+  const press = (code) => { if (!codes.has(code)) taps.add(code); codes.add(code); };
+  const clear = () => { codes.clear(); taps.clear(); };
   addEventListener('keydown', (e) => {
-    codes.add(e.code);
-    if (KEYS[e.code]) held.add(KEYS[e.code]);
-    if (['Tab', 'Space'].includes(e.code)) e.preventDefault();
+    press(e.code);
+    if (e.code === 'Tab' || e.code === 'Space' || (api.locked && bindings[e.code])) e.preventDefault();
   });
-  addEventListener('keyup', (e) => { codes.delete(e.code); held.delete(KEYS[e.code]); });
-  addEventListener('mousedown', (e) => { if (MOUSE[e.button]) held.add(MOUSE[e.button]); });
-  addEventListener('mouseup', (e) => held.delete(MOUSE[e.button]));
+  addEventListener('keyup', (e) => codes.delete(e.code));
+  // The side buttons would otherwise take the browser back a page.
+  const onMouse = (e) => {
+    const code = `Mouse${e.button}`;
+    if (e.type === 'mousedown') press(code); else codes.delete(code);
+    if (e.button > 2) e.preventDefault();
+  };
+  addEventListener('mousedown', onMouse);
+  addEventListener('mouseup', onMouse);
   addEventListener('contextmenu', (e) => e.preventDefault());
-  addEventListener('blur', () => { held.clear(); codes.clear(); });
+  addEventListener('blur', clear);
   addEventListener('mousemove', (e) => {
     if (document.pointerLockElement !== ctx.canvas) return;
     mouse.x += e.movementX; mouse.y += e.movementY;
@@ -39,6 +49,14 @@ export async function create(ctx) {
     look,
     sensitivity: 0.0021,
     usingPad: false,
+    /** Live map of KeyboardEvent.code or 'Mouse0'..'Mouse4' to action. Read it; change it with bind(). */
+    bindings,
+    /** Replaces the whole map and lets go of everything held. bind(null) restores the defaults. Esc stays pause. */
+    bind(map) {
+      for (const code in bindings) delete bindings[code];
+      Object.assign(bindings, map || DEFAULTS, FIXED);
+      clear();
+    },
     get locked() { return document.pointerLockElement === ctx.canvas; },
     lock() { ctx.canvas.requestPointerLock?.()?.catch?.(() => {}); },
     unlock() { document.exitPointerLock?.(); },
@@ -55,10 +73,11 @@ export async function create(ctx) {
     },
     update() {
       const swapSet = prev; prev = now; now = swapSet; now.clear();
-      held.forEach((a) => now.add(a));
+      for (const set of [codes, taps]) set.forEach((code) => { if (bindings[code]) now.add(bindings[code]); });
+      taps.clear();
       injected.forEach((a) => now.add(a));
-      let x = (codes.has('KeyD') ? 1 : 0) - (codes.has('KeyA') ? 1 : 0);
-      let y = (codes.has('KeyW') ? 1 : 0) - (codes.has('KeyS') ? 1 : 0);
+      let x = (now.has('right') ? 1 : 0) - (now.has('left') ? 1 : 0);
+      let y = (now.has('forward') ? 1 : 0) - (now.has('back') ? 1 : 0);
       look.x = mouse.x * api.sensitivity; look.y = mouse.y * api.sensitivity;
       if (mouse.x || mouse.y) api.usingPad = false;
       mouse.x = mouse.y = 0;
@@ -75,5 +94,6 @@ export async function create(ctx) {
       axes.x = len > 1 ? x / len : x; axes.y = len > 1 ? y / len : y;
     },
   };
+  api.bind(null);
   return api;
 }

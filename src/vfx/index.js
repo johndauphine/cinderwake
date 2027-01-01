@@ -6,7 +6,7 @@
  *             ember({pos, count, speed, spread})
  * Also:       coreBurst(p, {scale}), slag(p, n, size), melee({pos, dir}), ventCold({pos, dir}), footstep(p, {dry, strength}),
  *             spawn({kind, pos, dir, from}), light(p, color, peak, range, hold, decay)
- * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, steam, vent (dir = aim, level = heat left), slag, embers, fire, drip, spray, haze:
+ * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, lob (a light that flies with a thrown clot), pour (slag from a lip: dir = heading, level 0..1 = how open), steam, vent (dir = aim, level = heat left), slag, embers, fire, drip, spray, haze:
  *             move pos/dir, toggle `on`, scale `level`, call release(). veil() for the Lantern: pos, radius, strength, hit(p).
  * Gates:      waterfall({pos, yaw, w, h}), furnace({pos, yaw, w, h, front, back}): standing meshes, built once at load.
  *             In the arena they are placed from the level layout.
@@ -23,6 +23,11 @@ import { LightPool } from './lights.js';
 import { Rain } from './rain.js';
 import { VeilPool } from './veil.js';
 import { Shimmer } from './shimmer.js';
+import { JetPool } from './jet.js';
+import { RibbonPool } from './ribbon.js';
+import { SurgePool } from './surge.js';
+import { SlagPools } from './slagpool.js';
+import { PourPool } from './pour.js';
 import { EmitterPool } from './emitters.js';
 import { createEffects } from './effects.js';
 import { Gates } from './gates.js';
@@ -47,7 +52,17 @@ export async function create(ctx) {
   const veils = new VeilPool(core, atlas, group), shimmer = new Shimmer(core, atlas, group);
   const gates = new Gates(core, atlas, group, ctx.q.tier);
   const floorAt = (x, z) => ctx.systems.world?.heightAt?.(x, z) ?? 0;
-  const fx = createEffects({ camera: ctx.camera, core, debris, decals, lights, rng, floorAt, scale });
+  // How far a flame gets. It rolls over low cover, so only what also blocks a second, higher and level ray stops it.
+  const over = new THREE.Vector3(), level = new THREE.Vector3();
+  const jets = new JetPool(core, atlas, group, ctx.q.tier, (pos, dir, max) => {
+    const phys = ctx.systems.physics; if (!phys?.raycast || phys.stub) return max;
+    const low = phys.raycast(pos, dir, max, 16);   // 16: the world as a shot meets it
+    if (!low) return max;
+    const near = low.dist, high = phys.raycast(over.copy(pos).setY(pos.y + 0.35), level.copy(dir).setY(Math.max(dir.y, 0)), max, 16);
+    return high ? Math.max(near, high.dist) : max;
+  });
+  const ribbons = new RibbonPool(core, atlas, group), surges = new SurgePool(core, atlas, group), slag = new SlagPools(core, atlas, group), pours = new PourPool(core, atlas, group, floorAt);
+  const fx = createEffects({ camera: ctx.camera, jets, ribbons, surges, slag, pours, core, debris, decals, lights, rng, floorAt, scale });
   const emitters = new EmitterPool(fx.STREAMS, lights, scale);
 
   // Nearby permanent lights also colour the smoke. The list refreshes slowly; choosing the nearest is per frame.
@@ -137,7 +152,7 @@ export async function create(ctx) {
     rain(amount) { rain.target = amount; },
     setCover(roof, floor = floorAt) { rain.setCover(roof, floor); },
     get stats() { return { particles: core.drawn, live: core.count, capacity: core.cap }; },
-    clear() { core.clear(); debris.clear(); decals.clear(); lights.clear(); veils.clear(); emitters.clear(); },
+    clear() { core.clear(); debris.clear(); decals.clear(); lights.clear(); veils.clear(); emitters.clear(); jets.reset(); ribbons.clear(); surges.clear(); slag.clear(); pours.clear(); fx.reset(); },
     update(dt) {
       api.frame++;
       // Kept in float precision: birth times are stored as floats, and a rounding gap would hide an effect's first frame.
@@ -146,6 +161,7 @@ export async function create(ctx) {
       if ((scan -= dt) <= 0) { scan = 3; fixed.length = 0; ctx.scene.traverseVisible(collect); }
       lights.update(dt, core.now);
       emitters.update(dt, ctx.camera);
+      jets.update(dt); pours.update(dt);
       rain.update(dt, ctx.camera);
       veils.update(dt);
       const arms = ctx.systems.weapons;

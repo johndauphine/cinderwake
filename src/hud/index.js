@@ -12,11 +12,12 @@ import { glyph, stamp } from './glyphs.js';
 import { OVER_BLACK } from '../horde/index.js';
 import { createReader } from './state.js';
 import { createSettings } from './settings.js';
-import { createDial, createPressure, createWavePlate, createClock } from './instruments.js';
+import { createDial, createHeatArc, createPressure, createWavePlate, createClock } from './instruments.js';
 import { createReticle } from './reticle.js';
 import { createMarkers } from './markers.js';
 import { createMenus } from './menus.js';
 import { createTips } from './tips.js';
+import { createBindings } from './bindings.js';
 
 const WEAPON = { tidebreaker: 'Tidebreaker', hullgate: 'Hullgate', deepline: 'Deepline', flask: 'Ember flask' };
 /** Order of the weapon keys, if the weapons system does not give one. */
@@ -27,7 +28,7 @@ const gone = (e) => !!(e.dead || e.dying || e.alive === false || (e.hp !== undef
 
 /** Slow camera moves behind the title: from, to, look at, field of view. */
 const TITLE_SHOTS = [
-  { a: [4.2, 2.3, 21], b: [-1.5, 2.9, 19.2], look: [-1.5, 3.4, -16], fov: 52 },
+  { a: [-1.5, 2, 22.4], b: [-0.9, 2.5, 21.2], look: [-2, 3.2, -16], fov: 52 },
   { a: [15, 6.6, 9.5], b: [9.5, 7.6, 14.5], look: [-1, 1.6, -2], fov: 46 },
   { a: [-12.5, 2.2, 9.5], b: [-10.2, 3.2, 4.8], look: [1.5, 2.6, -3], fov: 50 },
 ];
@@ -39,13 +40,13 @@ export async function create(ctx) {
   const { events } = ctx;
   const style = el('style', '', document.head, CSS);
   const root = el('div', 'cw', ctx.ui), layer = el('div', 'cw-play', root);
-  const settings = createSettings(ctx), reader = createReader(ctx), staged = ctx.params.has('shot');
+  const binds = createBindings(ctx), settings = createSettings(ctx), reader = createReader(ctx), staged = ctx.params.has('shot');
   const calm = () => settings.values.reducedFlash;
 
   // ---------------------------------------------------------------- play layer
   const rim = el('div', 'rim', layer), hurt = el('div', 'hurt', layer), cold = el('div', 'cold', layer);
-  const centre = el('div', 'centre', layer), reticle = createReticle(centre), dial = createDial(centre);
-  const markers = createMarkers(ctx, el('div', 'abs', layer));
+  const centre = el('div', 'centre', layer), reticle = createReticle(centre), heatArc = createHeatArc(centre);
+  const markers = createMarkers(ctx, el('div', 'abs', layer), reticle.crosses);
   const area = el('div', 'cw-safearea', layer);
   const plate = createWavePlate(area), pressure = createPressure(area);
   const clock = createClock(el('div', 'top', area));
@@ -55,13 +56,13 @@ export async function create(ctx) {
 
   const arms = el('div', 'arms', area), flasks = el('div', 'fl', arms, `${glyph('flask')}<span></span>`), fn = flasks.lastChild;
   const gun = el('div', 'gun', arms), gunIcon = el('div', '', gun), gunName = el('b', '', gun);
-  const rack = el('div', 'rack', area);
+  const rack = el('div', 'rack', area), dial = createDial(area);
 
   const boss = el('div', 'boss', area), bossName = el('div', 'name', boss, 'Crucible Saint'), bar = el('div', 'bar', boss);
   const lag = el('i', 'lag', bar), fill = el('i', '', bar), under = el('div', 'under', boss);
   el('div', 'what', under, 'Core plates');
   const plates = el('div', 'plates', under);
-  const say = el('div', 'say', under), sayHead = el('b', '', say), sayText = el('span', '', say);
+  const say = el('div', 'say', under);
   const cores = [0, 1, 2].map(() => {
     const s = el('div', '', plates, `<svg viewBox="0 0 34 30"><path class="o" d="${PLATE}"/><path class="f_" d="M7 5L27 5L30 13.500L17 24L4 13.500z"/><path class="x" d="M8 4L16 12L13 17L20 25"/></svg>`);
     return { s, f: s.querySelector('.f_') };
@@ -72,10 +73,11 @@ export async function create(ctx) {
   const bp = el('p', '', banner);
 
   const prompt = el('div', 'prompt plate', layer), phd = el('div', 'hd', prompt), ptitle = el('span', '', phd), purse = el('span', '', phd);
-  const opts = el('div', 'opts', prompt), pinfo = el('p', 'info', prompt), keys = el('div', 'keys', prompt), hold = el('div', 'hold', prompt);
+  const opts = el('div', 'opts', prompt), pinfo = el('div', 'info', prompt), keys = el('div', 'keys', prompt), hold = el('div', 'hold', prompt);
 
   const cap = (key, pad) => `<i class="key ${pad ? 'pad' : ''}">${key}</i>`;
-  const tips = createTips(ctx, layer, settings, (key, button, pad) => cap(pad ? button : key, pad));
+  const tips = createTips(ctx, layer, settings, (action, button, pad) => cap(pad ? button : binds.name(action), pad));
+  binds.watch(() => { promptRev = -1; clock.go._pad = null; rackSig = ''; tips.redraw(); });
 
   const downed = el('div', 'downed', layer, '<div class="sec"><b></b><span></span></div><div class="say"><b></b><span></span></div><div class="bar"><i></i></div>');
   const [dSec, dTitle] = downed.querySelectorAll('b'), [dUnit, dText] = downed.querySelectorAll('span'), dBar = downed.querySelector('i');
@@ -89,7 +91,7 @@ export async function create(ctx) {
     // 16 px at 1920x1080. Never below 13 px, so 1280x720 stays readable; ultrawide follows the height.
     em = Math.max(13, 16 * Math.min(H / 1080, W / 1720));
     root.style.fontSize = `${em}px`;
-    for (const g of [dial, plate, pressure, clock]) g.scale(em);
+    for (const g of [dial, heatArc, plate, pressure, clock]) g.scale(em);
   }
   addEventListener('resize', resize);
   resize();
@@ -134,11 +136,12 @@ export async function create(ctx) {
   const resume = () => { menus.closeAll(); freeze(false); lock(); };
   const clearPlay = () => { fallT = -1; black._a?.cancel(); markers.clear(); tips.begin(); toasts.replaceChildren(); gains.replaceChildren(); ledger.clear(); };
 
-  const menus = createMenus(ctx, root, settings, {
+  const menus = createMenus(ctx, root, settings, binds, {
     start() { resume(); clearPlay(); ctx.systems.horde.start(); },
     resume,
     tips: () => tips.again(),
     title() { menus.closeAll(); clearPlay(); freeze(false); ctx.systems.horde.toMenu(); openTitle(); },
+    holdOn() { resume(); ctx.systems.horde.holdOn(); },
     perk(i) { resume(); ctx.systems.horde.choosePerk(i); },
   });
   function openTitle() { ctx.systems.input?.unlock?.(); shotT = 0; menus.open('title'); }
@@ -162,7 +165,7 @@ export async function create(ctx) {
   addEventListener('blur', onBlur);
 
   // ---------------------------------------------------------------- events
-  let callT = 0, fallT = -1, fallen = null, rackT = 0;
+  let callT = 0, fallT = -1, fallen = null, rackT = 0, ruleT = 0;
   const off = [
     events.on('hit', (p = {}) => {
       if (p.source === 'horde' || p.source === 'enemy') return;
@@ -180,12 +183,13 @@ export async function create(ctx) {
       if (amount) enter(amount, why || 'Alloy');
     }),
     events.on('horde:note', (o) => {
-      if (o.tone === 'rule') showBanner(o.title, o.text, 5200);
-      else if (CORE_NOTE.test(o.title) && ctx.systems.horde?.boss) call(o.title, o.text); else toast(o);
+      if (o.tone === 'rule') { ruleT = 5.2; showBanner(o.title, o.text, 5200); }
+      else if (CORE_NOTE.test(o.title) && ctx.systems.horde?.boss) callCores(); else toast(o);
     }),
     events.on('horde:deny', () => toast({ title: 'Not enough Alloy', tone: 'bad', ms: 1600 })),
-    events.on('wave:start', ({ wave, boss: b, total }) => showBanner(`Wave ${wave}`, b ? 'A Crucible Saint walks out of the kilns' : `${total} Kilnborn`)),
-    events.on('wave:clear', ({ wave, pay, goal }) => showBanner(goal ? 'The foundry holds' : `Wave ${wave} held`, goal ? 'Twenty-five waves. Stay as long as you can.' : `${pay} Alloy`)),
+    events.on('wave:start', ({ wave, boss: b, total }) => showBanner(`Wave ${wave}`, b ? 'The Crucible Saint is here' : `${total} Kilnborn`)),
+    events.on('wave:clear', ({ wave, pay, goal }) => { if (!goal) showBanner(`Wave ${wave} held`, `${pay} Alloy`); }),
+    events.on('game:won', () => { menus.open('won'); ctx.systems.input?.unlock?.(); freeze(true); }),
     events.on('perk:offer', () => { if (menus.open_ !== 'perk') { menus.open('perk'); ctx.systems.input?.unlock?.(); freeze(true); } }),
     events.on('perk:taken', (p) => toast({ title: p.name, text: p.text, ms: 6000 })),
     events.on('game:over', () => {
@@ -200,12 +204,17 @@ export async function create(ctx) {
       if (phase === 'build' && wave === 1) rackT = 7;
     }),
   ];
-  /** Opens the line beside the Saint's three shields. */
-  function call(title, text, seconds = 5.5) { callT = seconds; setText(sayHead, title); setText(sayText, text); }
+  /** Opens the line beside the Saint's three shields, with the number still to break. */
+  let sealed = 3;
+  function callCores(seconds = 5.5) {
+    const n = sealed = reader.st.cores.filter((c) => c > 0).length;
+    callT = n ? seconds : 0;
+    setText(say, n > 2 ? 'Break all 3 core plates to kill it' : n === 2 ? 'Break the last 2 core plates to kill it' : 'Break the last core plate to kill it');
+  }
 
   // ---------------------------------------------------------------- frame
   const fwd = new THREE.Vector3(), look = new THREE.Vector3(), foes = [];
-  let bossLag = 1, bossOn = false, promptRev = -1, padKeys = null, listOpen = false, threatT = 0, cost = 0, scoresOn = false;
+  let bossLag = 1, bossOn = false, promptRev = -1, padKeys = null, listOpen = false, box = null, threatT = 0, cost = 0, scoresOn = false;
 
   function drawPrompt(h, pad) {
     const p = h?.prompt, any = !!p?.options.length;
@@ -224,11 +233,14 @@ export async function create(ctx) {
     opts.innerHTML = p.options.map((q, i) => `<div class="opt ${i === p.sel ? 'cur' : ''} ${q.ok ? (q.afford ? '' : 'poor') : 'none'}">${stamp(q.glyph)}<b>${escapeHtml(q.label)}</b><span class="cost">${
       !q.ok ? '' : q.cost < 0 ? `+${-q.cost}` : q.cost === 0 ? 'Free' : q.cost}</span></div>`).join('');
     const buys = o?.ok && o.afford;
-    setText(pinfo, !o ? 'Nothing left to add to this one.' : o.ok && !buys ? `You need ${o.cost - h.alloy} more Alloy.` : o.text);
+    const need = !o ? 'Nothing left to add to this one.' : o.ok && !buys ? `You need ${o.cost - h.alloy} more Alloy.` : '', gains = o?.ok && o.gains;
+    pinfo.innerHTML = (need || !gains ? `<span>${escapeHtml(need || o.text)}</span>` : '')
+      + (gains ? gains.map(([what, was, then]) => `<span class="gain">${what}<i>${was}</i><em>${then}</em></span>`).join('') : '');
+    box = prompt.getBoundingClientRect();
     setClass(pinfo, 'poor', !!o?.ok && !buys);
     const verb = o?.id === 'scrap' ? 'salvage' : o?.id === 'repair' ? 'repair' : p.kind === 'spot' ? 'build' : 'buy';
-    keys.innerHTML = `${buys ? `<span>${cap(pad ? 'X' : 'E', pad)}Hold to ${verb}</span>` : ''}${
-      p.options.length > 1 || !o ? `<span>${cap(pad ? '\u25c4' : 'Z')}${cap(pad ? '\u25ba' : 'X')}Choose</span>` : ''}`;
+    keys.innerHTML = `${buys ? `<span>${cap(pad ? 'X' : binds.name('use'), pad)}Hold to ${verb}</span>` : ''}${
+      p.options.length > 1 || !o ? `<span>${cap(pad ? '\u25c4' : binds.name('prev'), pad)}${cap(pad ? '\u25ba' : binds.name('next'), pad)}Choose</span>` : ''}`;
   }
 
   /** Living enemies, nearest first, refreshed ten times a second; positions are read live every frame. */
@@ -258,7 +270,7 @@ export async function create(ctx) {
   }
   function drawMarkers(h, st, dt) {
     const me = ctx.systems.player?.pos;
-    markers.begin(W, H, em, h?.phase === 'over' ? null : me, banner._a?.playState === 'running');
+    markers.begin(W, H, em, h?.phase === 'over' ? null : me, banner._a?.playState === 'running', h?.prompt?.options.length ? box : null, tips.shown, toasts.childElementCount > 0);
     if (h && !h.stub && me) {
       if (st.phase === 'build') {
         if (h.press?.pos) mark(h.press.pos, 3.1, 'press', 'The Press', me);
@@ -295,16 +307,19 @@ export async function create(ctx) {
 
     ctx.camera.getWorldDirection(fwd);
     const perRad = H / 2 / Math.tan((ctx.camera.fov * Math.PI) / 360);
+    ruleT = Math.max(0, ruleT - dt);
     reticle.update(st, dt, perRad, em / 16, Math.atan2(fwd.x, fwd.z), st.phase !== 'clear');
-    dial.update(st, pad, listOpen);
+    const vent = pad ? 'RB' : binds.name('vent');
+    dial.update(st, vent);
+    heatArc.update(st, vent, st.phase === 'clear');
     pressure.update(st, dt);
-    plate.update(st, h?.rules?.name);
+    plate.update(st, ruleT > 0 ? '' : h?.rules?.name);
     clock.update(st);
     if (st.phase === 'build') {
-      const can = !!h?.canBuild;
-      setText(clock.task, can ? 'Build defences' : `Wave ${st.wave} is coming`);
-      setText(clock.how, can ? `${st.alloy} Alloy to spend.${listOpen ? '' : ' Go to a build spot.'}` : h?.next?.boss ? 'A Crucible Saint walks with it.' : 'Take cover and get ready.');
-      if (clock.go._pad !== pad || clock.go._free !== st.untimed) { clock.go._pad = pad; clock.go._free = st.untimed; clock.go.innerHTML = `${cap(pad ? 'D-pad down' : 'Enter')}${st.untimed ? 'Start the wave when you are ready' : 'Start the wave now'}`; }
+      const can = !!h?.canBuild, saint = !!h?.next?.boss;
+      setText(clock.task, saint ? 'Crucible Saint next' : can ? 'Build defences' : 'Get ready');
+      setText(clock.how, can ? (saint ? 'Build defences before it comes.' : 'Go to a build spot.') : 'Take cover.');
+      if (clock.go._pad !== pad || clock.go._free !== st.untimed) { clock.go._pad = pad; clock.go._free = st.untimed; clock.go.innerHTML = `${cap(pad ? 'D-pad down' : binds.name('skip'), pad)}${st.untimed ? 'Start the wave when you are ready' : 'Start the wave now'}`; }
     }
     setText(av, `${st.alloy}`);
 
@@ -319,10 +334,11 @@ export async function create(ctx) {
     setClass(under, 'call', b && callT > 0);
     if (b !== bossOn) {
       bossOn = b; bossLag = 1; callT = 0;
-      if (b) { call('Break the core plates', 'Three seals hold it together. Each shield here is one.', 8); if (st.boss.name) setText(bossName, st.boss.name); }
+      if (b) { callCores(8); if (st.boss.name) setText(bossName, st.boss.name); }
     }
     setOpacity(boss, b ? 1 : 0);
     if (b) {
+      if (st.cores.filter((c) => c > 0).length !== sealed) callCores();
       bossLag += (st.bossHp - bossLag) * (1 - Math.exp(-2.2 * dt));
       setTransform(fill, `scaleX(${st.bossHp.toFixed(3)})`);
       setTransform(lag, `scaleX(${Math.max(bossLag, st.bossHp).toFixed(3)})`);
@@ -333,7 +349,7 @@ export async function create(ctx) {
     drawMarkers(h, st, dt);
 
     const down = st.phase === 'down';
-    tips.update(st, dt, foes, pad, listOpen || scoresOn || down);
+    tips.update(st, dt, foes, pad, !!h?.prompt?.options.length || scoresOn || down);
     // The rim closes in below a third of pressure. It beats like a pulse, or holds steady for reduced flashing.
     setOpacity(rim, tips.low ? (0.66 + Math.max(0, 0.34 - st.hp)) * (calm() ? 0.9 : 0.86 + 0.14 * Math.sin(ctx.time.t * 6)) : 0);
     setOpacity(cold, down ? 0.92 - 0.3 * st.down : 0);
@@ -358,14 +374,16 @@ export async function create(ctx) {
   let rackSig = '';
   function drawRack(st, dt, pad) {
     rackT = Math.max(0, tips.current === 'swap' ? 1 : rackT - dt);
-    setOpacity(rack, listOpen ? 0 : Math.min(1, rackT / 0.5));
+    const show = listOpen ? 0 : Math.min(1, rackT / 0.2);
+    setOpacity(rack, show);
+    setOpacity(arms, show > 0 ? 0 : 1);
     if (rackT <= 0) return;
     const sig = `${st.weapon}|${st.flasks}|${pad}`;
     if (sig === rackSig) return;
     rackSig = sig;
     const row = (id, key, on, name) => `<div class="${on ? 'on' : ''}">${key ? cap(key, pad) : '<i></i>'}${glyph(id)}<b>${name}</b></div>`;
-    rack.innerHTML = (ctx.systems.weapons?.ORDER || SLOTS).map((id, i) => row(id, pad ? ['', '\u25c4', '\u25ba'][i] : i + 1, id === st.weapon, WEAPON[id] || id)).join('')
-      + (st.flasks === null ? '' : row('flask', pad ? 'LB' : 'G', false, `Ember flasks, ${st.flasks}`));
+    rack.innerHTML = (ctx.systems.weapons?.ORDER || SLOTS).map((id, i) => row(id, pad ? ['', '\u25c4', '\u25ba'][i] : binds.name(`weapon${i + 1}`), id === st.weapon, WEAPON[id] || id)).join('')
+      + (st.flasks === null ? '' : row('flask', pad ? 'LB' : binds.name('throw'), false, `Ember flasks, ${st.flasks}`));
   }
 
   function drawScores(h) {
@@ -424,12 +442,42 @@ export async function create(ctx) {
     setOpacity(menus.cut, Math.max(0, 1 - (Math.min(k, 1 - k) * SHOT_S) / 0.7));
   }
 
+  /**
+   * Shows every part once, in each state with a look of its own. The browser builds its drawing programs at first use,
+   * which takes 100 to 200 ms, so this must happen behind the loading screen and not when the first upgrade is offered.
+   */
+  async function prepaint() {
+    const frames = (n) => new Promise((done) => { const next = () => (n-- ? requestAnimationFrame(next) : done()); next(); });
+    const menu = root.classList.contains('menu'), styles = new Map();
+    const reveal = (e) => { if (!styles.has(e)) styles.set(e, e.getAttribute('style')); e.style.opacity = 1; };
+    root.classList.remove('menu');
+    [layer, rim, hurt, cold, boss, prompt, downed, scores, rack, clock.root, ...root.querySelectorAll('.dmg')].forEach(reveal);
+    try {
+      showBanner('Wave 1 held', '0123456789 Alloy'); enter(10, 'Alloy'); enter(-10, 'Alloy');
+      for (const tone of ['', 'bad', 'warn']) toast({ title: 'Surge', text: 'The sea hits your defences', tone });
+      const gun = { heat: 0.9, locked: false, banked: 0.5, vent: null };
+      for (const [st, kind] of [[gun, 'hit'], [{ ...gun, vent: {} }, 'weak'], [{ ...gun, locked: true }, 'kill']]) {
+        dial.update(st, 'R'); heatArc.update(st, 'R', false);
+        dial.burst(st.locked ? 'lock' : 'cold', false); reticle.mark(kind);
+        play(hurt, [{ opacity: 0.6 }, { opacity: 0 }], { duration: 520 });
+        await frames(6);
+      }
+      root.classList.add('menu');
+      await menus.prepaint(frames);
+    } finally {
+      for (const e of [banner, hurt]) e._a?.cancel();
+      toasts.replaceChildren(); gains.replaceChildren(); ledger.clear();
+      styles.forEach((v, e) => (v === null ? e.removeAttribute('style') : e.setAttribute('style', v)));
+      root.classList.toggle('menu', menu);
+    }
+  }
+
   settings.apply();
   // The bench and staged frames choose their own screen.
   if (!staged && !ctx.params.has('autostart') && !ctx.params.has('sys')) openTitle();
 
   return {
-    toast, banner: showBanner, pause, menus, settings, markers, reticle, dial, tips, root, reader,
+    prepaint, toast, banner: showBanner, pause, menus, settings, markers, reticle, dial, tips, root, reader,
     marker: (o) => markers.add(o),
     show(b) { shown = !!b; root.style.visibility = shown ? '' : 'hidden'; },
     get cost() { return cost; },
