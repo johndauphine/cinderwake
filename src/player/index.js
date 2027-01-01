@@ -3,6 +3,7 @@
  *
  * Contract:  state, rig, pos (feet), yaw, pitch (where she aims; + pitch is up), hp, damage(n, from), cam
  * Also:      maxHp, velocity, facing (body yaw), aiming, running, crouched, inCover, busy, canFire, throwPoint, hitVolumes,
+ *            hold (true: input is ignored) and safe (true: no damage), both for scenes that take the camera; reset() clears them,
  *            crouch (toggle, action 'crouch'), fov (base field of view, 62), sensitivity, revive(hp), reset(pos, yaw), recoil(pitch, yaw, kick), anim, mover.
  * state      free, run, enter, cover, roll, vault, melee, down
  * Events out: player:damage { amount, from, hp }, player:down, player:revive, cover:enter, cover:exit, melee
@@ -33,7 +34,7 @@ export async function create(ctx) {
   const idle = { x: 0, y: 0 }, held = { down: () => false, pressed: () => false, move: idle, look: idle };
 
   const pose = {
-    pos: draw, facing: 0, vel: mover.vel, ground: mover.ground, grounded: true, fall: 0, aimYaw: 0, aimPitch: 0, aim: false, firing: false, run: false, low: 0,
+    pos: draw, facing: 0, vel: mover.pace, ground: mover.ground, grounded: true, fall: 0, aimYaw: 0, aimPitch: 0, aim: false, firing: false, run: false, low: 0,
     cover: null, coverSide: 1, lean: 0, blind: false, vent: false, weapon: null, trigger: 0,
     onStep(at, gain) {
       const p = v2.set(at.x, mover.body.pos.y, at.z), surface = mover.body.groundSurface || 'stone';
@@ -103,7 +104,7 @@ export async function create(ctx) {
   }
 
   function damage(n, source) {
-    if (hp <= 0 || !(n > 0) || api.invulnerable) return;
+    if (hp <= 0 || !(n > 0) || api.invulnerable || api.safe) return;
     // The tumble turns blows aside.
     if (mover.state === 'roll' && mover.t < 0.55) n *= 0.3;
     const at = source?.isVector3 ? source : source?.pos?.isVector3 ? source.pos : null;
@@ -140,10 +141,11 @@ export async function create(ctx) {
     yaw = mover.facing; pitch = 0; hp = HEALTH.max; calm = 99; fireT = 0;
     draw.copy(mover.body.pos);
     anim.reset(); cam.snap(); cam.shoulder = 1;
+    api.hold = api.safe = false;
   }
 
   const api = {
-    rig, cam, anim, mover, clips, sources, throwPoint, hitVolumes: true, maxHp: HEALTH.max, fov: 62, sensitivity: 1, invulnerable: false,
+    rig, cam, anim, mover, clips, sources, throwPoint, hitVolumes: true, maxHp: HEALTH.max, fov: 62, sensitivity: 1, invulnerable: false, hold: false, safe: false,
     /** Set false to pose the character from outside, as the bench does. */
     control: true, pose,
     get state() { return mover.state === 'free' && mover.running ? 'run' : mover.state; },
@@ -151,7 +153,7 @@ export async function create(ctx) {
     get yaw() { return yaw; }, set yaw(a) { yaw = a; },
     get pitch() { return pitch; }, set pitch(a) { pitch = a; },
     get hp() { return hp; }, set hp(n) { hp = n; },
-    get velocity() { return mover.vel; },
+    get velocity() { return mover.pace; },
     get facing() { return mover.facing; },
     get aiming() { return mover.aiming; },
     get running() { return mover.running; },
@@ -173,7 +175,7 @@ export async function create(ctx) {
       const alive = hp > 0, phase = S.horde?.phase;
       // When the run is lost she goes from her knees to the floor and stays there until the next one.
       if (phase === 'over' && anim.action !== 'collapse') { if (mover.state !== 'down') { mover.exitCover(true); mover.state = 'down'; mover.running = mover.crouch = false; } anim.play('collapse', { blend: 0.35, hold: true, gun: 'drop', left: false }); }
-      const i = S.input?.move && alive && phase !== 'menu' && phase !== 'over' ? S.input : held;
+      const i = S.input?.move && alive && phase !== 'menu' && phase !== 'over' && !api.hold ? S.input : held;
       const slow = friction(i.look, dt) * (mover.aiming ? 0.62 : 1) * api.sensitivity;
       yaw = wrap(yaw - i.look.x * slow);
       pitch = clamp(pitch - i.look.y * slow, -1.1, 1.0);
@@ -202,15 +204,16 @@ export async function create(ctx) {
         draw.copy(b.pos); draw.y += b.stepOffset || 0;
         pose.facing = mover.facing; pose.grounded = b.grounded || mover.state === 'vault'; pose.fall = mover.fall;
         pose.aimYaw = yaw; pose.aimPitch = pitch; pose.aim = mover.aiming; pose.firing = fireT > 0 && !mover.blind; pose.run = mover.running;
-        pose.low = mover.low; pose.cover = mover.cover; pose.coverSide = mover.coverSide; pose.plant = mover.plant; pose.over = mover.over; pose.blind = mover.blind; pose.lean = mover.lean;
+        pose.low = mover.low; pose.cover = mover.cover; pose.coverSide = mover.coverSide; pose.plant = mover.plant; pose.over = mover.over; pose.braced = mover.braced; pose.wall = mover.wall; pose.blind = mover.blind; pose.lean = mover.lean;
         pose.vent = !!S.weapons?.venting; pose.trigger = S.input?.down?.('fire') && api.canFire ? 1 : 0;
         pose.weapon = armed;
         anim.update(dt, pose);
         const c = mover.cover;
-        const frame = hp <= 0 ? 'down' : mover.running ? 'run' : mover.crouch ? (mover.aiming ? 'crouchAim' : 'crouch') : c ? (mover.aiming ? (c.high ? 'aim' : 'lowAim') : c.high ? 'high' : Math.sin(yaw) * c.normal.x + Math.cos(yaw) * c.normal.z > 0.3 ? 'over' : 'low') : mover.aiming ? 'aim' : 'walk';
+        const frame = hp <= 0 ? 'down' : mover.state === 'melee' && mover.t < 0.62 ? 'melee' : mover.running ? 'run' : mover.crouch ? (mover.aiming ? 'crouchAim' : 'crouch') : c ? (mover.aiming ? (c.high ? 'aim' : 'lowAim') : c.high ? 'high' : Math.sin(yaw) * c.normal.x + Math.cos(yaw) * c.normal.z > 0.3 ? 'over' : 'low') : mover.aiming ? 'aim' : 'walk';
         const engaged = mover.aiming || pose.firing || mover.blind;
-        if (engaged && cam.turn) yaw = wrap(yaw + cam.claim());
         cam.update(dt, { pos: draw, yaw, pitch, frame, engaged, phase: anim.phase, fovScale: api.fov / 62 });
+        // World props between the lens and her thin out; the floor, guns and enemies never do.
+        ctx.systems.materials.setView?.(ctx.camera, draw);
         if (cam.enabled) rig.setFade(cam.fade);
       }
       throwPoint.setFromMatrixPosition(rig.bones.handL.matrixWorld);

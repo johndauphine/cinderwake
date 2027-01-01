@@ -6,6 +6,8 @@
  * Our values are applied to the surface before theirs. Names here start with `mt`.
  */
 
+import { VEIL } from './veil.js';
+
 const VERT_PARS = /* glsl */`
 varying vec3 vMtP; varying vec3 vMtN; varying vec3 vMtW; varying vec3 vMtWN;
 #ifdef MT_ALONG
@@ -532,13 +534,14 @@ const POOL = /* glsl */`
 
 const after = (src, chunk, code) => src.replace(`#include <${chunk}>`, `#include <${chunk}>\n${code}`);
 
-/** Rewrites a standard or physical shader. `flags` are MT_* defines, `uniforms` this material's values. */
-export function patchSurface(shader, flags, uniforms) {
+/** Rewrites a standard or physical shader. `flags` are MT_* defines, `uniforms` this material's values, `cut` adds the veil. */
+export function patchSurface(shader, flags, uniforms, cut) {
   Object.assign(shader.uniforms, uniforms);
   const defs = Object.entries(flags).map(([k, v]) => `#define ${k} ${v}`).join('\n');
   shader.vertexShader = after(after(`${defs}\n${shader.vertexShader}`, 'common', VERT_PARS), 'fog_vertex', VERT_MAIN);
   let f = `${defs}\n${shader.fragmentShader}`;
   f = after(f, 'clipping_planes_pars_fragment', FRAG_PARS);
+  if (cut) f = after(after(f, 'common', VEIL), 'clipping_planes_fragment', 'if ( mtVeiled( -vViewPosition ) ) discard;');
   f = after(f, 'map_fragment', 'mtSurface( diffuseColor );');
   // The include still declares these from the uniforms' names, so code inserted after it sees our values.
   f = f.replace('#include <roughnessmap_fragment>', '#define roughness mtRough\n#include <roughnessmap_fragment>\n#undef roughness');

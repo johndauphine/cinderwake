@@ -181,6 +181,12 @@ export const BUTTRESS = {
   E: [[-21.6, 0.6, 0.5], [-11.8, 0.6, 0.5], [12, 0.6, 0.5], [21, 0.7, 0.8]],
 };
 
+/** Pipes that come down a wall to the floor: foot, height of the bend, radius. */
+export const RISERS = [
+  ...[-7.4, -17.6, 8.2, 18.6].map((x) => ({ wall: 'S', x, y: 0, z: 23.5, top: 3.2, r: 0.14 })),
+  { wall: 'W', x: -31.1, y: DECK, z: 4.2, top: 5.6, r: 0.12 }, { wall: 'E', x: 31, y: 0, z: 14.4, top: 4.8, r: 0.13 },
+];
+
 export function buildColliders() {
   const list = [];
   /** `ground` tops coincide with heightAt; `bullets: false` marks see-through rails and invisible bounds. */
@@ -238,6 +244,13 @@ export function buildColliders() {
 
   // Jambs of the foundry doors stand proud of the south wall.
   for (const s of [-1, 1]) box(s * 4.15 - 0.17, s * 4.15 + 0.17, 0, 6.8, Z - 0.34, Z, 'metal');
+
+  // Risers, closed back to the wall so nothing lodges behind them.
+  for (const { wall, x, y, z, top, r } of RISERS) {
+    const e = r + 0.03;
+    if (wall === 'S') box(x - e, x + e, y, top, z - e, Z, 'metal');
+    else box(wall === 'W' ? -X : x - e, wall === 'W' ? x + e : X, y, top, z - e, z + e, 'metal');
+  }
 
   const yawBox = (p, l, h, d, surface, extra) => list.push({
     type: 'box', center: v(p.x, (p.y || 0) + h / 2, p.z), half: v(l / 2, h / 2, d / 2), yaw: p.yaw || 0, surface, ...extra,

@@ -27,8 +27,12 @@ export function createMover(ctx, anim) {
   const vel = new V(), wish = new V(), fwd = new V(), right = new V(), v = new V(), v2 = new V(), dir = new V(), start = new V(), goal = new V();
   const m = {
     body, vel, state: 'free', t: 0, facing: 0, running: false, cover: null, aiming: false, blind: false, turning: false, low: 0, crouch: false, lean: 0, coverSide: 1, fall: 0, slow: 1, plant: null, over: null,
+    /** How she really moved, which is less than `vel` wherever something holds her. */
+    pace: new V(),
+    /** Run into something: braced against it, with the wall's `point` and `normal` where her left hand goes. */
+    braced: false, wall: { point: new V(), normal: new V() },
   };
-  let leave = 0, struck = false, out = 0, runT = 0, buffered = 0;
+  let leave = 0, struck = false, out = 0, runT = 0, buffered = 0, stuck = 0, braceYaw = 0;
   const live = () => S.physics && !S.physics.stub && S.physics.moveCapsule;
 
   function ground(x, z) {
@@ -76,6 +80,25 @@ export function createMover(ctx, anim) {
     if (short) { body.height = TUNE.short; return; }
     if (body.height === TUNE.tall) return;
     if (m.state !== 'free' || headroom()) { body.height = TUNE.tall; m.stooped = false; } else m.crouch = true;
+  }
+
+  /** True when something stands right in front of her along `yaw`. Leaves the place for her left hand in m.wall. */
+  function against(yaw) {
+    if (!live()) return false;
+    dir.set(Math.sin(yaw), 0, Math.cos(yaw));
+    const near = S.physics.sphereCast(v.copy(body.pos).setY(body.pos.y + 0.75), dir, 0.2, body.radius + 0.1, hit);
+    if (!near || Math.abs(near.normal.y) > 0.5) return false;
+    const { point, normal } = m.wall;
+    normal.copy(near.normal).setY(0).normalize();
+    m.square = -normal.dot(dir);
+    // Palm flat on a wall, or on top of something lower. Her left is 90 degrees on from where she faces.
+    v.copy(body.pos).addScaledVector(v2.set(-normal.z, 0, normal.x), 0.2);
+    const high = S.physics.raycast(v.setY(body.pos.y + 1.36), dir.copy(normal).negate(), 0.9, 1, null, hit);
+    if (high) { point.copy(high.point); return true; }
+    v.addScaledVector(dir, body.radius + 0.14).setY(body.pos.y + 1.5);
+    const top = S.physics.raycast(v, DOWN, 0.8, 1, null, hit);
+    if (top) { point.copy(top.point); normal.set(0, 1, 0); } else point.copy(near.point).setY(body.pos.y + 1);
+    return true;
   }
 
   function turn(to, rate, dt) { m.facing += wrap(to - m.facing) * ease(rate, dt); }
@@ -261,11 +284,17 @@ export function createMover(ctx, anim) {
   // ---------------------------------------------------------------- frame
 
   /** i: { x, y, yaw, aim, fire, run, evade, melee, busy } for this frame. */
+  const trace = new V();
   m.update = (dt, i) => {
+    step(dt, i);
+    if (dt > 0) m.pace.lerp(v.copy(body.pos).sub(trace).divideScalar(dt).setY(0), ease(60, dt));
+  };
+  function step(dt, i) {
     fwd.set(Math.sin(i.yaw), 0, Math.cos(i.yaw)); right.set(-fwd.z, 0, fwd.x);
     wish.copy(right).multiplyScalar(i.x).addScaledVector(fwd, i.y);
     if (wish.lengthSq() > 1) wish.normalize();
     m.t += dt; m.aiming = false;
+    trace.copy(body.pos);
     // A press during the tail of an action counts when the action ends.
     if (i.evade) buffered = 0.22; else buffered = Math.max(0, buffered - dt);
     const push = wish.length(), can = m.state === 'free' || m.state === 'cover';
@@ -275,19 +304,33 @@ export function createMover(ctx, anim) {
 
     if (m.state === 'free') {
       if (i.crouch) m.crouch = !m.crouch;
-      const run = i.run && push > 0.4 && !i.aim && !i.fire && (m.running || i.y > -0.2);
+      const run = i.run && push > 0.4 && !i.aim && !i.fire && (m.running || m.braced || i.y > -0.2);
       if (run) m.crouch = false;
+      // Running at a wall, she catches herself on it and stands braced until she is turned somewhere else.
+      const to = Math.atan2(wish.x, wish.z);
+      stuck = m.running && runT > 0.1 && m.pace.length() < 1.2 ? stuck + dt : 0;
+      if (m.braced) m.braced = run && Math.abs(wrap(to - braceYaw)) < 0.45 && against(braceYaw);
+      else if (run && m.running && against(to) && (m.square > 0.8 || stuck > 0.12)) {
+        const hard = clamp(m.pace.length() / TUNE.run, 0, 1);
+        m.braced = true; braceYaw = to;
+        anim.dip(0.5 * hard); anim.hit(0, -0.7, 0.5 * hard);
+        if (hard > 0.4) S.render?.addShake?.(0.05 * hard, 0.14);
+      }
       stature();
-      m.running = run && !m.crouch;
+      m.running = run && !m.crouch && !m.braced;
       runT = m.running ? runT + dt : 0;
       m.aiming = i.aim; m.low = m.crouch ? 1 : 0;
-      if (m.running) {
+      if (m.braced) {
+        toward(0, 0, 60, dt);
+        turn(braceYaw, 10, dt);
+      } else if (m.running) {
         // A heavy body at speed: heading swings at a fixed rate and pace builds over half a second.
         const h = Math.atan2(vel.x, vel.z), moving = Math.hypot(vel.x, vel.z) > 1, want = Math.atan2(wish.x, wish.z);
         const head = moving ? h + clamp(wrap(want - h), -TUNE.runTurn * dt, TUNE.runTurn * dt) : want;
         const top = TUNE.run * (0.62 + 0.38 * Math.min(1, runT / 0.5)) * m.slow;
         toward(Math.sin(head) * top, Math.cos(head) * top, TUNE.accel, dt);
-        turn(head, 10, dt);
+        // Scraping along a wall, she faces the way she really goes.
+        turn(m.pace.length() > 1.5 ? head + clamp(wrap(Math.atan2(m.pace.x, m.pace.z) - head), -0.9, 0.9) : head, 10, dt);
       } else {
         const top = (i.aim ? TUNE.aimWalk * (m.crouch ? 0.8 : 1) : m.crouch ? TUNE.crouch : TUNE.walk * (i.y < -0.3 ? 0.82 : 1)) * m.slow;
         toward(wish.x * top, wish.z * top, push > 0.05 ? TUNE.accel : TUNE.brake, dt);
@@ -332,15 +375,15 @@ export function createMover(ctx, anim) {
       if (!struck && m.t >= TUNE.melee.hit) land();
       if (k >= 0.92) { m.state = 'free'; anim.stop(0.2); }
     } else if (m.state === 'down') toward(0, 0, 20, dt);
-    if (m.state !== 'free') stature();
+    if (m.state !== 'free') { stature(); m.braced = false; }
 
     if (dt > 0) travel(dt);
-  };
+  }
 
   m.ground = ground;
   m.exitCover = exit;
   m.enterCover = enter;
   m.findCover = findCover;
-  m.place = (pos, yaw) => { exit(true); m.crouch = m.stooped = false; body.height = TUNE.tall; body.pos.copy(pos); body.stepOffset = 0; vel.set(0, 0, 0); m.facing = yaw; m.state = 'free'; m.running = false; m.low = 0; };
+  m.place = (pos, yaw) => { exit(true); m.crouch = m.stooped = false; body.height = TUNE.tall; body.pos.copy(pos); body.stepOffset = 0; vel.set(0, 0, 0); m.pace.set(0, 0, 0); m.braced = false; m.facing = yaw; m.state = 'free'; m.running = false; m.low = 0; };
   return m;
 }

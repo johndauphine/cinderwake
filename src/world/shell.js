@@ -4,7 +4,7 @@ import { cBeam, chainLink, chamferBox, drum, extrude, hexBolt, lathe, noise3, ra
 import { M, along, facing } from './kit.js';
 import { IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, WORN, v3 } from './fittings.js';
 import {
-  BED, BREACH, BRIDGE, BUTTRESS, CHANNEL, COLUMNS, CRUCIBLE, DECK, GAP, GATES, HALF_X, HALF_Z, PROPS, RAMPS, STAGES, STAGE_H, TERRACE, WALL, heightAt, onWall, railSegments,
+  BED, BREACH, BRIDGE, BUTTRESS, CHANNEL, COLUMNS, CRUCIBLE, DECK, GAP, GATES, HALF_X, HALF_Z, PROPS, RAMPS, RISERS, STAGES, STAGE_H, TERRACE, WALL, heightAt, onWall, railSegments,
 } from './layout.js';
 
 /** Depth of the firing chamber behind each kiln throat. */
@@ -621,19 +621,20 @@ export function buildShell(kit, f, props, out) {
     // West wall, above the terrace.
     f.pipe([v3(-X, 5.6, -7), v3(-31.4, 5.6, -7), v3(-31.4, 5.6, Z)], 0.2, { wall: W, gap: 0.45 });
     f.pipe([v3(-X, 6.15, -4), v3(-31.6, 6.15, -4), v3(-31.6, 6.15, 7), v3(-31.6, 4.9, 7), v3(-31.6, 4.9, 11), v3(-31.6, 6.15, 11), v3(-31.6, 6.15, Z)], 0.11, { wall: W, gap: 0.4 });
-    f.pipe([v3(-31.6, 5.6, 4.2), v3(-31.1, 5.6, 4.2), v3(-31.1, DECK + 0.05, 4.2)], 0.12, { joint: 1.6 });
+    const riser = (w) => RISERS.filter((r) => r.wall === w), [west] = riser('W'), [east] = riser('E');
+    f.pipe([v3(-31.6, west.top, west.z), v3(west.x, west.top, west.z), v3(west.x, west.y + 0.05, west.z)], west.r, { joint: 1.6 });
     f.valve(v3(-31.1, 3.75, 4.2), E, 0.9); f.gauge(v3(-31.35, 5.6, 9), E, 0.14);
     f.ladder(-31.95, DECK, 9.4, 12.2, E, true);
     // East wall behind the quay.
     f.pipe([v3(X, 4.8, 4), v3(31.3, 4.8, 4), v3(31.3, 4.8, Z)], 0.24, { wall: E, gap: 0.5 }); f.pipe([v3(X, 5.5, 4.6), v3(31.6, 5.5, 4.6), v3(31.6, 5.5, Z)], 0.12, { wall: E, gap: 0.4 });
     f.pipe([v3(X, 5.2, -2.4), v3(31.4, 5.2, -2.4), v3(31.4, 5.2, -Z)], 0.2, { wall: E, gap: 0.5 }); f.pipe([v3(X, 5.75, -3), v3(31.62, 5.75, -3), v3(31.62, 5.75, -10), v3(31.62, 3.2, -10), v3(31.62, 3.2, -18), v3(31.62, 5.75, -18), v3(31.62, 5.75, -Z)], 0.1, { wall: E, gap: 0.38 });
-    f.pipe([v3(31.3, 4.8, 14.4), v3(31.0, 4.8, 14.4), v3(31.0, 0.05, 14.4)], 0.13, { joint: 1.7 }); f.valve(v3(31, 1.35, 14.4), W, 0.95);
+    f.pipe([v3(31.3, east.top, east.z), v3(east.x, east.top, east.z), v3(east.x, east.y + 0.05, east.z)], east.r, { joint: 1.7 }); f.valve(v3(east.x, 1.35, east.z), W, 0.95);
     f.ladder(31.95, 0, 9, 16.4, W, true);
     // South wall main with drops beside the foundry doors.
     for (const s of [-1, 1]) f.pipe([v3(s * X, 6.5, 23.2), v3(s * 5.9, 6.5, 23.2), v3(s * 5.9, 6.5, Z)], 0.32, { wall: S, gap: 0.65, joint: 4 });
-    for (const x of [-7.4, -17.6, 8.2, 18.6]) {
-      f.pipe([v3(x, 6.5, 23.2), v3(x, 6.5, 22.75), v3(x, 3.2, 22.85), v3(x, 3.2, 23.5), v3(x, 0.05, 23.5)], 0.14, { joint: 1.8 });
-      f.valve(v3(x, 1.5, 23.5), N, 0.9);
+    for (const { x, y, z, top, r } of riser('S')) {
+      f.pipe([v3(x, 6.5, 23.2), v3(x, 6.5, 22.75), v3(x, top, 22.85), v3(x, top, z), v3(x, y + 0.05, z)], r, { joint: 1.8 });
+      f.valve(v3(x, 1.5, z), N, 0.9);
     }
     f.gauge(v3(-7.4, 4.4, 22.7), N, 0.15); f.gauge(v3(8.2, 4.4, 22.7), N, 0.15);
     // North wall stubs torn off at the breach.

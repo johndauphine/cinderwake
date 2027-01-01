@@ -52,7 +52,7 @@ export function deepline(kit) {
   kit.contact([0, AXIS, 0.86], 0.07);
   kit.contact([0.1, 0.245, 0.09], 0.022, 0.8);
   kit.contact([-0.1, 0.245, 0.09], 0.022, 0.8);
-  kit.contact([0, 0.08, 0.32], 0.03, 0.7);
+  kit.contact([0, -0.09, 0.345], 0.035, 0.7);
   kit.contact([0, 0.165, -0.172], 0.05, 0.8);
   kit.contact([0.05, 0.075, -0.172], 0.05, 0.5);
 
@@ -68,7 +68,7 @@ export function deepline(kit) {
   kit.node('muzzle', [0, AXIS, 0.93]);
   kit.node('grip', [0, 0, 0]);
   // Middle of the fore-grip. The left palm closes on its left flank, so that is where +Y points.
-  kit.node('support', [0, 0.012, 0.328], { up: [1, 0, 0], data: { radius: 0.0192, kind: 'vertical' } });
+  kit.node('support', [0, -0.015, 0.331], { up: [1, 0, 0], data: { radius: 0.0192, kind: 'vertical' } });
   kit.node('butt', [0, 0.08, -0.395]);
   kit.node('cheek', [0, 0.157, -0.3]);
   kit.ventBar([0.024, 0.2, 0.4], [0, 1, 0], 0.0215);
@@ -185,7 +185,7 @@ export function deepline(kit) {
     const wraps = [[-0.0255, 0.024]];
     for (let i = 0; i < 9; i++) { const x = -0.0252 + i * 0.0056; wraps.push([x, 0.0385], [x + 0.0028, 0.0432, 0.0026]); }
     wraps.push([0.0255, 0.024]);
-    K(turn(wraps, { segs: 28, round: 0 }), 'rubber', { at: REEL, dir: [1, 0, 0], look: LOOK.rope, wear: 0, ...on });
+    K(turn(wraps, { segs: 24, round: 0 }), 'rubber', { at: REEL, dir: [1, 0, 0], look: LOOK.rope, wear: 0, ...on });
     K(tube([[0, ry + 0.041, rz + 0.004], [0, 0.163, -0.13], [0, 0.178, -0.07], [0, LINE, -0.014], [0, LINE + 0.0006, 0.1], [0, LINE - 0.0005, 0.45], [0, LINE + 0.0012, 0.82], [0, LINE + 0.0025, 0.8495], [0, LINE - 0.004, 0.859]], 0.0032, { segs: 7, rows: 34 }), 'rubber', { look: LOOK.rope, wear: 0 });
     // Pressed flanges with lightening holes, so the line shows from the side as well.
     const holes = Array.from({ length: 6 }, (_, i) => { const a = (i / 6) * Math.PI * 2; return circle(Math.cos(a) * 0.032, Math.sin(a) * 0.032, 0.0092, 10); });
@@ -240,13 +240,16 @@ export function deepline(kit) {
     K(plate([[-0.012, 0.06, 0.004], [-0.002, 0.008, 0.014], [0.03, -0.002, 0.014], [0.078, 0.006, 0.016], [0.092, 0.06, 0.004]], 0.016, { bevel: 0.0024, bevelSegs: 2, holes: [[[0.001, 0.052, 0.004], [0.0075, 0.015, 0.01], [0.031, 0.006, 0.01], [0.072, 0.013, 0.012], [0.082, 0.052, 0.004]]] }), 'blackIron');
     K(plate([[-0.004, 0.006, 0.002], [0.007, 0.006, 0.002], [0.005, -0.012, 0.01], [0.009, -0.03, 0.003], [0.004, -0.032, 0.002], [-0.003, -0.012, 0.012]], 0.0085, { bevel: 0.0018 }), 'brass', { at: [0, 0.056, 0.044], bone: 'trigger' });
 
-    // Hinged fore-grip under the first coil.
+    // Fore-grip under the first coil. Longer than a gloved fist by a thumb's width at each end, so it still shows in the hand.
     K(plate([[0.292, 0.074, 0.004], [0.352, 0.074, 0.004], [0.346, 0.058, 0.004], [0.3, 0.058, 0.004]], 0.034, { bevel: 0.0024 }), 'blackIron');
-    const fg = [[0, 0], [0, 0.0145], [0.006, 0.017]];
-    for (let i = 0; i < 6; i++) { const y = 0.012 + i * 0.012; fg.push([y, 0.0168, 0.0015], [y + 0.002, 0.0192, 0.002], [y + 0.008, 0.0192, 0.002], [y + 0.01, 0.0168, 0.0015]); }
-    fg.push([0.088, 0.0175], [0.094, 0.0145], [0.094, 0]);
+    const fg = [[0, 0.0145], [0.006, 0.017]];
+    for (let i = 0; i < 6; i++) { const y = 0.014 + i * 0.0195; fg.push([y, 0.0168, 0.0015], [y + 0.002, 0.0192, 0.002], [y + 0.0155, 0.0192, 0.002], [y + 0.0175, 0.0168, 0.0015]); }
+    fg.push([0.136, 0.0168]);
     K(turn(fg, { segs: 18 }), 'rubber', { at: [0, 0.06, 0.322], dir: [0, -1, 0.12] });
-    K(turn([[0, 0.0148], [0.003, 0.0165], [0.007, 0.0165], [0.0095, 0.012], [0.0095, 0]], { segs: 28 }), 'brass', { at: [0, -0.033, 0.333], dir: [0, -1, 0.12] });
+    K(turn([[0.134, 0.0178], [0.14, 0.0195], [0.147, 0.0262, 0.003], [0.154, 0.0262, 0.003], [0.158, 0.019], [0.158, 0]], { segs: 24 }), 'brass', { at: [0, 0.06, 0.322], dir: [0, -1, 0.12] });
+    // Knuckle guard from the keel to the pommel, standing clear of the fingers.
+    K(plate([[0.372, 0.072, 0.002], [0.404, 0.072, 0.002], [0.398, 0.05, 0.02], [0.398, -0.068, 0.022], [0.376, -0.093, 0.014], [0.345, -0.093, 0.002], [0.345, -0.086, 0.002], [0.373, -0.086, 0.01], [0.391, -0.065, 0.016], [0.391, 0.05, 0.016]], 0.02, { bevel: 0.0018, lo: true }), 'paintedSteel', { tone: 0.55 });
+    kit.fasten(G.hexBolt(0.0042), 'brass', [[0, -0.02, 0.398]], [0, 0, 1]);
   }
 
   function rangefinder() {

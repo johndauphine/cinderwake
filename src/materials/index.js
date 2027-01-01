@@ -14,6 +14,7 @@
  *   material.mt.uniforms holds the live values: heat(v), wear(v) and wetness(v) on material.mt set the common ones.
  *   applyWet(mat, amount) adds rain response in place and returns mat. setRain(0..1) drives every wet surface.
  *   setWaterline(y, band) keeps stone and metal soaked up to `band` metres above water at height y. Off until called.
+ *   setView(camera, feet) each frame lets the hero show through world props and defences that stand in front of her.
  *   noise: value, worley, curl (half float, tileable), blue (64 px dither mask).
  */
 import * as THREE from 'three';
@@ -21,6 +22,7 @@ import { createBaker } from './bake.js';
 import { RECIPES } from './recipes.js';
 import { loadScans, disposeScans } from './scans.js';
 import { patchSurface, patchWetOnly } from './surface.js';
+import { cuts, liftVeil, setVeil, veil } from './veil.js';
 
 const col = (hex) => new THREE.Color(hex);
 
@@ -201,13 +203,13 @@ export async function create(ctx) {
       wear(v) { state.uniforms.mtWearC.value.w = v; },
       wetness(v) { state.uniforms.mtMisc.value.w = v; },
     }) });
-    m.onBeforeCompile = (shader) => {
-      patchSurface(shader, state.flags, state.uniforms);
+    m.onBeforeCompile = function hook(shader) {
+      patchSurface(shader, state.flags, { ...state.uniforms, ...veil }, cuts(this));
       // Glass blends as reflections plus what comes through, so its highlights must not fade with its opacity.
       if (state.flags.MT_GLASS) shader.fragmentShader = shader.fragmentShader.replace('#include <premultiplied_alpha_fragment>', '');
       if (state.flags.MT_CUTOUT) shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', '');
     };
-    m.customProgramCacheKey = () => `mt:${Object.entries(state.flags).sort().join()}`;
+    m.customProgramCacheKey = function key() { return `mt:${Object.entries(state.flags).sort().join()}${cuts(this) ? ' veil' : ''}`; };
     m.clone = function clone() { return dress(new this.constructor().copy(this), state); };
     return m;
   }
@@ -258,7 +260,10 @@ export async function create(ctx) {
     setYard(x, z, top, gap0, gap1, sill, back = 40, crest = 24) {
       shared.mtYard.value.set(x, z, top); shared.mtGap.value.set(gap0, gap1, sill); shared.mtRidge.value.set(back, crest);
     },
+    /** feet: world position of the hero's feet. Call it every frame, after update(): without a call the veil is off. */
+    setView: setVeil,
     update(dt) {
+      liftVeil();
       shared.mtTime.value = (shared.mtTime.value + dt) % 3600;
       if (shared.mtRain.value > 0) {
         rippleMat.uniforms.t.value = shared.mtTime.value;

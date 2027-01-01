@@ -116,13 +116,25 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
   let crowd = 0, crowdAt = 0;
   function column(x, y, z, f, k, n, delay = 0.10) {
     crowd = Math.max(crowd - Math.max(core.now - crowdAt, 0) / 2.5, 0); crowdAt = core.now;
-    // A thin stem ties the cloud to the burnt spot; it is sheer enough to see a fighter through.
-    cx = WIND[0] * 0.12; cy = 1; cz = WIND[1] * 0.12;
-    const T = stand(S.column, x, f - 0.1, z, 1.5 * k, 2.6, 5.5 * Math.sqrt(k), 0.42, SMOKE, -1.9, delay + 0.35);
-    T.s1 = 2.6 * k; T.fin = 0.15; T.fout = 0.9; T.erode = 0.15; T.soft = 0.5 * k; core.emit();
+    // The stem: thin, slow billows strung from the burnt spot up to the cloud. Each climbs in proportion to its place, so
+    // the string stretches with the cloud and leans with the same wind. It is narrow, so a fighter beside it still shows.
+    const links = Math.max(5, Math.round(14 / (1 + 0.6 * crowd)));
+    for (let i = 0; i < links; i++) {
+      const h = (i + r(0.42, 0.58)) / links, P = at(core.begin(), x + r(-0.2, 0.2) * k, f + (0.25 + h * 1.3) * k, z + r(-0.2, 0.2) * k);
+      P.vx = WIND[0] * h; P.vz = WIND[1] * h; P.vy = (0.15 + 2.5 * h) * Math.sqrt(k); P.drag = 1.1 * h; P.grav = -0.35 * h; P.turb = 0.16 * k; P.stretch = 2.4;
+      P.sprite = S.puff; P.cycles = PUFF_PACE; P.first = TORN; P.s0 = r(0.8, 1.1) * k; P.s1 = r(1.8, 2.2) * (0.8 + 0.6 * h) * k; P.grow = 1.8; P.life = r(6.4, 7.8) * Math.sqrt(k);
+      P.r = SMOKE[0] * 1.3; P.g = SMOKE[1] * 1.3; P.b = SMOKE[2] * 1.3; P.op = r(0.52, 0.66); P.fin = 0.06; P.fout = 0.7; P.erode = 0.12; P.spin = r(-0.1, 0.1); P.soft = 0.6 * k; P.floor = f; P.delay = delay + 0.2 + 0.2 * rng();
+      core.emit();
+    }
+    // The scorch mark smoulders on for about four seconds.
+    for (let i = 0; i < 7; i++) {
+      const s = r(0.40, 0.55) * k, P = at(core.begin(), x + r(-0.45, 0.45) * k, f + 0.1, z + r(-0.45, 0.45) * k);
+      P.vx = WIND[0] * 0.35; P.vz = WIND[1] * 0.35; P.vy = r(0.45, 0.7); P.drag = 0.3; P.turb = 0.15; P.stretch = 1.8; P.sprite = S.puff; P.cycles = PUFF_PACE; P.first = TORN; P.s0 = s; P.s1 = s * 2.6; P.grow = 1.4; P.life = r(1.5, 2.1);
+      P.r = SLATE[0] * 0.7; P.g = SLATE[1] * 0.7; P.b = SLATE[2] * 0.7; P.op = 0.6; P.fin = 0.2; P.fout = 1.0; P.erode = 0.2; P.soft = 0.25; P.delay = delay + 0.4 + i * 0.45; core.emit();
+    }
     const m = Math.max(5, Math.round(some(n) / (1 + 0.6 * crowd))); crowd += Math.min(n / 20, 1);
     for (let i = 0; i < m; i++) {
-      const h = (i + rng()) / m, dark = 0.30 + 0.70 * h, a = rng() * 6.2832, w = Math.sqrt(rng()) * 0.75 * k, s = r(0.75, 1.15), P = at(core.begin(), x + Math.cos(a) * w, y + (0.5 + h * 1.5) * k, z + Math.sin(a) * w);
+      const h = (i + rng()) / m, dark = 0.62 + 0.38 * h, a = rng() * 6.2832, w = Math.sqrt(rng()) * 0.75 * k, s = r(0.75, 1.15), P = at(core.begin(), x + Math.cos(a) * w, y + (0.5 + h * 1.5) * k, z + Math.sin(a) * w);
       P.vx = WIND[0] + Math.cos(a) * 0.5 * k; P.vz = WIND[1] + Math.sin(a) * 0.5 * k; P.vy = (2.4 + h * 1.7) * Math.sqrt(k); P.drag = 1.1; P.grav = -0.35; P.turb = 0.30 * k;
       P.sprite = S.puff; P.cycles = PUFF_PACE; P.first = TORN; P.s0 = r(1.2, 1.8) * k; P.s1 = r(3.0, 4.4) * k; P.grow = 2.2; P.life = (h < 0.28 ? 1.5 : 6.6 + 3.2 * h) * r(0.9, 1.2) * Math.sqrt(k);
       // Soot, mixed low down with the slate dust of the floor.
@@ -398,17 +410,17 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
     // Two lights set well above the floor and apart, so wet stone shows a broad sheen and not one hot dot.
     lights.flash(x + 0.5 * k, y + 1.5 * k, z + 0.4 * k, 0xffa050, 330 * k, 24 * k, 0.05, 0.10);
     lights.flash(x - 0.6 * k, y + 1.9 * k, z - 0.3 * k, FURNACE, 85 * k, 15 * k, 0.30, 0.25, 0, 0.35);
-    if (low) { ring(x, f + 0.12, z, 0, 1, 0, 0.8 * k, 9.5 * k, 0.24, 0.45, 0, [0.5, 0.5, 0.48]); skirt(x, z, f, k, 24); }
+    if (low) { ring(x, f + 0.12, z, 0, 1, 0, 0.8 * k, 9.5 * k, 0.24, 0.45, 0, [0.5, 0.5, 0.48]); skirt(x, z, f, k, 20); }
 
-    // Four simulated blasts of different size, lean and age make the fireball. Each burns out into its own soot.
+    // Three large simulated blasts of different size, lean and age make the fireball. Each burns out into its own soot.
     const turn = rng() * 6.2832, root = low ? f - 0.4 * k : y - 2.2 * k;
-    for (let i = 0; i < 4; i++) {
-      const a = turn + i * 2.2, w = i ? r(0.6, 1.1) * k : 0, lean = i ? 0.14 : 0.04;
+    for (let i = 0; i < 3; i++) {
+      const a = turn + i * 2.6, w = i ? r(0.5, 0.9) * k : 0, lean = i ? 0.16 : 0.04;
       cx = Math.cos(a) * lean; cy = 1; cz = Math.sin(a) * lean;
-      const P = stand(i & 1 ? S.blastB : S.blast, x + Math.cos(a) * w, root, z + Math.sin(a) * w, (i ? r(4.2, 6.2) : 7.6) * k, r(0.92, 1.1), i ? r(1.5, 2.1) : 2.3, 1, SOOT, BLAST_PACE, i && 0.02 + i * 0.03);
-      P.heat = i ? r(1.5, 1.85) : 2.0; P.cool = i ? 4.4 : 5.0; P.gain = 1.1; P.fout = 1.0; P.erode = 0.45; P.soft = 0.7 * k; core.emit();
+      const P = stand(i & 1 ? S.blastB : S.blast, x + Math.cos(a) * w, root, z + Math.sin(a) * w, (i ? r(5.8, 7.2) : 8.0) * k, r(0.94, 1.12), i ? r(1.6, 2.1) : 2.3, 1, SOOT, BLAST_PACE, i && 0.02 + i * 0.03);
+      P.heat = i ? r(1.5, 1.85) : 2.0; P.cool = i ? 4.4 : 5.0; P.gain = 1.1; P.fout = 1.0; P.erode = 0.45; P.soft = 0.7 * k; if (low) P.floor = f; core.emit();
     }
-    column(x, y, z, f, k, 24);
+    column(x, y, z, f, k, 16);
     // A crown of wet grit goes up with it.
     if (low) for (let i = 0; i < 5; i++) { frame(r(-0.7, 0.7), 1, r(-0.7, 0.7)); dustJet(x, f, z, r(2.4, 3.6) * k, r(1.3, 1.8) * k, SLATE, 0.85, r(0.8, 1.15)); }
     // Licks along the floor hide the straight line where the fireball meets it.
@@ -524,7 +536,9 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
     for (let i = some(6); i--;) { cone(1); jetFlame(p.x, p.y, p.z, cx, cy, cz, r(0.8, 1.5) * k, r(0.3, 0.5) * k, 1.6, r(0.05, 0.10)); }
     // In the air there is no floor for the blast clips to stand on, so the body is a ball of loose burning gas: no flat sides to meet.
     ball(16, p.x, p.y, p.z, 0.72 * k, 2.3, 1.5, 7, 0.7);
-    column(p.x, p.y - 0.3 * k, p.z, f, Math.min(0.62 * k, 1.5), 8 + 6 * k, 0.12);
+    // A Bellows or anything larger goes up like a flask; a small core only coughs, so a close kill does not blind the player.
+    const big = Math.min(Math.max((k - 0.72) / 0.18, 0), 1);
+    column(p.x, p.y - 0.3 * k, p.z, f, Math.min((0.55 + 0.45 * big) * k, 1.5), 8 + 14 * big, 0.10);
     frame(0, 1, 0);
     for (let i = 0; i < 6; i++) { cone(1); if (i & 1) cy *= -0.4; plume(S.puff, 4, p.x, p.y, p.z, r(0.9, 1.5) * k, 0.6 * k, r(0.7, 1.2), 0.7, SOOT, 2.0, 6, 0.9); }
     frame(0, 1, 0);
@@ -627,7 +641,8 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
         // Where the underside of the cone reaches the floor, fire runs over the wet stone and licks up.
         const s = r(0.25, 1) * out, half = 0.10 + 0.20 * s, h = p.y + d.y * s - f;
         if (i % 2 === 0 && s > 1.2 && h < half * 1.15 + 0.25) {
-          const w = r(-0.8, 0.8) * half; cx = d.x * 0.7; cy = 0.75; cz = d.z * 0.7;
+          // Every other lick stands on the edge of the cone, so the ground it covers can be read from any side.
+          const w = (i % 4 === 0 ? r(0.85, 1.05) * (rng() < 0.5 ? -1 : 1) : r(-0.8, 0.8)) * half; cx = d.x * 0.7; cy = 0.75; cz = d.z * 0.7;
           const L = stand(S.flame, p.x + d.x * s - d.z * w, f - 0.05, p.z + d.z * s + d.x * w, r(0.5, 0.95), 1.15, r(0.35, 0.6), 0.25, SOOT, -1.3);
           L.heat = 1.75; L.cool = 1.3; L.gain = 1.15; L.fin = 0.2; L.soft = 0.2; core.emit();
         }
@@ -666,7 +681,8 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
         if (i % 3 === 0) { frame(e.dir.x, 0.1, e.dir.z); molten(1, e.pos.x + r(-1, 1) * e.radius, e.pos.y, e.pos.z + r(-1, 1) * e.radius, 0.3, 0.7, 1.3, r(0.012, 0.03), 5); }
       },
     },
-    /** Pressurised steam vent. */    steam: {
+    /** Pressurised steam vent. */
+    steam: {
       rate: 38,
       emit(e, i) {
         const p = e.pos, k = e.level; frame(e.dir.x, e.dir.y, e.dir.z);

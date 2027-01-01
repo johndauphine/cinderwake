@@ -40,7 +40,7 @@ void main(){
   float ang = acos(clamp(dot(vO, vHit.xyz), -1.0, 1.0)) + (n.r - 0.5) * 0.9 + (m.g - 0.5) * 0.35, age = vHit.w;
   float torn = smoothstep(0.42, 0.72, m.b * 0.6 + n.g * 0.4) * 0.35 + pow(1.0 - abs(m.r * 2.0 - 1.0), 6.0) * 0.65;
   float ring = (exp(-pow((ang - age * 5.5) / 0.22, 2.0)) * exp(-age * 5.0) + exp(-ang * ang * 14.0) * exp(-age * 9.0)) * torn;
-  float soft = softness(vViewZ, 0.25), k = vInfo.x * soft;
+  float soft = softness(vViewZ, 0.25), k = vInfo.x * soft * smoothstep(0.8, 2.5, -vViewZ);
   ${b.on ? /* glsl */`
   if (cwOn > 0.5) k *= mix(0.12, 1.0, smoothstep(0.03, 0.20, length((gl_FragCoord.xy - 0.5 * cwRes.xy) * cwRes.w)));` : ''}
   vec3 col = heatColor(0.34 + rim * 0.5 + vein * 0.35 + ring * 0.8) * (rim * 0.34 * smoothstep(0.30, 0.7, n.g) + vein * 0.26 + ring * body * 0.8) * k;

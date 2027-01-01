@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { setView, hideUnseen } from './cull.js';
+import { cuts, inTheWay, veil, VEIL } from '../materials/veil.js';
 
 export const PRE_BIT = 1 << 29; // stand-ins that match the real surface exactly, so their depth is reused by the main pass
 export const LOOSE_BIT = 1 << 27; // stand-ins that only approximate it: drawn later, and never hide anything
@@ -73,12 +74,18 @@ varying vec3 vCur, vPrev;
   uniform float uCutAt, uCutG;
   varying vec2 vUvA;
 #endif
+#ifdef CW_VEIL
+${VEIL}
+#endif
 vec2 oct(vec3 n) {
   n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-5);
   vec2 s = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
   return n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * s;
 }
 void main() {
+  #ifdef CW_VEIL
+    if (mtVeiled(vVp)) discard;
+  #endif
   #ifdef CW_CUT
     vec4 cut = texture2D(uCut, vUvA);
     if (mix(cut.a, cut.g, uCutG) < uCutAt) discard;
@@ -143,13 +150,13 @@ export function createPrepass(ctx) {
     return b.tex[b.i ^ 1];
   }
 
-  function make(side, cut) {
+  function make(side, cut, veiled) {
     const m = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG, side, blending: THREE.NoBlending,
       // A hair further away than the real surface, so rounding can never make a surface hide itself.
       polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 32,
-      uniforms: { uPrevMVP: { value: mvp }, uJitter: jitter, uPrevBones: { value: null } },
-      defines: cut ? { CW_CUT: 1 } : {},
+      uniforms: { uPrevMVP: { value: mvp }, uJitter: jitter, uPrevBones: { value: null }, ...(veiled && veil) },
+      defines: cut ? { CW_CUT: 1 } : veiled ? { CW_VEIL: 1 } : {},
     });
     if (cut) {
       Object.assign(m.uniforms, { uCut: { value: null }, uCutAt: { value: 0.5 }, uCutG: { value: 0 }, uUvM: { value: new THREE.Matrix3() } });
@@ -160,7 +167,7 @@ export function createPrepass(ctx) {
   const sides = () => [make(THREE.FrontSide), make(THREE.BackSide), make(THREE.DoubleSide)];
   // Geometry without normals needs another program, but three does not notice that when it shares a material. With its
   // own stand-in the program is made on the first frame, not in play when the draw order happens to expose it.
-  const solid = sides(), bare = sides();
+  const solid = sides(), bare = sides(), veiled = [0, 1, 2].map((side) => make(side, false, true));
 
   function standIn(material, geometry) {
     const tex = material.alphaMap || material.map;
@@ -180,9 +187,11 @@ export function createPrepass(ctx) {
     if (!m || !m.visible || object.userData.cwNoPrepass || flush(object)) return null;
     const own = m.userData.cwPrepass;
     if (own && own.isMaterial) return own;
-    if (m.transparent || !m.depthWrite || !m.colorWrite || m.transmission > 0) return null;
+    if (m.transparent || !(m.depthWrite || cuts(m)) || !m.colorWrite || m.transmission > 0) return null;
     if (m.isShaderMaterial && own !== true) return null;
-    return standIn(m, object.geometry);
+    if (!cuts(m) || m.alphaTest > 0 || !object.geometry.attributes.normal) return standIn(m, object.geometry);
+    m.onBeforeRender = reuseDepth;
+    return (inTheWay(object) ? veiled : solid)[m.side];
   }
 
   function visit(object) {
@@ -231,6 +240,9 @@ function exact(object, standIn) {
   const m = Array.isArray(object.material) ? object.material[0] : object.material, fade = m.userData.uniforms?.uFade;
   return !m.userData.cwPrepass && !standIn.defines.CW_CUT && !(fade && fade.value < 0.999);
 }
+
+/** The veil can discard, and the early depth test survives that only where no depth is written. */
+function reuseDepth(renderer, scene, camera, geometry, object) { this.depthWrite = !(object.layers.mask & PRE_BIT); }
 
 /** Rivets and the like sit so close to the surface behind them that its depth, AO and shadow serve for both. */
 function flush(object) {

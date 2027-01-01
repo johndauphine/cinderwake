@@ -58,6 +58,7 @@ flat varying vec4 vFog;
 flat varying vec4 vTear;    // strength, window start, reach of the baked motion, how far the fire has cooled
 varying vec3 vGas;
 varying float vViewZ, vRise;
+flat varying vec3 vCard;   // seed, 1 when it stands on its lower edge, 1 when large enough to blind the camera
 
 vec3 drift(vec3 p){
   return vec3(sin(p.y * 1.7 + 0.6) + cos(p.z * 1.3), sin(p.z * 1.9 + 2.1) + cos(p.x * 1.5), sin(p.x * 1.6 + 4.2) + cos(p.y * 1.2)) * 0.5
@@ -177,7 +178,7 @@ void main(){
     if (gassy) shade *= 0.9 + 0.7 * pow(max(-dot(toCam, uSunDir), 0.0), 5.0);
   }
   // Loose gas with a known floor thins out toward it, so no hard line shows where the card enters the ground.
-  vRise = gassy && mode < 0.5 && iMisc.z > -999.0 ? (wp.y - iMisc.z) / min(size * 0.5, 0.6) + 0.1 : 1.0;
+  vRise = gassy && abs(mode - 1.0) > 0.5 && iMisc.z > -999.0 ? (wp.y - iMisc.z) / min(size * 0.5, 0.6) + 0.1 : 1.0;
   vFog = fogAt(centre);
 
   // Light gathered per sprite axis; the fragment shader weights it with the six baked responses.
@@ -203,7 +204,7 @@ void main(){
   }
   vL0 = L[0]; vL1 = L[1]; vL2 = L[2]; vL3 = L[3]; vL4 = L[4]; vL5 = L[5];
 
-  vUv = c * 0.5 + 0.5;
+  vUv = c * 0.5 + 0.5; vCard = vec3(iExt.w, mode > 1.5 && mode < 2.5 ? 1.0 : 0.0, mode > 0.5 && mode < 1.5 ? 0.0 : smoothstep(0.30, 0.70, max(size, halfLen * 0.7)));
   vec4 mv = viewMatrix * vec4(wp, 1.0);
   vViewZ = mv.z;
   gl_Position = projectionMatrix * mv;
@@ -223,26 +224,58 @@ flat varying vec4 vFog;
 flat varying vec4 vTear;
 varying vec3 vGas;
 varying float vViewZ, vRise;
+flat varying vec3 vCard;   // seed, 1 when it stands on its lower edge, 1 when large enough to blind the camera
+/**
+ * The big blast clips draw every billow as a ball with its own hot shell and dark outline. While such a blast still burns,
+ * its fire is therefore carved anew: the clip only says where the mass is (a coarse mip), and rolling noise, drawn
+ * out a little from the foot of the blast, folds it, eats its edges and lets soot in between. Returns fold depth 0..1; bend shifts the lookup.
+ */
+float folds(out vec2 bend, out float away){
+  vec2 q = vUv - vec2(0.5, 0.06); away = length(q);
+  float turn = atan(q.x, q.y + 0.02), run = vTear.w * 0.45;
+  vec2 roll = q * (1.0 - run * 0.5);
+  vec4 s = texture(uNoise, vec3(roll * 0.80, vCard.x * 5.0 - run * 0.4)), m = texture(uNoise, vec3(roll * 2.1 + (s.gb - 0.5) * 0.45, vCard.x * 5.0 + 0.61 - run * 0.7));
+  vec4 t = texture(uNoise, vec3(turn * 0.55 + (s.g - 0.5) * 0.9, away * 0.85 - run + (m.b - 0.5) * 0.25, vCard.x * 5.0 + 0.37));
+  bend = (s.gb - 0.5) * 0.15 + (m.gb - 0.5) * 0.07;
+  return s.r * 0.36 + m.r * 0.38 + t.r * 0.26;
+}
 void main(){
-  vec2 uv0 = vUv, uv1 = vUv;
+  vec2 uv0 = vUv, uv1 = vUv, bend; float fold = 0.5, away = 0.0;
+  // The carving fades out with the fire, and the smoke that is left costs nothing extra.
+  float young = vFrame.x < ${SPRITE.blastB.base + SPRITE.blastB.count}.0 ? 1.0 - smoothstep(0.45, 0.88, vTear.w) : 0.0; bool blaze = young > 0.0;
+  float coarse = blaze ? log2(float(textureSize(uB, 0).x)) - 4.4 : 0.0;
+  // Most of a blast's card is empty while the fire is small: nothing to carve there.
+  if (blaze) { vec2 near = textureLod(uB, vec3(vUv, vFrame.x), coarse + 0.6).ba; if (near.x + near.y < 0.02) discard; }
+  if (blaze) { fold = mix(0.5, folds(bend, away), young); bend *= young; uv0 += bend; uv1 += bend; }
   if (vTear.z > 0.0) {
-    uv0 -= texture(uM, vec3(vUv, vFrame.x)).rg * vTear.z * vFrame.z;
-    uv1 += texture(uM, vec3(vUv, vFrame.x)).rg * vTear.z * (1.0 - vFrame.z);
+    vec2 push = texture(uM, vec3(uv0, vFrame.x)).rg * vTear.z;
+    uv0 -= push * vFrame.z; uv1 += push * (1.0 - vFrame.z);
   }
   vec4 a = texture(uA, vec3(uv0, vFrame.x)), b = texture(uB, vec3(uv0, vFrame.x));
   if (vFrame.z > 0.004) {
     a = mix(a, texture(uA, vec3(uv1, vFrame.y)), vFrame.z);
     b = mix(b, texture(uB, vec3(uv1, vFrame.y)), vFrame.z);
   }
+  if (blaze) {
+    vec2 mass = textureLod(uB, vec3(uv0, vFrame.x), coarse).ba;
+    float body = smoothstep(0.02, 0.66, mass.x + (fold - 0.5) * 1.3), soot = smoothstep(0.52, 0.38, fold) * smoothstep(0.02, 0.30, vTear.w);
+    // White-hot only low in the middle; orange over most of the body, red at its thin outer folds.
+    float fire = body * mix(0.34, 0.96, smoothstep(0.38, 0.64, fold)) * (1.02 - 0.72 * smoothstep(0.08, 0.58, away)) * (1.0 - 0.85 * soot);
+    b.b = mix(b.b * mix(0.55, 1.0, fold), fire, young);
+    b.a = mix(b.a, smoothstep(0.06, 0.58, mass.y + (fold - 0.5) * 1.2), young);
+  }
   vec4 n = vec4(0.5);
   if (vTear.x > 0.0 && b.a + b.b > 0.004) n = texture(uNoise, vGas);
   float wear = clamp(vFx.y * (vTear.x > 0.0 ? 0.55 + 0.9 * n.g : 1.0), 0.0, 0.97);
   float cover = clamp((b.a - wear) / (1.0 - wear), 0.0, 1.0);
   float hot = b.b, tone = 1.0;
+  if (vFrame.x < ${CLIP_LAYERS}.0) {
+    // A clip may run into the border of its card; it is gone before it gets there. A standing clip keeps its foot.
+    float rim = min(min(vUv.x, 1.0 - vUv.x), min(1.0 - vUv.y, vUv.y + vCard.y)), edge = smoothstep(0.0, 0.07 + 0.10 * n.b, rim);
+    cover *= edge; hot *= edge;
+  }
   cover = max(cover, 0.92 * smoothstep(0.06, 0.45, hot));   // burning gas hides what is behind it, soot or not
   if (vTear.x > 0.0 && cover + hot > 0.004) {
-    // In the big blasts thin fire is redder than its heart, so the fireball has depth instead of one even yellow.
-    if (vFrame.x < ${SPRITE.blastB.base + SPRITE.blastB.count}.0) hot *= mix(0.55, 1.08, smoothstep(0.05, 0.75, hot * (0.72 + 0.56 * n.b)));
     float left = 1.0 - vTear.x * smoothstep(0.66, 0.34, n.r * 0.55 + n.b * 0.45);
     // A ragged window: neither the ball nor the card it is drawn on may show its edge.
     if (vTear.y < 1.0) left *= smoothstep(1.02, vTear.y, length(vUv * 2.0 - 1.0) + (n.b - 0.5) * 0.8);
@@ -251,7 +284,7 @@ void main(){
     hot *= mix(left, 1.0, 0.25) * (1.0 - smoothstep(0.25, 0.85, vTear.w) * smoothstep(0.60, 0.40, n.g * 0.6 + n.r * 0.4));
     tone = (0.70 + 0.62 * n.g) * mix(1.10, 0.68, smoothstep(0.25, 1.0, cover));   // bright rims, dark heart
   }
-  float soft = softness(vViewZ, vFx.z) * smoothstep(0.0, 1.0, vRise);
+  float soft = softness(vViewZ, vFx.z) * smoothstep(0.0, 1.0, blaze ? vRise + (fold - 0.5) * 1.6 : vRise) * mix(1.0, smoothstep(0.8, 2.5, -vViewZ), vCard.z);
   vec3 lit = vL0 * a.r + vL1 * a.g + vL2 * a.b + vL3 * a.a + vL4 * b.r + vL5 * b.g;
   float alpha = cover * vTint.a * soft;
   vec3 col = lit * tone * vTint.rgb * alpha + heatColor(hot * vFrame.w) * vFx.x * soft;
