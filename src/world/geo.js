@@ -229,7 +229,7 @@ export function voussoir(r0, r1, a0, a1, depth, rng) {
 
 /** Broken stone: an icosphere cut by random planes and roughened. */
 export function rock(rng, size = 1, detail = 1, flat = 0.75) {
-  const src = new THREE.IcosahedronGeometry(1, detail);
+  const src = detail < 0 ? new THREE.OctahedronGeometry(1) : new THREE.IcosahedronGeometry(1, detail);
   const p = src.attributes.position, s = rng() * 700, cuts = [];
   for (let i = 0; i < 7; i++) {
     cuts.push({ d: V(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)).normalize(), o: rng.range(0.42, 0.8) });
@@ -444,9 +444,10 @@ export function chainLink(half = 0.075, w = 0.045, r = 0.016) {
 /** Domed rivet head on +Y. */
 export const rivetHead = (r = 0.022) => lathe([[r * 1.1, 0], [r * 0.88, r * 0.5], [0, r * 0.82]], 6);
 
-/** Hex nut with a stud end on +Y. */
+/** Hex nut with a stud end on +Y; the smallest go without the stud. */
 export function hexBolt(r = 0.03) {
-  return merge([crease(lathe([[r, 0], [r, r * 0.9], [0, r * 0.9]], 6), 0.3), lathe([[r * 0.52, r * 0.9], [r * 0.5, r * 1.45], [0, r * 1.45]], 5)]);
+  const nut = crease(lathe([[r, 0], [r, r * 0.9], [0, r * 0.9]], 6), 0.3);
+  return r < 0.02 ? nut : merge([nut, lathe([[r * 0.52, r * 0.9], [r * 0.5, r * 1.45], [0, r * 1.45]], 5)]);
 }
 
 /** Pipe flange about Y: two bolted plates with a gasket gap. */

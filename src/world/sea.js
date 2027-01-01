@@ -111,10 +111,37 @@ export function createSea(ctx, group) {
     attribute vec3 color; varying vec3 vP, vN, vC; varying vec2 vUv;
     void main() { vP = (modelMatrix * vec4(position, 1.0)).xyz; vN = mat3(modelMatrix) * normal; vC = color; vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`, fragmentShader: /* glsl */`
     varying vec3 vP, vN, vC; varying vec2 vUv; uniform float t; ${NOISE} ${HAZE}
+    /** Jointed rock: xy the lean of the block under p, z the distance to its nearest joint, w its tone. */
+    vec4 block(vec2 p) {
+      vec2 i = floor(p), f = p - i, best = vec2(0.0); float a = 9.0, b = 9.0;
+      for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        vec2 g = vec2(x, y), h = vec2(wh(i + g), wh(i + g + 19.7)), o = abs(g + 0.1 + 0.8 * h - f); float m = max(o.x, o.y) + 0.3 * min(o.x, o.y);
+        if (m < a) { b = a; a = m; best = h; } else b = min(b, m);
+      }
+      return vec4(best - 0.5, b - a, fract(best.x * 7.3 + best.y * 3.1));
+    }
+    float grit(vec2 p) { return wn(p * 1.3) * 0.5 + wn(p * 3.1 + 4.0) * 0.3 + wn(p * 7.3) * 0.2; }
     void main() {
       vec3 V = vP - cameraPosition, N = normalize(vN); float d = length(V); V /= d;
-      bool rock = vC.r < 0.25; float seam = 1.0, tone = vC.g;
-      if (rock && abs(N.y) < 0.6) {
+      bool rock = vC.r < 0.25, cliff = rock && vC.r > 0.15; float seam = 1.0, tone = vC.g, loose = 0.0, grain = 0.5;
+      if (cliff) {
+        // Metre-wide blocks inside bigger ones, both leaning their own way; rubble where the face is flat enough to hold it.
+        loose = max(vC.b, smoothstep(0.6, 0.85, N.y));
+        vec3 T = normalize(vec3(N.z + 0.001, 0.0, -N.x)), B = cross(N, T);
+        vec2 q = vUv + 1.3 * (vec2(wn(vUv * 0.21), wn(vUv * 0.21 + 8.0)) - 0.5) + 0.16 * (vec2(wn(vUv * 1.9), wn(vUv * 1.9 + 5.0)) - 0.5);
+        q += vec2(-0.12 * q.y, 0.2 * q.x);
+        float fine = 1.0 - smoothstep(0.12, 0.45, max(fwidth(vUv.x), fwidth(vUv.y))), show = 0.45 + 0.55 * smoothstep(0.3, 0.6, wn(vUv * 0.13 + 2.0));
+        vec4 big = block(q * vec2(0.3, 0.2)), small = block(q * mix(vec2(0.8, 0.62), vec2(1.7, 2.1), loose) + big.w * 9.0);
+        vec2 w = vUv + 0.6 * big.xy; grain = grit(w);
+        vec2 slope = vec2(grit(w + vec2(0.11, 0.0)), grit(w + vec2(0.0, 0.11))) - grain;
+        // Rock breaks along planes: the curve of the mesh is cut into a few flat facings, at other angles in every block.
+        vec2 turn = vec2(atan(N.z, N.x), asin(clamp(N.y, -1.0, 1.0))) / vec2(0.62, 0.5) + big.xy;
+        turn = (floor(turn) + 0.5 - big.xy) * vec2(0.62, 0.5);
+        N = mix(N, vec3(cos(turn.x) * cos(turn.y), sin(turn.y), sin(turn.x) * cos(turn.y)), 0.8 * (1.0 - loose));
+        N = normalize(N + mat2x3(T, B) * (big.xy * 0.7 * (1.0 - loose) + small.xy * fine * (0.5 + 0.25 * loose) - slope * 1.5 * fine));
+        seam = (1.0 - 0.72 * (1.0 - loose) * show * (1.0 - smoothstep(0.02, 0.11, big.z))) * (1.0 - 0.5 * fine * (1.0 - smoothstep(0.03, 0.17, small.z)));
+        tone = 0.75 * big.w * (1.0 - loose) + mix(0.3, 0.6, loose) * mix(0.5, small.w, fine) + 0.15;
+      } else if (rock && abs(N.y) < 0.6) {
         // Each modelled column is a bundle of finer ones: rounded faces, dark joints, cross cracks at uneven heights.
         float k = vUv.x / mix(1.05, 0.62, vC.b) + 1.3 * wf(vec2(vUv.x * 0.8, tone * 9.0)), id = floor(k), f = fract(k), blur = (1.0 - smoothstep(0.25, 0.9, fwidth(k))) * smoothstep(0.4, 0.6, wf(vec2(vP.x - vP.z, vP.y * 1.4) * mix(0.035, 0.16, vC.b)));
         float len = 1.6 + 2.6 * wh(vec2(id, tone * 57.0)), j = fract(vUv.y / len + wh(vec2(id * 3.1, tone * 23.0)));
@@ -138,6 +165,12 @@ export function createSea(ctx, group) {
         if (open * lod > 0.5 && wh(i * 1.7 + vC.g * 33.0) < vC.b) discard;
         c *= mix(1.0, mix(0.8, 0.22 + 0.2 * h, open), lod) * (0.72 + 0.5 * wf(vUv * vec2(0.7, 0.16) + vC.g * 40.0));
         c *= 1.0 - 0.35 * step(0.93, f.y) * lod;
+      } else if (cliff) {
+        // Sky from above, glow from the sunward side; water streaks the faces and leaves them shinier where it runs.
+        float side = 0.5 + 0.5 * dot(N, normalize(vec3(sunDir.x, 0.0, sunDir.z))), up = 0.5 + 0.5 * N.y, run = wf(vec2(vUv.x * 0.7, vUv.y * 0.06)) * (1.0 - loose);
+        float gloss = pow(max(dot(N, normalize(sunDir - V)), 0.0), 14.0) * smoothstep(0.35, 0.7, run);
+        c = base * vec3(0.9, 0.95, 1.0) * (0.25 + 0.8 * up * up + 0.45 * side * side) * (0.55 + 0.75 * tone) + (lit * 0.2 + rim * 0.14 + gloss * 0.1) * hazeWarm * (0.3 + n) * vC.g;
+        c *= seam * vC.g * (0.5 + grain) * (1.25 - 0.7 * smoothstep(0.4, 0.75, run)) * (0.7 + 0.6 * wf(vec2(vUv.x * 0.03, vUv.y * 0.3 + vUv.x * 0.07))) * (1.0 + 0.3 * loose);
       } else if (rock) {
         c = base * vec3(0.86, 0.95, 1.0) * (0.5 + 0.9 * max(N.y, 0.0)) * (0.55 + 0.9 * tone) + (lit * 0.2 + rim * 0.2) * hazeWarm * (0.3 + n);
         c *= seam * (0.45 + 1.1 * wf(vec2(vP.x + vP.z, vP.y * 1.6) * 0.06 + 3.0)) * (abs(N.y) > 0.3 ? 0.6 + 0.8 * wf(vP.xz * 0.9) : 1.0);
@@ -154,7 +187,7 @@ export function createSea(ctx, group) {
       c = mix(c, vec3(0.2, 0.24, 0.24), smoothstep(3.0, 0.0, vP.y - ${SEA_Y.toFixed(1)}) * (rock ? 0.14 : 0.35) * wn(vP.xz * 0.4 + t * 0.2));
       gl_FragColor = vec4(mix(c, hazeColor(V), hazeAmount(d, vP.y + 8.0 * wn(vP.xz * 0.012 + t * 0.02))), 1.0); ${OUT} }` });
   far.userData.cwPrepass = true;
-  /** Colours carry the surface: r picks windows, masonry or rock, g is a seed, b soot on masonry, surf on rock and gutted rooms behind windows. */
+  /** Colours carry the surface: r picks windows, masonry or rock, g is a seed, or shade on cliffs; b soot on masonry, surf on rock, scree on cliffs and gutted rooms behind windows. */
   const parts = [], put = (geo, m, r, seed, b = 0) => parts.push({ g: geo, m, f: (p, n, s, o) => { o[0] = r; o[1] = seed ?? s; o[2] = typeof b === 'function' ? b(p) : b; } });
 
   // Drowned city in three tiers. Only the sides that face the arena exist.
@@ -286,32 +319,65 @@ export function createSea(ctx, group) {
     if (i !== 4) { put(chamferBox(4.6, 9, 6.4, 0.9), M(x, y - 1.5, z, way), 0.5, rng()); put(chamferBox(4, 0.7, 5.4, 0.15), M(x, y + 7, z, way), 0.5, rng()); }
   }
 
-  // Caldera cliffs wrap the foundry on three sides: one fractured face, stepped back in ledges and cut by gullies.
-  for (const [r0, hgt, step, wide, seed] of [[74, 32, 1.15, 1.5, 1], [118, 62, 2.2, 2.7, 5]]) {
-    const sweep = Math.PI * 2 - 1.84, from = -Math.PI / 2 + 0.92, n = Math.floor((sweep * r0) / step), m = 24, k0 = hgt / 32, grid = [];
+  /** Smooth surface over a grid of [x, y, z, u, v, shade] with m + 1 points per strip. */
+  function draped(grid, n, m) {
+    const g = new THREE.BufferGeometry(), ix = [];
+    for (let i = 0; i < n; i++) for (let k = 0; k < m; k++) { const p = i * (m + 1) + k, s = p + m + 1; ix.push(p, s, p + 1, s, s + 1, p + 1); }
+    for (const [name, from, size] of [['position', 0, 3], ['uv', 3, 2], ['shade', 5, 1]]) g.setAttribute(name, new THREE.Float32BufferAttribute(grid.flatMap((c) => c.slice(from, from + size)), size));
+    g.setIndex(ix); g.computeVertexNormals();
+    return g;
+  }
+  const ease = (x) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
+  // Caldera cliffs wrap the foundry on three sides: rock masses of uneven width, each with its own ledges, standing in
+  // their own scree. Sizes are for a 32 m face; the outer ring is the same rock at `k0` times the size.
+  for (const [r0, k0, step, m, seed] of [[74, 1, 1.25, 25, 1], [118, 1.94, 1.6, 20, 5]]) {
+    const sweep = Math.PI * 2 - 1.84, from = -Math.PI / 2 + 0.92, length = (sweep * r0) / k0, n = Math.floor(length / step), rows = m - 3, masses = [];
+    for (let u = -30; u < length + 30;) {
+      const w = rng.range(8, 13) * (rng() < 0.4 ? 2 : 1);
+      masses.push({ u, w, tall: rng.range(0.76, 1.15), back: rng.range(-3.5, 3.5), cleft: rng.range(0.5, 3.4), ledges: [0.3, 0.58, 0.84].map((at) => [at + rng.range(-0.13, 0.13), rng.range(0.3, 5)]) });
+      u += w;
+    }
+    /** The mass at u, the one across the nearest joint, how far the first prevails, and the distance to the joint. */
+    const mass = (u) => {
+      const i = masses.findIndex((s) => u < s.u + s.w), one = masses[i], left = u - one.u, right = one.w - left, near = Math.min(left, right);
+      return { one, two: masses[i + (left < right ? -1 : 1)], t: 0.5 + 0.5 * ease(near / 1.3), near };
+    };
+    const cell = (x, y, s) => { const i = Math.floor(x + 1.3 * noise3(x * 0.4, y * 0.5, s)); return noise3(i * 2.9, Math.floor(y + 3 * noise3(i * 5.1, s, 2)) * 3.3, s) - 0.5; };
+    const ends = (u) => ease(Math.min(u, length - u) / (length * 0.1));
+    const crown = (u) => {
+      const a = from + u / length * sweep, { one, two, t } = mass(u);
+      return (32 * (0.5 + 0.68 * fbm3(Math.cos(a) * 2.4 + seed, seed, Math.sin(a) * 2.4, 3)) * (one.tall * t + two.tall * (1 - t)) + 7 * cell(u / 6.5, 0, seed + 9)) * (0.1 + 0.9 * ends(u));
+    };
+    const scree = (u) => crown(u) * (0.1 + 0.34 * noise3(u * 0.07, seed, 4));
+    /** How far the face stands back at height y of h. */
+    const setback = (u, y, h) => {
+      const { one, two, t, near } = mass(u + 7 * (noise3(u * 0.06, y * 0.09, seed) - 0.5)), ragged = 0.36 * cell(u / 5.5, 1, seed);
+      const of = (s) => s.ledges.reduce((sum, [at, deep]) => sum + deep * ease((y / h - at - ragged) / 0.045 + 0.5), s.back);
+      return of(one) * t + of(two) * (1 - t) + one.cleft * (1 - ease(near / 1.9)) + y * 0.07 + 4.4 * cell(u / 6.2, y / 5, seed) + 1.6 * cell(u / 3.4, y / 3, seed + 3);
+    };
+    const grid = [], deep = [];
     for (let i = 0; i <= n; i++) {
-      const a = from + (i / n) * sweep, cx = Math.cos(a), cz = Math.sin(a), u = a * r0 / k0, end = Math.min(1, Math.min(i, n - i) / (n * 0.09)) ** 0.7;
-      const gully = Math.max(0, 1 - Math.abs(noise3(cx * 4.5, seed, cz * 4.5) - 0.5) * 8), crag = noise3(Math.floor(u / 5 + noise3(u * 0.11, seed, 3) * 2) * 3.7, seed, 1);
-      const top = hgt * (0.42 + 0.72 * fbm3(cx * 2.4 + seed, seed, cz * 2.4, 3) + 0.2 * crag) * (0.1 + 0.9 * end) * (1 - 0.4 * gully), face = r0 + (fbm3(cx * 5, seed, cz * 5, 3) - 0.5) * 22 + gully * 11;
+      const u = (i / n) * length, a = from + (i / n) * sweep, cx = Math.cos(a), cz = Math.sin(a), h = crown(u), heap = scree(u), wide = 22 * (fbm3(cx * 5, seed, cz * 5, 3) - 0.5) / k0, behind = setback(u, heap, h);
       for (let k = 0; k <= m; k++) {
-        // Steep for most of each ledge's height, then back across its tread; the last rows run off over the top.
-        const over = Math.max(0, k - (m - 3)), q = (Math.min(k, m - 3) / (m - 3)) * 4 + 1.1 * noise3(u * 0.045, seed, 7), whole = Math.floor(q), f = q - whole;
-        const y = (top * (whole + Math.min(1, f / 0.74))) / 5.1, tread = whole + Math.max(0, f - 0.74) / 0.26;
-        // Blocks a few columns wide and a few metres tall stand proud of the face or have dropped out of it.
-        const col = Math.floor(u / 2.6 + noise3(u * 0.3, y * 0.06, seed) * 1.6), block = noise3(col * 2.9, Math.floor(y / (5 * k0) + noise3(col * 5.1, seed, 2) * 3) * 3.3, seed) - 0.5;
-        const r = face + tread * hgt * 0.085 + block * 4.4 * k0 + (fbm3(cx * 21, y * 0.09 + seed, cz * 21, 2) - 0.5) * 3 * k0 + over * hgt * 0.1 * (0.35 + 0.65 * end);
-        // The crest is broken column tops, not a smooth brow.
-        const crest = over ? (noise3(col * 3.3, over * 2.7, seed) - 0.5) * hgt * 0.2 * (0.45 + 0.55 * end) + over * hgt * (0.1 * fbm3(cx * 9, seed, cz * 9, 2) - 0.02) : 0;
-        grid.push([cx * r, k ? SEA_Y + y + crest : SEA_Y - 3, cz * r, u, y / k0]);
+        // The last rows run back over the brow.
+        const over = Math.max(0, k - rows), y = (h * Math.min(k, rows)) / rows, rise = k ? y + over * (1.3 * noise3(u * 0.2, over, seed) - 0.5) : -3;
+        const back = wide + Math.min(setback(u, y, h), behind - (heap - y) * 1.35) + over * 2.8, r = Math.max(56, r0 + back * k0);
+        deep.push(back);
+        grid.push([cx * r, SEA_Y + rise * k0, cz * r, u, rise + back * 0.8, 1]);
       }
     }
-    const g = faceted(grid, n, m);
-    put(g, M(), 0.1, 0.35);
-    // Fallen columns at the foot.
-    for (let i = 0; i < 40; i++) {
-      const a = -Math.PI / 2 + 1.05 + rng() * (sweep - 0.26), r = r0 - rng.range(1, 9), one = soup();
-      column(one, 0, 0, wide * rng.range(0.5, 0.95), 0, rng.range(3, 9), rng(), 1, () => true);
-      put(one.geometry(), M(Math.cos(a) * r, SEA_Y + rng.range(0, 3), Math.sin(a) * r, rng() * 6, rng.range(0.9, 1.5)), 0.1);
+    // Shade by how far a point lies behind the rock around it.
+    for (let i = 0; i <= n; i++) for (let k = 0; k <= m; k++) {
+      let sum = 0;
+      for (const [di, dk] of [[-3, 0], [3, 0], [0, -2], [0, 2], [-2, -2], [2, 2], [-2, 2], [2, -2]]) sum += deep[Math.min(n, Math.max(0, i + di)) * (m + 1) + Math.min(m, Math.max(0, k + dk))];
+      grid[i * (m + 1) + k][5] = Math.min(1, Math.max(0.3, 0.82 - 0.24 * (deep[i * (m + 1) + k] - sum / 8)));
+    }
+    const along = (p) => Math.min(length, (((Math.atan2(p.z, p.x) - from + Math.PI * 4) % (Math.PI * 2)) / sweep) * length);
+    put(draped(grid, n, m), M(), 0.2, undefined, (p) => ease((scree(along(p)) - (p.y - SEA_Y) / k0) / 1.5 + 0.5));
+    // Blocks that came down and stopped on the scree; the outer ring's foot is out of sight.
+    if (k0 === 1) for (let i = 0; i < 16; i++) {
+      const s = Math.floor(rng.range(0.08, 0.92) * n) * (m + 1) + Math.floor(rng.range(1, 5)), [x, y, z] = grid[s];
+      put(boulders[i % 4], M(x, y, z, rng() * 6, rng() * 6, 0, rng.range(0.7, 2.3)), 0.2, 0.8, 0.6);
     }
   }
   // Foundry chimneys outside the walls: soot below the crown, hoops, a ladder on the arena side; `snap` is the height lost.

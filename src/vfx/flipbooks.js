@@ -107,6 +107,9 @@ export class LayerPacker {
     this.gather = pass(GATHER, { uSheet: { value: null }, uFrame: { value: 0 }, uFrames: { value: 1 }, uSize: { value: 1 } });
   }
 
+  /** Its own shaders, for compiling ahead of the first draw. */
+  get materials() { return this.packed ? [this.gather, this.encode] : [this.gather]; }
+
   render(material, target, layer = 0) {
     this.quad.material = material; this.renderer.setRenderTarget(target, layer); this.quad.render(this.renderer);
   }

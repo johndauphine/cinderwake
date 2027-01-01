@@ -15,7 +15,7 @@ export function createFittings(kit) {
   const { rng } = kit;
   const rocks = Array.from({ length: 9 }, (_, i) => rock(rng, 1, i < 5 ? 1 : 2));
   const pebbles = rocks.slice(0, 5);
-  const shards = Array.from({ length: 5 }, () => rock(rng, 1, 0, 0.45));
+  const shards = Array.from({ length: 5 }, () => rock(rng, 1, -1, 0.45));
   const hewn = new Map();
 
   const f = {

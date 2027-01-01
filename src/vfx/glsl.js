@@ -59,7 +59,7 @@ export function sceneBridge() {
       #define gl_FragCoord vec4(0.0)
       #include <cw_scene>
       #undef gl_FragCoord
-      // cwSunAt() uses textureLod on a shadow sampler, which D3D cannot compile in a vertex shader; texture() works.
+      // cwSunAt() is written for fragment shaders. A vertex shader has no gradients, so plain texture() is safe here.
       // The shadow map stores faces turned away from the sun, so step back from it: a puff touching a shaded wall
       // must not test as if it were inside the wall.
       float sunAt(vec3 p){

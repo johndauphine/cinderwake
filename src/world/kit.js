@@ -96,8 +96,11 @@ export function createKit(ctx, group) {
     add(mat, g, m, o = {}) {
       if (mat === 'paintedSteel') { mat = `paintedSteel:${PAINT.get(o.tint) || GREY}`; o = { ...o, tint: undefined }; }
       const world = m ? kit.top.clone().multiply(m) : kit.top.clone(), e = world.elements;
-      const key = `${mat}|${Math.floor((e[12] + 44) / SECTOR)}|${Math.floor((e[14] + 33) / SECTOR)}|${o.shadow === false ? 0 : 1}`;
-      if (!batches.has(key)) batches.set(key, { mat, shadow: o.shadow !== false, parts: [] });
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      // Iron and stone parts under 9 cm leave no shadow worth a copy.
+      const shadow = o.shadow !== false && !((mat === 'blackIron' || mat === 'rubble') && g.boundingSphere.radius * world.getMaxScaleOnAxis() < 0.09);
+      const key = `${mat}|${Math.floor((e[12] + 44) / SECTOR)}|${Math.floor((e[14] + 33) / SECTOR)}|${shadow ? 1 : 0}`;
+      if (!batches.has(key)) batches.set(key, { mat, shadow, parts: [] });
       const v = 1 - rng() * (o.vary ?? 0.16), t = o.tint || [1, 1, 1];
       batches.get(key).parts.push({
         g, m: world, ou: rng() * 7, ov: rng() * 7, f: shader([t[0] * v, t[1] * v, t[2] * v], o.grime ?? 1, o.streak ?? 0.6),

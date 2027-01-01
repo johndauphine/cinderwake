@@ -201,7 +201,7 @@ export function buildShell(kit, f, props, out) {
           const crown = y + course * 1.75 > limit, band = Math.abs(y - y00 - (base ? 10 : 8) * course) < 0.1, plinth = r === (base ? 2 : 0) || r === (base ? 1 : -1);
           const loose = crown && torn(mid), depth = loose ? rng.range(0.6, 1) : 0.95, push = (plinth ? 0.1 : 0) + (band && !crown ? 0.14 : 0) + rng.range(-0.045, 0.035) + (rng() < 0.05 ? -0.03 : 0);
           f.stone(b - a - 0.014, course - 0.014, depth, sg * (a + b) / 2, y + course / 2, -depth / 2 + push, loose ? rng.range(-0.08, 0.08) : 0, {
-            shadow: crown || torn(mid), seg: y > 3.2 ? 0.75 : 0.42, chip: loose ? 1 : 0.42, joint: !crown, open: torn(mid), slant: loose && limit > 2.2 && rng() < 0.22, amp: 0.032, rz: loose ? rng.range(-0.05, 0.05) : 0, streak: 1.1, vary: 0.3, tint: rng() < 0.12 ? [0.82, 0.88, 0.84] : [0.97, 0.98, 1],
+            shadow: crown || (torn(mid) && y + course * 2.75 > limit), seg: y > 3.2 ? 0.75 : 0.42, chip: loose ? 1 : 0.42, joint: !crown, open: torn(mid), slant: loose && limit > 2.2 && rng() < 0.22, amp: 0.032, rz: loose ? rng.range(-0.05, 0.05) : 0, streak: 1.1, vary: 0.3, tint: rng() < 0.12 ? [0.82, 0.88, 0.84] : [0.97, 0.98, 1],
           });
           for (let i = Math.ceil(a * 4 - 0.5); i + 0.5 < b * 4; i++) laid.set(i, Math.max(laid.get(i) ?? -9, y + (loose ? 0.1 : course)));
           // Packing stones in the upright joints, where a player in cover sees them.
@@ -228,7 +228,7 @@ export function buildShell(kit, f, props, out) {
       for (let c = Math.floor(w.from * 2) - 2; c < w.to * 2 + 2; c++) {
         const u = c / 2, hole = holes.find((h) => u + 0.5 > h.a && u < h.b), top = Math.min(laid.get(c * 2) ?? -9, laid.get(c * 2 + 1) ?? -9) - 0.12;
         const y0 = hole ? hole.top + 0.1 : BED;
-        if (top - y0 > 0.3) f.box('rubble', 0.52, top - y0, 0.8, sg * (u + 0.25), (top + y0) / 2, -0.5, { tint: [0.9, 0.85, 0.76], streak: 0.3 });
+        if (top - y0 > 0.3) kit.add('rubble', new THREE.BoxGeometry(0.52, top - y0, 0.8), M(sg * (u + 0.25), (top + y0) / 2, -0.5), { tint: [0.9, 0.85, 0.76], streak: 0.3 });
       }
       // The same behind the jambs of each gate, where the courses are cut short.
       for (const h of holes) for (const [a, b] of [[h.a - 1.5, h.a - 0.04], [h.b + 0.04, h.b + 1.5]]) {
