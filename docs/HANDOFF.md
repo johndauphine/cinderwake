@@ -145,6 +145,10 @@ Each folder holds only the files that piece changes, at the paths they will have
 | Arena | `arena/` | Check the `r17_*` pictures, then measure. Last count: 3,461,352 triangles and 668 draws, which is over the draw target |
 | Waves and perk cards | `waves-cards/` | Waves are unmeasured. Cards use real in-game pictures, not cartoon art; the `ph3_*` pictures are unreviewed |
 
+**Working on the owner's own computer?** Use a fresh clone of this repository. The original project folder there still has
+loose copies of the unfinished work (`src/player_next/`, `src/vfx_next/`, `src/weapons_r5/`, `assets/vfx_next/`), uncommitted
+edits in `tools/`, and about 26 GB of old review pictures in `shots/`. Do not delete anything in it without asking.
+
 Two more folders help: `merge-base/` has the live files from just before the current gamepad code, and `tests/` has the test
 steps from section 6.
 
