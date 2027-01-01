@@ -218,8 +218,8 @@ export function createPrepass(ctx) {
   return {
     jitter: jitter.value,
     prevVP,
-    /** Tag lights so the shadow-only render sees the same list as the main one; collect skinned casters in `list`. */
-    tagLights(list) { figures = list; scene.traverseVisible(tag); },
+    /** Tag lights so the shadow-only render sees the same list as the main one; collect skinned casters and lamps. */
+    tagLights(list, points) { figures = list; lamps = points; lamps.length = 0; scene.traverseVisible(tag); },
     /** Swap in the stand-ins and hide what the camera cannot see. The hiding lasts until show(). */
     begin(n, camera) {
       frame = n; count = 0; nSolid = 0;
@@ -255,10 +255,11 @@ function flush(object) {
   return g.boundingSphere.radius < 0.035;
 }
 
-let figures = null;
+let figures = null, lamps = null;
 function tag(object) {
   if (object.isSkinnedMesh && object.castShadow && !object.frustumCulled) figures.push(object);
   if (!object.isLight) return;
   object.layers.mask |= LIGHT_BIT;
+  if (object.isPointLight) lamps.push(object);
   if (object.castShadow && object.shadow) object.shadow.camera.layers.mask |= 1 << 30;
 }

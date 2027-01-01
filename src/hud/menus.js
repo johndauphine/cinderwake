@@ -388,7 +388,8 @@ export function createMenus(ctx, root, settings, binds, hooks) {
   let next = 0;
   function pad(now) {
     raf = top() ? requestAnimationFrame(pad) : 0;
-    const p = [...(navigator.getGamepads?.() || [])].find(Boolean), s = top();
+    const input = ctx.systems.input, s = top();
+    const p = input?.gamepad ? input.gamepad() : [...(navigator.getGamepads?.() || [])].find(Boolean);
     if (!p || !s) return;
     const once = (i) => { const d = !!p.buttons[i]?.pressed, was = held[i]; held[i] = d; return d && was === false; };
     const south = once(0), east = once(1), menu = once(9);

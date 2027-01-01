@@ -56,6 +56,8 @@ import { createSun, syncSun, proxyLevels } from './sun.js';
 import { buildShadowProxies } from './proxy.js';
 import { createPrepass, PRE_BIT, LOOSE_BIT, LIGHT_BIT } from './prepass.js';
 import { createSky } from './sky.js';
+import { createLamps } from './lamps.js';
+import { holdStill } from './cull.js';
 import * as P from './passes.js';
 
 const TIERS = {
@@ -102,7 +104,7 @@ export async function create(ctx) {
   renderer.autoClear = false;
   const sky = createSky(ctx, blit);
   renderer.autoClear = true;
-  const pre = createPrepass(ctx);
+  const pre = createPrepass(ctx), lamps = createLamps(renderer);
   const timer = createTimer(renderer, ctx.params.has('gpu'));
 
   // ---- targets
@@ -244,7 +246,12 @@ export async function create(ctx) {
     U.cwSsr.value = reset || resized ? 0 : ssr;
 
     // The arena is complete by the first real frame, which still belongs to loading.
-    if (!arena && ctx.systems.world?.group?.children.length) buildShadowProxies(arena = ctx.systems.world.group, proxyLevels(sun));
+    if (!arena && ctx.systems.world?.group?.children.length) {
+      arena = ctx.systems.world.group;
+      buildShadowProxies(arena, proxyLevels(sun));
+      // The merged pieces hang directly under the arena, have a fixed matrix, and only shadow proxies under them.
+      for (const o of arena.children) if (o.isMesh && !o.matrixAutoUpdate && o.children.every((c) => !c.matrixAutoUpdate)) { o.children.forEach(holdStill); holdStill(o); }
+    }
 
     // ---- camera: shake, jitter, matrices
     keepPos.copy(camera.position); keepQuat.copy(camera.quaternion);
@@ -284,7 +291,7 @@ export async function create(ctx) {
 
     // ---- shadows: an empty view that only triggers three's shadow pass
     timer.begin('shadow');
-    pre.tagLights(sun.shadow.figures);
+    pre.tagLights(sun.shadow.figures, lamps.list);
     fogMesh.visible = false;
     camera.layers.mask = LIGHT_BIT;
     renderer.setRenderTarget(T.tiny);
@@ -340,6 +347,7 @@ export async function create(ctx) {
 
     // ---- main scene
     timer.begin('scene');
+    lamps.write(camera);
     fog.uniforms.tVol.value = T.vol[cur].texture;
     fogMesh.visible = true;
     U.cwOn.value = 1;
@@ -560,6 +568,7 @@ export async function create(ctx) {
       Object.values(T).flat().forEach((t) => { t.depthTexture?.dispose(); t.dispose(); });
       [ao, screen, vol, fog, taa, down, up, meter, dof, motion, final, copy].forEach((m) => m?.dispose());
       scene.remove(fogMesh, sky.mesh, sun, sun.target);
+      lamps.dispose();
     },
   };
 

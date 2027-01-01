@@ -14,152 +14,156 @@
    "loop": false,
    "motion": 73728
   },
-  "puff": {
-   "frames": 14,
-   "reach": 0.05637,
-   "power": 1.4,
-   "loop": false,
-   "motion": 147456
-  },
-  "column": {
-   "frames": 10,
-   "reach": 0.048,
-   "power": 1,
-   "loop": true,
-   "motion": 211968
-  },
-  "steam": {
-   "frames": 10,
-   "reach": 0.11255,
-   "power": 1,
-   "loop": true,
-   "motion": 258048
-  },
   "flame": {
    "frames": 14,
    "reach": 0.07379,
    "power": 1,
    "loop": true,
-   "motion": 304128
-  },
-  "dust": {
-   "frames": 12,
-   "reach": 0.1098,
-   "power": 1.8,
-   "loop": false,
-   "motion": 368640
+   "motion": 147456
   },
   "muzzle0": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 423936
+   "motion": 211968
   },
   "muzzle1": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 428544
+   "motion": 216576
   },
   "muzzle2": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 433152
+   "motion": 221184
   },
   "muzzle3": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 437760
+   "motion": 225792
   },
   "muzzle4": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 442368
+   "motion": 230400
   },
   "muzzle5": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 446976
+   "motion": 235008
   },
   "star0": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 451584
+   "motion": 239616
   },
   "star1": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 456192
+   "motion": 244224
   },
   "star2": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 460800
+   "motion": 248832
   },
   "star3": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 465408
+   "motion": 253440
   },
   "star4": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 470016
+   "motion": 258048
   },
   "star5": {
    "frames": 1,
    "reach": 0.0001,
    "power": 1,
    "loop": false,
-   "motion": 474624
+   "motion": 262656
   },
   "splash0": {
    "frames": 5,
    "reach": 0.19031,
    "power": 1,
    "loop": false,
-   "motion": 479232
+   "motion": 267264
   },
   "splash1": {
    "frames": 5,
    "reach": 0.24097,
    "power": 1,
    "loop": false,
-   "motion": 502272
+   "motion": 290304
   },
   "splash2": {
    "frames": 5,
    "reach": 0.17456,
    "power": 1,
    "loop": false,
-   "motion": 525312
+   "motion": 313344
   },
   "splash3": {
    "frames": 5,
    "reach": 0.20032,
    "power": 1,
    "loop": false,
-   "motion": 548352
+   "motion": 336384
+  },
+  "burst": {
+   "frames": 48,
+   "reach": 0.04819,
+   "power": 2,
+   "loop": false,
+   "small": 24,
+   "motion": 359424
+  },
+  "burstF": {
+   "frames": 32,
+   "reach": 0.11255,
+   "power": 2,
+   "loop": false,
+   "small": 24,
+   "motion": 414720
+  },
+  "roll": {
+   "frames": 48,
+   "reach": 0.0264,
+   "power": 1.5,
+   "loop": false,
+   "small": 24,
+   "motion": 451584
+  },
+  "jet": {
+   "frames": 48,
+   "reach": 0.03308,
+   "power": 1,
+   "loop": true,
+   "small": 24,
+   "motion": 506880
   }
  },
  "size": 384,

@@ -14,13 +14,15 @@ const SIZE = 1024;
  * rough: its own sheen, mottle: how blotchy it may be, flat: how much of the library's relief is ironed out,
  * grain: cast texture strength, brush: scratch strength, wear: how far edges have chipped,
  * lift: brightens the library colour, since a gun in shade must still read against dark ground,
+ * tarnish: colour and depth of the brown skin that grows wherever nothing rubs,
  * layers: 1 if there is paint and primer over the metal, stencil: 1 for painted marks, 0 for stamped ones.
  * base is only used while the materials system is missing.
  */
 const FINISH = {
   // Blued steel: cool, smooth and plainly metal.
   blackIron: { hue: [0.172, 0.188, 0.212], hold: 0.97, rough: 0.3, mottle: 0.07, flat: 0.88, lift: 1.1, bare: [0.56, 0.57, 0.58], bareRough: 0.24, grain: 0.22, brush: 0.4, wear: 0.3, layers: 0, stencil: 0, ink: [0.62, 0.61, 0.57], base: { color: 0x2b2f31, metalness: 0.85, roughness: 0.5 } },
-  brass: { hue: [0.62, 0.4, 0.13], hold: 0.88, rough: 0.2, mottle: 0.12, flat: 0.92, bare: [0.92, 0.72, 0.38], bareRough: 0.13, grain: 0.06, brush: 0.5, wear: 0.4, layers: 0, stencil: 0, ink: [0.06, 0.045, 0.03], base: { color: 0x9a7238, metalness: 1, roughness: 0.36 } },
+  // Old yard brass: dark and brown in the flats, polished only along the edges that hands and straps run over.
+  brass: { hue: [0.42, 0.25, 0.085], hold: 0.94, rough: 0.34, mottle: 0.16, flat: 0.92, bare: [0.9, 0.67, 0.33], bareRough: 0.2, tarnish: [0.085, 0.058, 0.028, 0.85], grain: 0.06, brush: 0.3, wear: 0.42, layers: 0, stencil: 0, ink: [0.06, 0.045, 0.03], base: { color: 0x9a7238, metalness: 1, roughness: 0.36 } },
   verdigrisCopper: { hue: [0.4, 0.21, 0.13], hold: 0.35, rough: 0.42, mottle: 0.24, flat: 0.85, bare: [0.86, 0.44, 0.28], bareRough: 0.24, grain: 0.25, brush: 0.4, wear: 0.42, layers: 0, stencil: 0, ink: [0.04, 0.04, 0.03], base: { color: 0x6d6a55, metalness: 0.75, roughness: 0.55 } },
   // Yard enamel: no metal in it at all, but a hard gloss.
   paintedSteel: { hold: 0, rough: 0.36, mottle: 0.06, flat: 0.8, lift: 1.5, bare: [0.5, 0.505, 0.51], bareRough: 0.28, grain: 0.1, brush: 0.45, wear: 0.33, layers: 1, stencil: 1, ink: [0.78, 0.7, 0.55], base: { color: 0x43585a, metalness: 0.05, roughness: 0.48 } },
@@ -207,7 +209,7 @@ const FRAG_HEAD = /* glsl */`
 precision highp sampler2DArray; precision highp sampler3D;
 varying vec4 vWpFx; varying vec4 vWpMark; varying vec3 vWpPos; varying vec3 vWpNrm; varying vec2 vWpUv;
 uniform sampler2DArray wpSheet; uniform sampler3D wpDensity;
-uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpA, wpB, wpHeat, wpHue; uniform vec3 wpC; uniform float wpSoak, wpLock, wpRain, wpDrink, uFade;
+uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpTarnish, wpA, wpB, wpHeat, wpHue; uniform vec3 wpC; uniform float wpSoak, wpLock, wpRain, wpDrink, uFade;
 float wpAo = 1.0; vec3 wpGlow = vec3(0.0);
 
 /* Furnace range only: dull red, then #ff5a14, then #ffc36b. */
@@ -227,7 +229,7 @@ float wpHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453
 /* Standing drops on a grid of cells: xy is the slope of the dome, z its cover. Dissolves before a drop gets under a pixel. */
 vec3 wpBeads(vec2 p, float fill) {
   vec2 id = floor(p), c = fract(p) - 0.5;
-  float a = wpHash(id), size = mix(0.13, 0.4, a * a), seen = 1.0 - smoothstep(0.25, 0.6, max(length(dFdx(p)), length(dFdy(p))));
+  float a = wpHash(id), size = mix(0.13, 0.4, a * a), seen = 1.0 - smoothstep(0.14, 0.4, max(length(dFdx(p)), length(dFdy(p))));
   c -= (vec2(wpHash(id + 3.7), wpHash(id + 9.1)) - 0.5) * (1.0 - 2.0 * size);
   float d = length(c) / size, in_ = smoothstep(1.0, 0.86, d) * step(wpHash(id + 21.3), fill) * seen;
   return vec3(c / size * d, 1.0) * in_;
@@ -273,12 +275,15 @@ const FRAG_BODY = /* glsl */`
   col *= wpB.w * (1.0 + wpC.y * (n1.r - 0.5) * 2.0) * mix(0.86, 1.12, tone);
   col = mix(col, col * vec3(0.6, 0.6, 0.6), smoothstep(0.52, 0.8, n2.g) * wpC.y * 2.0);
   col = mix(col, vec3(0.19, 0.075, 0.035), primer * 0.85);
+  float skin = wpTarnish.a * clamp(cav * 1.2 + smoothstep(0.38, 0.72, n1.r * 0.7 + n2.g * 0.3), 0.0, 1.0) * (1.0 - bare);
+  col = mix(col, wpTarnish.rgb * mix(0.8, 1.2, n2.r), skin);
   col = mix(col, wpBare.rgb * mix(0.72, 1.1, n2.r), bare);
 
   float rough = mix(roughnessFactor, wpC.x, max(0.65, wpHue.a * 0.92)) + (n2.g - 0.5) * 0.14 + (n1.r - 0.5) * 0.12 + (tone - 0.5) * 0.08;
+  rough = mix(rough, 0.52, skin);
   rough = mix(rough, wpBare.a + (n3.r - 0.5) * 0.28, bare);
   /* Rust in the library also dulls the metal, so that is held back by the same amount as its colour. */
-  float metal = mix(mix(metalnessFactor, 0.9 * wpB.z, wpHue.a * wpHue.a), wpB.z, bare) * (1.0 - primer);
+  float metal = mix(mix(metalnessFactor, 0.9 * wpB.z, wpHue.a * wpHue.a), wpB.z, bare) * (1.0 - primer) * (1.0 - 0.45 * skin);
 
 #ifdef WP_WOOD
   {
@@ -346,13 +351,13 @@ const FRAG_BODY = /* glsl */`
   float film = reach * smoothstep(0.3, 0.62, n1.r * 0.65 + n2.g * 0.35 + 0.16 * upward);
   col *= mix(1.0, 0.55, reach * drink);
   rough = mix(rough, 0.42, reach * drink * 0.8);
-  rough = mix(rough, min(rough, 0.13), film * 0.75 * (1.0 - drink));
+  rough = mix(rough, min(rough, 0.27), film * 0.75 * (1.0 - drink));
   vec3 fine = wpBeads(vWpUv * 470.0, 0.6 * reach), big = wpBeads(vWpUv * 205.0 + 0.37, 0.3 * reach);
   vec3 bead = mix(fine, big, big.z) * (1.0 - drink);
   /* A drop shades its upper rim and gathers light at its foot, so it reads even where nothing bright is reflected. */
   col *= 1.0 - 0.3 * bead.z;
-  rough = mix(rough, 0.05, bead.z);
-  bump = mix(bump * (1.0 - 0.5 * film), bead.xy * 1.15, bead.z);
+  rough = mix(rough, 0.2, bead.z);
+  bump = mix(bump * (1.0 - 0.5 * film), bead.xy * 0.75, bead.z);
 
   /* Tangent frame from the metre-scaled UVs. */
   vec3 dp1 = dFdx(-vViewPosition), dp2 = dFdy(-vViewPosition);
@@ -363,7 +368,7 @@ const FRAG_BODY = /* glsl */`
   normal = normalize(normal + (T * bump.x + B * bump.y) * len);
 
   vec3 V = normalize(vViewPosition);
-  float ndv = abs(dot(normal, V));
+  float ndv = abs(dot(normal, V)), least = 0.25;
 
   if (vWpMark.z < -1.5 && vWpMark.z > -2.5) {
     /* Coated lens: a dark tube seen through it, a violet to sea-green bloom and one faint ghost off the inner glass. */
@@ -372,11 +377,14 @@ const FRAG_BODY = /* glsl */`
     float tube = smoothstep(0.35, 1.0, length(c - k)), ghost = smoothstep(0.12, 0.0, abs(length(c + k * 0.6 + vec2(0.2, -0.24)) - 0.3));
     col = mix(vec3(0.2, 0.06, 0.26), vec3(0.05, 0.27, 0.24), smoothstep(-0.6, 0.7, c.y + k.y * 0.5)) * mix(0.75, 0.16, tube) + ghost * vec3(0.03, 0.07, 0.06);
     col *= smoothstep(1.0, 0.9, length(c));
-    rough = 0.06; metal = 0.9; wpAo = 1.0;
+    rough = least = 0.08; metal = 0.9; wpAo = 1.0;
   }
 
   diffuseColor.rgb = max(col, vec3(0.0));
-  roughnessFactor = clamp(rough, 0.08, 1.0);
+  /* Relief too fine for a pixel turns into roughness instead of sparkle. */
+  vec3 bend1 = dFdx(normal), bend2 = dFdy(normal);
+  rough = clamp(rough, least, 1.0);
+  roughnessFactor = min(1.0, pow(pow(rough, 4.0) + min(0.5 * (dot(bend1, bend1) + dot(bend2, bend2)), 0.16), 0.25));
   metalnessFactor = clamp(metal, 0.0, 1.0);
 
   /* Heat creeps out from the hottest spot, so vWpFx.z says how soon a point catches rather than how bright it is painted.
@@ -424,6 +432,8 @@ reflectedLight.indirectDiffuse *= wpAo;
 reflectedLight.indirectSpecular *= wpAo * wpAo;
 reflectedLight.directDiffuse *= mix(1.0, wpAo, 0.45);
 reflectedLight.directSpecular *= mix(1.0, wpAo, 0.6);
+/* The low sun on wet paint would bury colour and stencils, so highlights flatten towards a ceiling, a low one where there is no metal. */
+{ vec3 s = reflectedLight.directSpecular; reflectedLight.directSpecular = s / (1.0 + max(s.r, max(s.g, s.b)) / mix(0.22, 1.5, metalnessFactor)); }
 `;
 
 export function createFinisher(ctx) {
@@ -444,6 +454,7 @@ export function createFinisher(ctx) {
     const uniforms = {
       wpSheet: { value: sheet }, wpDensity: { value: density.tex }, wpMin: { value: density.min }, wpSize: { value: density.size },
       wpInk: { value: new THREE.Vector3(...f.ink) }, wpBare: { value: new THREE.Vector4(...f.bare, f.bareRough) },
+      wpTarnish: { value: new THREE.Vector4(...(f.tarnish || [0, 0, 0, 0])) },
       wpA: { value: new THREE.Vector4(f.grain, f.brush, f.wear, name === 'rubber' ? 0.35 : 0.8) },
       wpB: { value: new THREE.Vector4(f.layers, f.stencil, name === 'rubber' || name === 'charredWood' ? 0 : 1, f.lift || 1) }, wpHeat: heat,
       wpSoak: heat.soak, wpLock: heat.lock, uFade: heat.fade, wpRain: { value: 1 }, wpDrink: { value: name === 'charredWood' ? 1 : 0 },

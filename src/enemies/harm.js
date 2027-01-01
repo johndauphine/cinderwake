@@ -42,7 +42,9 @@ export function createHarm(ctx, api, ground) {
     const at = e.pose.point(p.i, box.center.x, box.center.y, box.center.z);
     _a.set(at[0], at[1], at[2]);
     const biggest = Math.max(box.half.x, box.half.y, box.half.z);
-    S.vfx.shatter?.({ pos: _a, dir, count: Math.round(6 + 7 * k), scale: 0.9 + biggest * 2.2, power, color: GLAZE.test(p.name) ? 'celadon' : 'white', heat: 0.8 });
+    const core = p.part.startsWith('core') && !e.dead;
+    if (core && S.vfx.coreBreak) S.vfx.coreBreak({ pos: _a, dir: e.dir(p.name, box.center.x, 0, box.center.z, _b).clone(), radius: p.name === 'coreF' ? 0.46 : 0.385 });
+    else S.vfx.shatter?.({ pos: _a, dir, count: Math.round(6 + 7 * k), scale: 0.9 + biggest * 2.2, power, color: GLAZE.test(p.name) ? 'celadon' : 'white', heat: 0.8 });
     e.pose.damage[p.i] = 0.8; p.tries = 0;
     if (!live(S.physics) || !S.physics.addBody || (!e.dead && rng() < 0.3)) { p.state = GONE; return; }
     p.node ||= new THREE.Object3D();
@@ -205,7 +207,7 @@ export function createHarm(ctx, api, ground) {
 
     const c = Math.cos(e.yaw), s = Math.sin(e.yaw), l = Math.hypot(hit.dir.x, hit.dir.z) || 1;
     e.push.x = (hit.dir.x * c - hit.dir.z * s) / l; e.push.z = (hit.dir.x * s + hit.dir.z * c) / l;
-    e.landed = false; e.still = false;
+    e.landed = e.still = e.swept = false;
     if (e.type === 'saint') e.begin('fall', FALL.time);
     else if (e.type !== 'lantern') {
       // Legs fold first and the ragdoll takes over on the way down; a hard enough blow skips that.
@@ -264,9 +266,11 @@ export function createHarm(ctx, api, ground) {
     topple(e);
     const age = e.deadT - (e.type === 'saint' ? FALL.time : 0);
     if (!e.fading) {
+      // The Saint lies where it fell, a trophy, until the next wave comes in.
+      if (e.type === 'saint' && !e.swept) return false;
       const seen = inView(e);
       if (age > LINGER.unseen && !seen) return true;
-      if (age < (api.crowds[e.type].free.length < 3 ? LINGER.short : LINGER.seen)) return false;
+      if (!e.swept && age < (api.crowds[e.type].free.length < 3 ? LINGER.short : LINGER.seen)) return false;
       e.fading = Float32Array.from(e.pose.scale, () => rng() * CRUMBLE); e.faded = 0;
     }
     crumble(e, dt);

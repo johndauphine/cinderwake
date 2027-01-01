@@ -1,215 +1,201 @@
 /**
- * Basalt cliffs round the landward sides, and the sea stacks off the breach. All are fields of jointed columns, each a
- * prism standing at its own height; only faces that stand clear of a neighbour exist. Crags repeat with turns and scale.
+ * The caldera's rock: cliffs round the landward sides and the sea stacks off the breach. Each is one sculpted mass of tilted
+ * strata: hard beds stand proud, soft ones are cut back into ledges, gullies run down between buttresses and the crest has broken away.
+ * The small relief comes from a normal map painted here; rows of vertices sit on the lips of the ledges, so few are needed.
  */
 import * as THREE from 'three';
-import { noise3 } from './geo.js';
+import { crease, fbm3, merge, noise3, rock } from './geo.js';
 import { M } from './kit.js';
 import { NOISE } from './fx.js';
 
 const ease = (x) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
 
-/** Unshared triangles with flat normals; `shade` holds x: how open the point is to the sky, y: the tone of its column, plus 2 where the column has no cross joints. */
-function facets(keep = () => true) {
-  const pos = [], nor = [], sh = [], a = new THREE.Vector3(), b = new THREE.Vector3();
-  return {
-    /** Corners as [x, y, z, open]; `out` is any direction on the outer side. */
-    tri(p, q, r, out, tone) {
-      a.set(q[0] - p[0], q[1] - p[1], q[2] - p[2]); b.set(r[0] - p[0], r[1] - p[1], r[2] - p[2]); a.cross(b);
-      if (a.lengthSq() < 1e-8) return;
-      const back = a.x * out[0] + a.y * out[1] + a.z * out[2] < 0;
-      a.normalize().multiplyScalar(back ? -1 : 1);
-      if (!keep(a, p)) return;
-      for (const c of back ? [p, r, q] : [p, q, r]) { pos.push(c[0], c[1], c[2]); nor.push(a.x, a.y, a.z); sh.push(c[3], tone); }
-    },
-    geometry() {
-      const g = new THREE.BufferGeometry();
-      for (const [name, data, size] of [['position', pos, 3], ['normal', nor, 3], ['shade', sh, 2]]) g.setAttribute(name, new THREE.Float32BufferAttribute(data, size));
-      g.setIndex(Array.from({ length: pos.length / 3 }, (_, i) => i));
-      g.computeBoundingSphere();
-      return g;
-    },
+/** Grid of rows of points, lowest row first, as creased geometry. */
+function skin(rows, angle = 0.55) {
+  const n = rows[0].length, g = new THREE.BufferGeometry(), idx = [];
+  for (let j = 0; j < rows.length - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const a = j * n + i, b = a + n;
+    // The shorter diagonal keeps ledges from folding.
+    const d = (p, q) => Math.hypot(...[0, 1, 2].map((k) => p[k] - q[k]));
+    if (d(rows[j][i], rows[j + 1][i + 1]) < d(rows[j][i + 1], rows[j + 1][i])) idx.push(a, b + 1, a + 1, a, b, b + 1); else idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(rows.flat(2), 3)); g.setIndex(idx);
+  return crease(g, angle);
+}
+
+/** Beds of uneven thickness from 0 to 1, as [foot, lip, how far it is cut back]. */
+function beds(rng, n) {
+  const cuts = [0];
+  for (let i = 0; i < n; i++) cuts.push(cuts[i] + rng.range(0.5, 1.6));
+  return cuts.slice(1).map((c, i) => [cuts[i] / cuts[n], c / cuts[n], rng.range(0.25, 1)]);
+}
+
+/** One headland, w wide, its foot along z = 0 and its face towards -Z. */
+function headland(rng, { w, h, d, cols, layers, notch, slabs = 1 }) {
+  const seed = rng() * 90, dip = rng.range(0.06, 0.2) * rng.pick([-1, 1]), list = beds(rng, layers), gap = rng.range(-0.3, 0.3) * w;
+  /** The mass as a whole, before its edge broke. */
+  const whole = (x) => {
+    const s = Math.abs(2 * x / w), horn = 1 - Math.abs(2 * noise3(x * 0.1 + seed, 1, seed) - 1);
+    return h * (1 - 0.6 * s ** 4) * (0.66 + 0.26 * ease(horn * 1.5 - 0.2) + 0.12 * noise3(x * 0.3, seed, 6)) * (1 - notch * Math.exp(-(((x - gap) / (w * 0.09)) ** 2)));
   };
-}
-
-/** Plan of one column: the part of the w by d strip nearest to point i, each corner tagged with the neighbour across the edge that starts there. */
-function cell(pts, i, w, d) {
-  const [x, z] = pts[i];
-  let poly = [[-w / 2, 0, -1], [w / 2, 0, -1], [w / 2, d, -2], [-w / 2, d, -1]];
-  for (let j = 0; j < pts.length; j++) {
-    const nx = pts[j][0] - x, nz = pts[j][1] - z;
-    if (j === i || nx * nx + nz * nz > 64) continue;
-    const mid = nx * (x + nx / 2) + nz * (z + nz / 2), side = (p) => p[0] * nx + p[1] * nz - mid, next = [];
-    for (let k = 0; k < poly.length; k++) {
-      const p = poly[k], q = poly[(k + 1) % poly.length], a = side(p), b = side(q), t = a / (a - b), cut = () => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
-      if (a <= 0) next.push(p);
-      if (a <= 0 && b > 0) next.push([...cut(), j]);
-      if (a > 0 && b <= 0) next.push([...cut(), p[2]]);
-    }
-    poly = next;
+  // The crest breaks in runs along the beds: each ends in a sheer step, and here and there one has dropped out as a notch.
+  const xs = [], tops = new Map(), unit = 30 / cols, runs = [];
+  for (let x = -w / 2; x < w / 2 - 0.5;) {
+    const len = Math.min(w / 2 - x, unit * rng.range(2.1, 5.8)), mid = x + len / 2;
+    runs.push({ x, len, mid, top: whole(mid) + h * (rng() < 0.24 ? -rng.range(0.1, 0.2) : rng.range(-0.06, 0.04)), tip: dip * 0.8 + rng.range(-0.1, 0.1) });
+    x += len;
   }
-  return poly;
-}
-
-/** Raises the columns `tops` ({ x, z, y, a, b, tone }, a and b their slope) over the cells of `pts`; `put` bends and places a corner. */
-function stand(out, pts, tops, w, d, put) {
-  const level = (c, p) => Math.max(0, c.y + (p[0] - c.x) * c.a + (p[1] - c.z) * c.b);
-  tops.forEach((c, i) => {
-    const poly = c.y ? cell(pts, i, w, d) : [];
-    if (poly.length < 3) return;
-    let over = 0;
-    poly.forEach((p, k) => {
-      const q = poly[(k + 1) % poly.length], n = tops[p[2]], y0 = level(c, p), y1 = level(c, q), l0 = n ? level(n, p) : 0, l1 = n ? level(n, q) : 0;
-      if (n && n.y > c.y + 1) over++;
-      if (p[2] === -2 || y0 + y1 <= l0 + l1) return;
-      const tall = (y0 + y1 - l0 - l1) / 2, face = [(p[0] + q[0]) / 2 - c.x, 0, (p[1] + q[1]) / 2 - c.z], foot = tall > 0.6 ? 0.3 : 0.65;
-      const a = put(p[0], Math.min(l0, y0), p[1], foot), b = put(q[0], Math.min(l1, y1), q[1], foot), e = put(q[0], y1, q[1], 1), f = put(p[0], y0, p[1], 1);
-      if (tall > 3) {
-        // The dark at the foot of a tall face stays at its foot.
-        const t = 1.7 / tall, mix = (u, v) => [u[0] + (v[0] - u[0]) * t, u[1] + (v[1] - u[1]) * t, u[2] + (v[2] - u[2]) * t, 0.8], g = mix(a, f), h = mix(b, e);
-        out.tri(a, b, h, face, c.tone); out.tri(a, h, g, face, c.tone); out.tri(g, h, e, face, c.tone); out.tri(g, e, f, face, c.tone);
-      } else { out.tri(a, b, e, face, c.tone); out.tri(a, e, f, face, c.tone); }
-    });
-    const lid = poly.map((p) => put(p[0], level(c, p), p[1], 1 - 0.6 * (over / poly.length)));
-    for (let k = 1; k < lid.length - 1; k++) out.tri(lid[0], lid[k], lid[k + 1], [0, 1, 0], c.tone);
+  runs.forEach((r, i) => {
+    // No run stands alone above both its neighbours, so none ends as a fin.
+    const top = Math.min(r.top, Math.max(runs[i - 1]?.top ?? 0, runs[i + 1]?.top ?? 0) + 0.02 * h), n = r.len > 3.4 * unit ? 3 : 2;
+    for (let k = 0; k <= n; k++) { const q = r.x + 0.1 + (k / n) * (r.len - 0.2); xs.push(q); tops.set(q, top + r.tip * (q - r.mid) + rng.range(-0.3, 0.3)); }
   });
-}
-/** Centres of columns packed edge to edge over w by d: a worn honeycomb, turned at random, so nearly every cell has five or six sides. */
-function comb(rng, w, d, gap) {
-  const pts = [], turn = rng() * 1.05, c = Math.cos(turn), s = Math.sin(turn), n = Math.ceil(Math.hypot(w, d) / gap / 1.7) + 1;
-  for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) {
-    const u = (i + (j & 1) * 0.5 + rng.range(-0.19, 0.19)) * gap, v = (j * 0.866 + rng.range(-0.17, 0.17)) * gap, x = u * c - v * s, z = u * s + v * c + d / 2;
-    if (Math.abs(x) < w / 2 && z > 0 && z < d) pts.push([x, z]);
+  const at = (x, t, back) => {
+    const H = whole(x), s = Math.abs(2 * x / w), y = t * H + dip * x * Math.sin(Math.PI * Math.min(1, t)) + (noise3(x * 0.3, t * 5, seed) - 0.5) * 1.5 * Math.sin(Math.PI * Math.min(1, t)), step = (tops.get(x) - H) * ease((t - 0.6) / 0.4);
+    // Buttresses stand out between gullies that narrow as they climb; the face is broken into slabs, each set at its own depth.
+    const gully = 1 - Math.abs(noise3(x * 0.1 + seed, y * 0.03, 7) - 0.5) * 2, rib = fbm3(x * 0.085, y * 0.05 + seed, 3, 2) - 0.5, slab = Math.floor(noise3(x * 0.42 + y * 0.12, y * 0.2, seed) * 5) / 5;
+    // Depth is read from the unbroken mass, so the two sides of a step stay in one face.
+    return [x, y + step, back + d * 0.22 * t ** 1.3 + 5 * gully ** 2 - 12 * rib + 2.6 * slabs * (slab - 0.4) + 1.6 * (noise3(x * 0.8, y * 0.5, seed) - 0.5) + d * 0.8 * s ** 5];
+  };
+  const rows = [xs.map((x) => at(x, -0.06, -1.5))];
+  let back = 0;
+  for (const [a, b, cut] of list) {
+    back += cut * 2.1;
+    rows.push(xs.map((x) => at(x, a + 0.012, back)), xs.map((x) => at(x, b - 0.02 - 0.07 * noise3(x * 0.5, a * 9, seed), back - 0.6)));
   }
-  return pts;
-}
-/** A loose column: six sides and its upper end, r thick and len long from `at` along D. */
-function prism(out, from, D, r, len, tone, put) {
-  const U = new THREE.Vector3(1, 0, 0).addScaledVector(D, -D.x).normalize(), W = new THREE.Vector3().crossVectors(D, U);
-  const at = (k, t) => { const p = from.clone().addScaledVector(D, t * len).addScaledVector(U, Math.cos(k * 1.0472) * r).addScaledVector(W, Math.sin(k * 1.0472) * r); return put(p.x, p.y, p.z, t ? 1 : 0.35); };
-  for (let k = 0; k < 6; k++) {
-    const o = new THREE.Vector3().addScaledVector(U, Math.cos((k + 0.5) * 1.0472)).addScaledVector(W, Math.sin((k + 0.5) * 1.0472)).toArray();
-    out.tri(at(k, 0), at(k + 1, 0), at(k + 1, 1), o, tone); out.tri(at(k, 0), at(k + 1, 1), at(k, 1), o, tone);
-    if (k > 0 && k < 5) out.tri(at(0, 1), at(k, 1), at(k + 1, 1), D.toArray(), tone);
-  }
-}
-
-/** One crag, w wide and d deep, its front at z = 0 facing -Z. `steps` are [depth 0..1, rise in metres]; `size` is the column width. */
-function crag(rng, { w, d, size, steps, broken, rough, ridge = false }) {
-  const pts = comb(rng, w, d, size), seed = rng() * 90, out = facets((n) => n.z < 0.72); // nobody ever stands behind a crag
-  // The whole mass cooled as one, so every column shares its lean and breaks square across it.
-  const lx = rng.range(-0.15, 0.15), lz = rng.range(0.05, 0.13);
-  const tops = pts.map(([x, z]) => {
-    const t = z / d + 0.34 * (noise3(x * 0.13, seed, 3) - 0.5) + 0.2 * (noise3(x * 0.4, seed, z * 0.3) - 0.5), scree = t < steps[0][0];
-    let y = z * 0.62 + rng.range(-0.5, 0.5);
-    for (const [at, rise] of steps) if (t > at) y += rise;
-    // Columns fail at their cross joints, in groups, so the tops step instead of wandering.
-    if (!scree) y -= Math.floor(noise3(x * 0.36, seed + 7, z * 0.36) * 4 * rough) * 0.95 + rng.range(0, 0.35) + (rng() < broken ? rng.range(1, 4.5) : 0);
-    // Shoulders fall away to both sides in the same kind of steps; a ridge runs on into the next one.
-    if (!ridge) y *= 0.16 + 0.84 * ease((w / 2 - Math.abs(x + 3 * (noise3(seed, z * 0.2, 1) - 0.5)) + 7 * (noise3(z * 0.3, seed, x * 0.25) - 0.5)) / (w * 0.4)) ** 0.8;
-    return { x, z, y: Math.max(0.2, y), a: rng.range(-0.07, 0.07) - lx, b: rng.range(-0.07, 0.07) - lz, tone: rng() };
-  });
-  stand(out, pts, tops, w, d, (x, y, z, open) => [x + y * lx, y, z + y * lz, open]);
-  return out.geometry();
+  // The crown tips away from the arena.
+  const top = rows[rows.length - 1];
+  rows.push(top.map(([x, y, z]) => [x, y - 0.3 - 0.9 * noise3(x * 0.2, seed, 9), z + d * 0.16]), top.map(([x, y, z]) => [x, y * 0.55, z + d * 0.7]));
+  // Only the lips of the ledges stay sharp; the faces between them are one rounded surface.
+  return skin(rows, 1.15);
 }
 
 /** Height of each sea stack from west to east: low on the bearing of the sun and of the lighthouse. */
-export const STACK_H = [11, 6.5, 13, 7.5, 3.6, 9, 4.2, 5.5, 14, 5, 10];
+export const STACK_H = [12, 6.5, 15, 7.5, 3.6, 9.5, 4.2, 5.5, 16, 5, 11];
 /** How far below the sea's mean level the stacks are rooted, so no trough bares a foot. */
 const SUNK = 2.6;
 
-/** One stack at x, z: a sheer mass of columns under a sloping crown, with a broken causeway round its foot. Returns its outline radius. */
-function stack(out, rng, x, seaY, z, h) {
-  const R = 2.5 + h * 0.17 + rng.range(0, 1.6), B = R * 1.5, seed = rng() * 90, pts = comb(rng, B * 2, B * 2, rng.range(1.05, 1.3));
-  const ox = rng.range(-0.3, 0.3) * R, oz = rng.range(-0.25, 0.1) * R, lx = rng.range(-0.15, 0.15), lz = rng.range(-0.1, 0.06), dip = rng.range(0.14, 0.34), to = rng() * 6.283;
-  const tops = pts.map(([px, pz]) => {
-    const a = Math.atan2(pz - B, px), edge = R * (0.8 + 0.45 * noise3(Math.cos(a) * 1.4 + seed, 2, Math.sin(a) * 1.4 + seed)), far = Math.hypot(px, pz - B) / edge;
-    if (far > 1) return { x: px, z: pz, y: 0, a: 0, b: 0, tone: 0 };
-    // Columns stand nearly full height right to the edge, so their long faces show. Round an axis set off to one side, a few broke halfway.
-    const t = Math.hypot(px - ox, pz - B - oz) / (edge * 1.12) + 0.26 * (noise3(px * 0.45, seed, pz * 0.45) - 0.5);
-    const crown = h * (0.9 - dip * (px * Math.cos(to) + (pz - B) * Math.sin(to)) / R + 0.26 * (noise3(px * 0.55, seed + 5, pz * 0.55) - 0.5));
-    const y = (t < 0.66 ? crown : t < 0.8 ? crown * (0.42 + 0.3 * noise3(px * 0.5, seed + 9, pz * 0.5)) : h * 0.07) + rng.range(-0.35, 0.35) - (rng() < 0.12 ? rng.range(0.5, 2) : 0);
-    return { x: px, z: pz, y: SUNK + Math.max(rng.range(-0.5, 0.7), y), a: rng.range(-0.09, 0.09) - lx, b: rng.range(-0.09, 0.09) - lz, tone: 2 + rng() };
+/** One sea stack about the origin: undercut at the tide line, leaning, its head sheared off on a slant. Returns [geometry, radius]. */
+function stack(rng, h) {
+  const R = 2.3 + h * 0.2 + rng.range(0, 1.4), seed = rng() * 90, N = h > 8 ? 24 : 16, list = beds(rng, h > 8 ? 4 : 2), lean = [rng.range(-0.16, 0.16), rng.range(-0.1, 0.05)];
+  const to = rng() * 6.283, shear = rng.range(0.18, 0.42), long = rng.range(0.6, 0.85), cleft = h > 8 ? rng.range(0.1, 0.34) : 0, turn = rng() * 3.14;
+  const ring = (t, k) => Array.from({ length: N + 1 }, (_, i) => {
+    const a = ((i % N) / N) * 6.283, c = Math.cos(a), s = Math.sin(a), broken = Math.floor(noise3(c * 1.9 + seed, 5, s * 1.9) * 4) / 4;
+    const H = SUNK + h * (1 - shear * (0.5 + 0.5 * Math.cos(a - to)) - 0.3 * broken - cleft * Math.exp(-((Math.sin(a - to) / 0.3) ** 2))), y = t * H;
+    const foot = 1 - 0.11 * Math.exp(-(((y - SUNK - 0.5) / 1.1) ** 2)), r = R * k * foot * (0.6 + 0.66 * fbm3(c * 1.3 + seed, y * 0.1, s * 1.3, 2) + 0.16 * Math.floor(noise3(c * 2.6, y * 0.3 + seed, s * 2.6) * 4) / 4) * (1.3 - 0.52 * t ** 0.6) * (1 - 0.3 * Math.max(0, 1 - 3 * Math.abs(noise3(c * 2.4, y * 0.05 + seed, s * 2.4) - 0.5)));
+    const px = c * r, pz = s * r * long;
+    return [px * Math.cos(turn) - pz * Math.sin(turn) + y * lean[0], y - SUNK + 0.9 * (noise3(c * 2 + seed, t * 4, s * 2) - 0.5) * (t > 0.05 && t < 1 ? 1 : 0), px * Math.sin(turn) + pz * Math.cos(turn) + y * lean[1]];
   });
-  const put = (px, y, pz, open) => [x + px + y * lx, seaY - SUNK + y, z + pz - B + y * lz, open];
-  stand(out, pts, tops, B * 2, B * 2, put);
-  // Drums that broke off lie in the surf.
-  for (let n = 0; n < 5; n++) {
-    const a = rng.range(0.1, 3), tip = rng.range(1.15, 1.45), turn = rng() * 6.283, q = R * rng.range(1, 1.45);
-    prism(out, new THREE.Vector3(Math.cos(a) * q, SUNK - 0.35, B + Math.sin(a) * q), new THREE.Vector3(Math.cos(turn) * Math.sin(tip), Math.cos(tip), Math.sin(turn) * Math.sin(tip)), rng.range(0.45, 0.65), rng.range(1.4, 2.8), 2 + rng(), put);
-  }
-  return R;
+  const rows = [ring(0, 1.25)];
+  let k = 1.12;
+  for (const [a, b, cut] of list) { k *= 1 - 0.17 * cut; rows.push(ring(Math.max(0.04, a + 0.015), k * 1.1), ring(b - 0.02, k * 1.05)); }
+  const head = ring(1, k * 0.72), mid = head.slice(0, N).reduce((m, p) => m.map((v, k) => v + p[k] / N), [0, 0, 0]);
+  rows.push(head.map((p, i) => [p[0], p[1] + 1.1 * (noise3((i % N) * 0.9, seed, 2) - 0.35), p[2]]), head.map(() => [mid[0], mid[1] + 0.3, mid[2]]));
+  return [skin(rows), R];
 }
 
 const KINDS = [
-  // Colonnade, massive blocks, stepped buttress, collapsed bay.
-  { w: 30, d: 15, size: 2.15, broken: 0.12, rough: 0.7, steps: [[0.2, 11], [0.4, 9], [0.68, 6]] },
-  { w: 27, d: 14, size: 2.75, broken: 0.2, rough: 1.1, steps: [[0.16, 8], [0.34, 6], [0.5, 7], [0.76, 7]] },
-  { w: 22, d: 16, size: 2.25, broken: 0.16, rough: 1, steps: [[0.12, 9], [0.27, 7], [0.46, 8], [0.66, 7]] },
-  { w: 30, d: 16, size: 2.45, broken: 0.3, rough: 1.3, steps: [[0.36, 8], [0.56, 7], [0.78, 5]] },
+  { w: 36, h: 30, d: 17, cols: 32, layers: 5, notch: 0 }, { w: 31, h: 34, d: 15, cols: 28, layers: 5, notch: 0.45 },
+  { w: 40, h: 25, d: 19, cols: 34, layers: 4, notch: 0.3 }, { w: 29, h: 38, d: 15, cols: 27, layers: 6, notch: 0.15 },
 ];
 
-/** The ridge that joins the crags low down. */
-const RIDGES = [
-  { w: 34, d: 11, size: 2.8, broken: 0.25, rough: 1.7, ridge: true, steps: [[0.05, 8], [0.24, 6], [0.5, 4]] },
-  { w: 34, d: 11, size: 3.1, broken: 0.2, rough: 2, ridge: true, steps: [[0.05, 7], [0.2, 5], [0.6, 7]] },
-];
+/** Tiling relief of fractured rock, 512 texels across: normal in r and g, how open the spot is in b. */
+function relief() {
+  const S = 512, H = new Float32Array(S * S), wrap = (v, p) => ((v % p) + p) % p, roll = (i, j, k) => noise3(i * 7 + k * 31, j * 7 + k * 17, k * 3);
+  /** Value noise that repeats after p by q cells. */
+  const wave = (x, y, p, q, k) => {
+    const i = Math.floor(x * p), j = Math.floor(y * q), u = ease(x * p - i), v = ease(y * q - j), w = (a, b) => roll(wrap(a, p), wrap(b, q), k);
+    return (w(i, j) * (1 - u) + w(i + 1, j) * u) * (1 - v) + (w(i, j + 1) * (1 - u) + w(i + 1, j + 1) * u) * v;
+  };
+  /** Split faces: every cell of a scattered pattern is a plane with a tilt and a depth of its own. */
+  const cells = (p, q, k) => {
+    const list = Array.from({ length: p * q }, (_, n) => { const i = n % p, j = (n - i) / p; return [i + roll(i, j, k), j + roll(i, j, k + 1), roll(i, j, k + 2), roll(i, j, k + 3) - 0.5, roll(i, j, k + 4) - 0.5]; });
+    return (x, y) => {
+      const u = x * p, v = y * q, i = Math.floor(u), j = Math.floor(v); let near = 9, out = 0;
+      for (let b = -1; b < 2; b++) for (let a = -1; a < 2; a++) {
+        const c = list[wrap(j + b, q) * p + wrap(i + a, p)], dx = u - c[0] - Math.floor((i + a) / p) * p, dy = v - c[1] - Math.floor((j + b) / q) * q, d = dx * dx + dy * dy;
+        if (d < near) { near = d; out = c[2] + c[3] * dx * 1.5 + c[4] * dy * 1.5; }
+      }
+      return out;
+    };
+  };
+  const slabs = cells(9, 4, 1), chips = cells(15, 11, 7), flakes = cells(34, 30, 13);
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+    const x = i / S, y = j / S, u = x + 0.05 * (wave(x, y, 7, 7, 20) - 0.5) + 0.02 * (wave(x, y, 23, 23, 21) - 0.5), v = y + 0.05 * (wave(x, y, 7, 7, 22) - 0.5) + 0.02 * (wave(x, y, 23, 23, 23) - 0.5);
+    const layer = (k, q) => { const b = (v + 1) * k, n = Math.floor(b); return roll(wrap(n, k), 5, q) * ease((b - n) / 0.25) * ease((n + 1 - b) / 0.08); };
+    // Cracks wander down across the beds, open for a stretch and close again.
+    const crack = (p, q, k, wide) => Math.max(0, 1 - Math.abs(wave(u, v, p, q, k) - 0.5) / wide) * ease(wave(x, y, 6, 5, k + 1) * 2.4 - 0.9);
+    H[j * S + i] = 0.5 * slabs(u, v) + 0.24 * chips(u, v) + 0.1 * flakes(u, v) + 0.95 * layer(7, 30) + 0.34 * layer(19, 31) - 0.75 * crack(9, 2, 40, 0.035) - 0.4 * crack(17, 5, 44, 0.05) + 1.1 * wave(x, y, 5, 4, 24) + 0.6 * wave(x, y, 19, 15, 27) + 0.3 * wave(x, y, 60, 60, 25) + 0.13 * wave(x, y, 150, 150, 26);
+  }
+  const h = (i, j) => H[wrap(j, S) * S + wrap(i, S)];
+  const data = new Uint8Array(S * S * 4);
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+    const gx = (h(i + 1, j) - h(i - 1, j)) * 3.4, gy = (h(i, j + 1) - h(i, j - 1)) * 3.4, l = Math.hypot(gx, gy, 1), o = (j * S + i) * 4;
+    const round = (h(i - 7, j) + h(i + 7, j) + h(i, j - 7) + h(i, j + 7)) / 4;
+    data[o] = 127.5 - (gx / l) * 127; data[o + 1] = 127.5 - (gy / l) * 127; data[o + 2] = Math.min(255, Math.max(0, 175 + (h(i, j) - round) * 150)); data[o + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, S, S);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 4; t.generateMipmaps = true; t.needsUpdate = true;
+  return t;
+}
 
 export function createCliffs(ctx, group, { uniforms, haze, seaY, scan }) {
-  const rng = ctx.rng.fork(31), extra = ctx.rng.fork(32), flat = (...c) => { const t = new THREE.DataTexture(new Uint8Array(c), 1, 1); t.needsUpdate = true; return t; };
-  const maps = scan || { diff: flat(90, 90, 90, 255), nor_gl: flat(128, 128, 255, 255), arm: flat(255, 160, 0, 255) };
+  const rng = ctx.rng.fork(31), flat = (...c) => { const t = new THREE.DataTexture(new Uint8Array(c), 1, 1); t.needsUpdate = true; return t; };
+  const maps = scan || { diff: flat(90, 90, 90, 255), nor_gl: flat(128, 128, 255, 255) };
   const material = new THREE.ShaderMaterial({
-    uniforms: { ...uniforms, rockD: { value: maps.diff }, rockN: { value: maps.nor_gl }, rockA: { value: maps.arm } },
+    uniforms: { ...uniforms, rockD: { value: maps.diff }, rockN: { value: maps.nor_gl }, relief: { value: relief() } },
     vertexShader: /* glsl */`
-    attribute vec2 shade; varying vec3 vP, vN; varying vec2 vS;
-    void main() { vP = (modelMatrix * vec4(position, 1.0)).xyz; vN = mat3(modelMatrix) * normal; vS = shade; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
+    varying vec3 vP, vN;
+    void main() { vP = (modelMatrix * vec4(position, 1.0)).xyz; vN = mat3(modelMatrix) * normal; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
     fragmentShader: /* glsl */`
-    varying vec3 vP, vN; varying vec2 vS; uniform sampler2D rockD, rockN, rockA; uniform float t; ${NOISE} ${haze}
-    /** Fine cross cracks between the joints, each running part of the way across. Never thinner than a pixel, so they cannot shimmer. */
-    float fracture(vec2 uv, float id) {
-      float y = uv.y * 2.3 + id * 17.0 + (wf(uv * vec2(0.9, 0.5) + id * 31.0) - 0.5) * 0.7, gap = abs(fract(y) - 0.5) / 2.3, w = max(0.02, fwidth(uv.y));
-      return (1.0 - smoothstep(0.3 * w, 1.5 * w, gap)) * smoothstep(0.48, 0.6, wf(vec2(uv.x * 0.7, floor(y) * 3.7) + id * 13.0)) * 0.02 / w;
-    }
+    varying vec3 vP, vN; uniform sampler2D rockD, rockN, relief; uniform float t; ${NOISE} ${haze}
     void main() {
       vec3 V = vP - cameraPosition, N = normalize(vN), G = N; float d = length(V); V /= d;
-      // The scan lies flat on each face: along it and up it on the walls, from above on the ledges. Every face gets its own piece.
-      bool ledge = N.y > 0.72; float whole = step(1.5, vS.y), tone = fract(vS.y);
-      vec3 T = ledge ? normalize(vec3(N.y, -N.x, 0.0)) : normalize(vec3(N.z, 0.0, -N.x)), B = cross(N, T);
-      vec2 uv = vec2(dot(vP, T), ledge ? dot(vP, B) : vP.y), at = ledge ? vec2(0.0) : vec2(tone * 7.3, tone * 3.1 + floor(N.x * 3.0) * 0.37);
-      // Cross joints cut each column into drums at heights of its own; every drum is a slightly different stone.
-      float len = 1.3 + 1.9 * fract(tone * 7.0), drum = (vP.y + 0.14 * uv.x + 0.25 * wn(uv * vec2(1.1, 0.3) + tone * 40.0)) / len + tone * 9.0, piece = ledge || whole > 0.5 ? 0.5 : wh(vec2(floor(drum), floor(tone * 530.0)));
-      float gape = (0.035 + 0.06 * fract(piece * 17.0)) * step(0.4, piece), off = (fract(drum) - 0.5) * len, seam = 0.5 * len - abs(off), blur = max(0.02, d * 0.0011);
-      float joint = ledge || whole > 0.5 ? 0.0 : (1.0 - smoothstep(gape - blur, gape + blur, seam)) * min(1.0, gape / blur), brow = ledge || whole > 0.5 || off < 0.0 ? 0.0 : smoothstep(0.34, 0.1, seam) * (1.0 - joint);
-      at += piece * vec2(3.7, 5.3);
-      vec2 wide = uv / 8.5 + at, near = uv / 2.4 + at * 2.3;
-      vec3 a = texture2D(rockD, wide).rgb / max(textureLod(rockD, vec2(0.5), 10.0).rgb, 0.002), b = texture2D(rockD, near).rgb / max(textureLod(rockD, vec2(0.5), 10.0).rgb, 0.002);
-      vec3 armA = texture2D(rockA, wide).rgb, armB = texture2D(rockA, near).rgb;
-      vec2 bump = (texture2D(rockN, wide).xy * 2.0 - 1.0) * 1.3 + (texture2D(rockN, near).xy * 2.0 - 1.0) * 0.8;
-      N = normalize(N + T * bump.x + B * bump.y);
-      // The scan's pale veins would draw a net at this distance, so they count as open cracks instead.
-      vec2 lum = vec2(dot(a, vec3(0.333)), dot(b, vec3(0.333)));
-      lum = mix(lum, vec2(0.55), smoothstep(1.35, 2.2, lum));
-      float open = vS.x * mix(1.0, armA.r * armB.r, 0.8), broad = wf(vec2(vP.x + vP.z, vP.y * 1.7) * 0.045);
-      vec3 rock = vec3(0.026, 0.0285, 0.031) * (mix(0.76 + 0.24 * tone, 0.55 + 0.66 * tone, whole) + 0.16 * piece) * (0.45 + 0.55 * lum.x) * (0.4 + 0.6 * lum.y) * (0.55 + 0.9 * broad);
-      float fine = fracture(uv, piece);
-      rock *= (1.0 - 0.7 * joint) * (1.0 + 0.45 * brow) * (ledge ? 1.0 : 1.0 - 0.55 * fine);
-      // Lichen on the ledges is the only colour in it.
-      if (ledge) rock *= mix(vec3(1.0), vec3(1.25, 1.2, 0.85), smoothstep(0.5, 0.7, wf(vP.xz * 0.6)));
+      float ledge = smoothstep(0.55, 0.8, N.y);
+      // Beds tilt the same way all round the caldera.
+      vec3 T = normalize(vec3(N.z, 0.0, -N.x) + vec3(1e-4, 0.0, 0.0)), B = normalize(cross(N, T));
+      float along = abs(N.x) > abs(N.z) ? vP.z : vP.x, tilt = 0.11 * (vP.x - 0.6 * vP.z);
+      vec2 side = vec2(along, vP.y + tilt), uv = mix(side, vP.xz, step(0.5, ledge));
+      // The second reading is turned, so the two never line up into a pattern.
+      vec2 turned = vec2(uv.x * 0.97 - uv.y * 0.24, uv.x * 0.24 + uv.y * 0.97) / 9.0;
+      vec3 big = texture2D(relief, uv / 24.0 + 0.37).xyz, mid = texture2D(relief, turned).xyz;
+      // A third, far larger one bends the broad faces themselves.
+      vec2 broadly = texture2D(relief, side / 71.0 + 0.13).xy * 2.0 - 1.0;
+      mid.xy = vec2(0.5) + mat2(0.97, -0.24, 0.24, 0.97) * (mid.xy - 0.5);
+      vec2 fine = texture2D(rockN, uv / 3.1).xy * 2.0 - 1.0;
+      vec2 bump = broadly * 0.8 * (1.0 - ledge) + (big.xy * 2.0 - 1.0) * 1.05 + (mid.xy * 2.0 - 1.0) * 0.55 * (1.0 - 0.4 * ledge) + fine * 0.45 / (1.0 + d * 0.012);
+      N = normalize(N + T * bump.x * sign(dot(T, abs(G.x) > abs(G.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0))) + vec3(0.0, 1.0, 0.0) * bump.y * (1.0 - ledge) + B * bump.y * ledge);
+      float open = smoothstep(0.15, 0.8, big.z) * smoothstep(0.1, 0.75, mid.z), broad = wf(vec2(vP.x + vP.z, vP.y * 1.7) * 0.045);
+      float lum = dot(texture2D(rockD, uv / 4.3).rgb, vec3(0.333)) / max(dot(textureLod(rockD, vec2(0.5), 10.0).rgb, vec3(0.333)), 0.002);
+      // Beds of ash-pale, iron-brown and near black stone, drawn out and smudged, never ruled lines.
+      float bed = 0.55 * wf(vec2(along * 0.05, side.y * 0.2)) + 0.45 * wf(uv * vec2(0.16, 0.34) + 5.0);
+      vec3 rock = mix(vec3(0.017, 0.02, 0.023), mix(vec3(0.036, 0.037, 0.037), vec3(0.04, 0.031, 0.025), wf(uv * 0.07 + 21.0)), smoothstep(0.34, 0.66, bed));
+      rock *= (0.5 + 0.5 * min(lum, 1.7)) * (0.55 + 0.9 * broad) * (0.35 + 0.65 * open);
+      // Strata run on across every face: each bed has its tone, and the seam under it opens and closes.
+      float q = side.y * 0.42 + 2.2 * wf(vec2(along * 0.045, side.y * 0.06)), part = fract(q), tone = mix(wh(vec2(floor(q), 3.0)), wh(vec2(floor(q) + 1.0, 3.0)), smoothstep(0.86, 1.0, part));
+      rock *= 0.68 + 0.64 * tone;
+      rock *= 1.0 - 0.6 * smoothstep(0.16, 0.02, abs(part - 0.93)) * smoothstep(0.38, 0.6, wf(vec2(along * 0.16, floor(q) * 3.7))) * (1.0 - ledge);
+      rock *= mix(vec3(1.0), vec3(1.3, 1.24, 0.95), ledge * smoothstep(0.4, 0.7, wf(vP.xz * 0.5)));
       // Water runs down from the ledges: darker, and it catches the sky.
-      float run = ledge ? 0.25 : smoothstep(0.56, 0.74, wf(vec2(dot(vP, normalize(vec3(G.z, 0.0, -G.x))) * 0.28, vP.y * 0.05 + tone)));
-      rock *= mix(vec3(1.0), vec3(0.45, 0.47, 0.5), 0.6 * run);
-      // Black and weed-green where the sea reaches.
-      float above = vP.y - ${seaY.toFixed(1)}, tide = 1.0 - smoothstep(0.9, 3.4, above + 1.6 * wf(vP.xz * 0.5) - 0.8);
-      rock *= mix(vec3(1.0), vec3(0.4, 0.52, 0.4), tide);
+      float run = (1.0 - ledge) * smoothstep(0.55, 0.74, wf(vec2(along * 0.3, vP.y * 0.045)));
+      rock *= mix(vec3(1.0), vec3(0.5, 0.52, 0.55), 0.6 * run);
+      // Tide line: black and soaked up to the reach of the waves, a weed-green band, then a pale rim of salt.
+      float above = vP.y - ${seaY.toFixed(1)} - 1.3 * (wf(vec2(along * 0.35, 2.0)) - 0.5), wet = 1.0 - smoothstep(1.7, 2.5, above), salt = smoothstep(2.3, 2.7, above) * smoothstep(3.7, 2.8, above);
+      rock = mix(rock * (1.0 + 0.9 * salt * smoothstep(0.35, 0.6, wf(uv * 1.3))), rock * vec3(0.3, 0.37, 0.3), wet);
+      rock = mix(rock, vec3(0.011, 0.019, 0.009), 0.7 * wet * smoothstep(0.7, 1.5, above) * smoothstep(0.35, 0.6, wf(uv * vec2(0.9, 2.0))));
+      // Scree: pale broken stone banked against the foot of the cliffs in cones, lit from above like any loose slope.
+      float bank = vP.y - ${seaY.toFixed(1)} - 3.0 - 9.0 * abs(wn(vec2(along * 0.13, 7.0)) * 2.0 - 1.0) - 1.6 * wf(uv * 0.8), land = smoothstep(-0.95, -0.8, vP.z / max(abs(vP.x), 1.0)), scree = smoothstep(0.8, -0.8, bank) * land * (1.0 - wet);
+      rock = mix(rock, vec3(0.034, 0.033, 0.031) * (0.35 + 1.1 * smoothstep(0.3, 0.7, wn(uv * 2.3))) * (0.5 + 0.5 * min(lum, 1.7)), 0.85 * scree);
+      N = normalize(mix(N, vec3(G.x, 0.9, G.z) + 0.5 * vec3(fine.x, 0.0, fine.y), 0.6 * scree));
       vec3 sunSide = normalize(vec3(sunDir.x, 0.0, sunDir.z));
-      float up = 0.5 + 0.5 * N.y, side = 0.5 + 0.5 * dot(N, sunSide), lit = max(dot(N, sunDir), 0.0) * smoothstep(-0.05, 0.2, dot(G, sunDir));
-      vec3 c = rock * (vec3(0.84, 0.97, 1.1) * (0.2 + 0.95 * up * up + 0.35 * side * side + 0.5 * (1.0 - side) * (1.0 - side)) * open + hazeWarm * lit * 3.2 * mix(open, 1.0, 0.3));
-      float gloss = mix(0.03, 0.14, run) * (1.0 - 0.6 * armB.g);
-      c += gloss * open * (hazeCool * pow(1.0 - max(dot(N, -V), 0.0), 4.0) + hazeWarm * pow(max(dot(N, normalize(sunDir - V)), 0.0), 24.0));
+      float up = 0.5 + 0.5 * N.y, facing = 0.5 + 0.5 * dot(N, sunSide), lit = max(dot(N, sunDir), 0.0) * smoothstep(-0.1, 0.25, dot(G, sunDir));
+      vec3 c = rock * (vec3(0.84, 0.97, 1.1) * (0.1 + 1.35 * up * up * up + 0.6 * facing * facing * facing + 0.2 * (1.0 - facing)) * (0.3 + 0.7 * open) + hazeWarm * lit * 3.4);
+      float gloss = 0.03 + 0.1 * run + 0.3 * wet;
+      c += gloss * open * (hazeCool * pow(1.0 - max(dot(N, -V), 0.0), 4.0) + hazeWarm * pow(max(dot(N, normalize(sunDir - V)), 0.0), 28.0));
       // Broken water clings to the lowest metre in lace, never in a sheet.
-      if (above < 2.5) {
-        float wash = wf(vec2(vP.x + vP.z * 0.6, vP.y * 1.3 + t * 0.35) * 1.5);
-        c = mix(c, vec3(0.2, 0.25, 0.25) * (0.4 + 0.9 * wash), smoothstep(0.52, 0.86, wash + 0.36 - 0.42 * above) * 0.7);
+      if (above < 2.2) {
+        float wash = wf(vec2(along, vP.y * 1.3 + t * 0.35) * 1.5);
+        c = mix(c, vec3(0.2, 0.25, 0.25) * (0.4 + 0.9 * wash), smoothstep(0.52, 0.86, wash + 0.34 - 0.42 * above) * 0.7);
       }
       // Mist lies at the foot and thins with height.
       float mist = 1.0 - exp(-max(d - 38.0, 0.0) * 0.011 * exp(-max(vP.y - ${seaY.toFixed(1)}, 0.0) * 0.062) * (0.6 + 0.8 * wn(vP.xz * 0.03 + t * 0.02)));
@@ -220,56 +206,40 @@ export function createCliffs(ctx, group, { uniforms, haze, seaY, scan }) {
   });
   material.userData.cwPrepass = true;
 
-  const crags = KINDS.map((k) => crag(rng, k)), far = KINDS.map((k) => crag(rng, { ...k, size: k.size * 0.74 })), ridges = RIDGES.map((k) => crag(extra, k)), sweep = Math.PI * 2 - 1.84, from = -Math.PI / 2 + 0.92;
-  function place(g, a, r, y, size, tall, turn, tilt) {
-    const m = new THREE.Mesh(g, material);
-    m.name = 'cliff'; m.matrixAutoUpdate = false;
-    // Local +Z runs away from the arena.
-    m.matrix.copy(M(Math.cos(a) * r, y, Math.sin(a) * r, Math.PI / 2 - a + turn, tilt(), tilt(), size, size * tall, size));
-    group.add(m);
+  const near = KINDS.map((k) => headland(rng, k)), far = KINDS.map((k) => headland(rng, { ...k, cols: 20, layers: 3, slabs: 0.45 })), sweep = Math.PI * 2 - 1.84, from = -Math.PI / 2 + 0.92;
+  function add(g, m, name = 'cliff') {
+    const mesh = new THREE.Mesh(g, material);
+    mesh.name = name; mesh.matrixAutoUpdate = false;
+    if (m) mesh.matrix.copy(m);
+    group.add(mesh);
   }
-  /** 3 to 8 degrees either way; the foot is sunk far enough to stay buried. */
-  const tilted = () => extra.pick([-1, 1]) * extra.range(0.052, 0.14) * 0.75, level = () => 0;
-  // Two rings. The far one is the same rock, larger, and shows between and above the crags of the near one.
-  for (const [set, r0, count, size, off] of [[crags, 62, 17, 1.05, 0], [far, 90, 16, 1.8, 2]]) {
+  // Two rings. The far one is larger and shows between and above the headlands of the near one. Both rise behind the foundry and wall it in.
+  for (const [set, r0, count, size, off] of [[near, 60, 13, 1, 0], [far, 92, 10, 1.75, 2]]) {
     for (let i = 0; i < count; i++) {
-      const t = (i + 0.5) / count, end = ease(Math.min(t, 1 - t) / 0.2), a = from + t * sweep + rng.range(-0.02, 0.02);
-      place(set[(i * 3 + off + (i >> 2)) % 4], a, r0 + rng.range(-3, 5), seaY - 2.5, size * rng.range(0.88, 1.15), (0.4 + 0.6 * end) * rng.range(0.74, 1.12), rng.range(-0.3, 0.3), tilted);
+      const t = (i + 0.5) / count, end = ease(Math.min(t, 1 - t) / 0.2), a = from + t * sweep + rng.range(-0.03, 0.03), r = r0 + rng.range(-2, 6), k = size * rng.range(0.92, 1.16);
+      // Local +Z runs away from the arena; a mirrored copy reads as another rock.
+      add(set[(i * 3 + off + (i >> 2)) % 4], M(Math.cos(a) * r, seaY - 1.5, Math.sin(a) * r, Math.PI / 2 - a + rng.range(-0.28, 0.28)).scale(new THREE.Vector3(k, k * (0.45 + 0.55 * end) * rng.range(0.78, 1.08) * (1 + 0.3 * Math.max(0, Math.sin(a))), k)));
     }
   }
-  for (let i = 0; i < 15; i++) {
-    const t = (i + 0.5) / 15, end = ease(Math.min(t, 1 - t) / 0.16);
-    place(ridges[i % 2], from + t * sweep, 79 + extra.range(-2, 2), seaY - 1, 1, (0.3 + 0.7 * end) * extra.range(0.9, 1.12), extra.range(-0.08, 0.08), level);
-  }
-  // Scree from the foot of the crags to the back of the foundry walls.
-  const apron = facets(), N = 110, R = [50, 55, 60, 66, 73], lie = (a, k) => {
+  // Scree from the foot of the headlands to the back of the foundry walls, with fallen blocks in drifts.
+  const N = 64, R = [50, 57, 65, 75], lie = (a, k) => {
     const x = Math.cos(a) * R[k], z = Math.sin(a) * R[k];
-    return [x, seaY - 0.5 + k * 1.5 + 2.6 * (noise3(x * 0.14, k, z * 0.14) - 0.3) * (k ? 1 : 0), z, 0.75];
-  }, at = (i, k) => lie(from - 0.1 + (i / N) * (sweep + 0.2), k);
-  for (let i = 0; i < N; i++) for (let k = 0; k < 4; k++) {
-    const tone = noise3(i * 0.7, k, 3);
-    apron.tri(at(i, k), at(i + 1, k), at(i + 1, k + 1), [0, 1, 0], tone); apron.tri(at(i, k), at(i + 1, k + 1), at(i, k + 1), [0, 1, 0], tone);
+    return [x, seaY - 0.5 + k * 2.2 + 3 * (noise3(x * 0.14, k, z * 0.14) - 0.3) * (k ? 1 : 0), z];
+  };
+  const parts = [{ g: skin(R.map((_, k) => Array.from({ length: N + 1 }, (__, i) => lie(from - 0.1 + (i / N) * (sweep + 0.2), k))), 1) }];
+  for (let i = 0; i < 46; i++) {
+    const a = from + rng() * sweep, k = rng.int(0, 2), p = lie(a, k), size = rng.range(0.9, 2.6);
+    if (noise3(a * 7, 2, k) > 0.42) parts.push({ g: rock(rng, size, 0, 0.8), m: M(p[0], p[1] + size * 0.2, p[2], rng() * 6.283, rng.range(-0.4, 0.4)) });
   }
-  // Fallen drums lie on it, in drifts below the crags.
-  const loose = new THREE.Vector3(), axis = new THREE.Vector3();
-  for (let i = 0; i < 120; i++) {
-    const a = from + extra() * sweep, k = extra.int(0, 2), t = extra(), p = lie(a, k), q = lie(a, k + 1), yaw = extra() * 6.283, tip = extra.range(1.2, 1.5), r = extra.range(0.6, 1.1);
-    if (noise3(a * 7, 2, k) < 0.42) continue;
-    loose.set(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t + r * 0.35, p[2] + (q[2] - p[2]) * t);
-    prism(apron, loose, axis.set(Math.cos(yaw) * Math.sin(tip), Math.cos(tip), Math.sin(yaw) * Math.sin(tip)), r, extra.range(1.3, 3.2), extra(), (x, y, z, open) => [x, y, z, open]);
-  }
-  const ground = new THREE.Mesh(apron.geometry(), material);
-  ground.name = 'cliff'; ground.matrixAutoUpdate = false;
-  group.add(ground);
+  add(merge(parts));
 
-  // Sea stacks, built in place: a face is kept if any corner of the arena can see it.
-  const eyes = [[-34, 26], [34, 26], [-34, -24], [34, -24]], rough = ctx.rng.fork(33);
-  const rocks = facets((n, p) => n.y > 0.5 || eyes.some(([x, z]) => n.x * (x - p[0]) + n.z * (z - p[2]) > 0));
+  // Sea stacks in one mesh, with the blocks they shed lying in the surf.
+  const place = ctx.rng.fork(33), rocks = [];
   STACK_H.forEach((h, i) => {
-    const x = -50 + i * 10 + rough.range(-3.5, 3.5), z = -52 - rough.range(0, 30);
-    uniforms.stacks.value[i].set(x, z, stack(rocks, rough, x, seaY, z, h));
+    const x = -50 + i * 10 + place.range(-3.5, 3.5), z = -52 - place.range(0, 30), [g, r] = stack(place, h);
+    rocks.push({ g, m: M(x, seaY, z) });
+    for (let n = 0; n < 3; n++) { const a = place.range(0.2, 2.9), q = r * place.range(1.1, 1.6), size = place.range(0.8, 1.9); rocks.push({ g: rock(place, size, 0, 0.8), m: M(x + Math.cos(a) * q, seaY - 0.1, z + Math.sin(a) * q, place() * 6.283, place.range(-0.5, 0.5)) }); }
+    uniforms.stacks.value[i].set(x, z, r);
   });
-  const stacks = new THREE.Mesh(rocks.geometry(), material);
-  stacks.name = 'stacks'; stacks.matrixAutoUpdate = false;
-  group.add(stacks);
+  add(merge(rocks), null, 'stacks');
 }

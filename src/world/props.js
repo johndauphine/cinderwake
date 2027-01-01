@@ -3,8 +3,8 @@
  * Local frame: base centre at the origin, length along X, depth along Z.
  */
 import * as THREE from 'three';
-import { bendPath, cBeam, chamferBox, crease, drum, extrude, lathe, noise3, splitShell, subdivide, tube } from './geo.js';
-import { M, along } from './kit.js';
+import { bendPath, cBeam, chamferBox, crease, drum, extrude, hexBolt, lathe, noise3, sheetGrid, splitShell, subdivide, tube } from './geo.js';
+import { M, along, facing } from './kit.js';
 import { IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, v3 } from './fittings.js';
 import { ruinSteps } from './layout.js';
 import { BLOWER, blowerScroll, ropeFill, tankKeel } from './solids.js';
@@ -62,6 +62,42 @@ export function createProps(kit, f) {
       kit.add(mat, make(), M(Math.cos(a) * l * 0.5 * q, k * 0.34, Math.sin(a) * d * 0.5 * q, rng() * 6, rng() * 0.5, 0, k), { tint, vary: 0.35, shadow: k > 0.15 });
     }
   };
+  /**
+   * Horn plate of a tram, facing +Z: two lapped plates of the frame's iron, riveted along the lap and bolted at the edges.
+   * Rust runs down from every head, soot has gathered over the buffer beam, and the load has scraped the top edge bare.
+   */
+  function horn(seed) {
+    const wide = (y) => 0.26 - (y - 0.4) * 0.2414, outline = (y0, y1) => [[-wide(y0), y0], [wide(y0), y0], [wide(y1), y1], [-wide(y1), y1]];
+    const lot = (i) => { const q = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453; return q - Math.floor(q); };
+    const LAP = 0.74, TOP = 0.98, heads = [[-0.095, 0.9], [0.095, 0.9], [-0.115, 0.69], [0, 0.69], [0.115, 0.69], [-0.195, 0.53], [0.195, 0.53]];
+    const inverse = kit.top.clone().invert(), at = v3();
+    const wash = (p, rgb) => {
+      at.copy(p).applyMatrix4(inverse);
+      let rust = Math.max(0, 1 - Math.abs(at.y - LAP + 0.012) / 0.03) * 0.5;
+      heads.forEach(([x, y], i) => {
+        const fall = y + 0.012 - at.y, len = 0.14 + 0.2 * lot(i);
+        if (fall > 0 && fall < len) rust = Math.max(rust, (1 - fall / len) * Math.max(0, 1 - Math.abs(at.x - x) / 0.03));
+      });
+      const k = 0.9 - 0.6 * Math.max(0, 1 - (at.y - 0.44) / (0.12 + 0.1 * noise3(at.x * 9 + seed, 1, 2)));
+      for (let c = 0; c < 3; c++) rgb[c] = rgb[c] * k * (1 - rust) + rust * [1, 0.5, 0.24][c];
+    };
+    const look = { wash, grime: 0.5, streak: 0.3 }, skin = { ...look, vary: 0, shadow: false, still: true };
+    kit.add('blackIron', extrude(outline(0.4, TOP), 0.05), null, look);
+    kit.add('blackIron', extrude(outline(0.4, LAP), 0.07), null, { ...look, shadow: false, still: true });
+    // The weathering needs a vertex under each run; columns past the sloping edge fold up on it.
+    const face = (rows, cols, z) => {
+      const g = sheetGrid(cols, rows), q = g.attributes.position;
+      for (let i = 0; i < q.count; i++) q.setX(i, Math.max(-wide(q.getY(i)), Math.min(wide(q.getY(i)), q.getX(i))));
+      kit.add('blackIron', crease(g, 0.5), M(0, 0, z), skin);
+    };
+    face([0.44, 0.5, 0.56, 0.65, 0.71, LAP], [-0.26, -0.219, -0.195, -0.171, -0.139, -0.115, -0.091, -0.024, 0, 0.024, 0.091, 0.115, 0.139, 0.171, 0.195, 0.219, 0.26], 0.0365);
+    face([LAP, 0.8, 0.915, TOP], [-0.18, -0.119, -0.095, -0.071, 0.071, 0.095, 0.119, 0.18], 0.0265);
+    const bare = sheetGrid([-0.118, -0.08, -0.045, -0.01, 0.03, 0.062, 0.09, 0.118], [TOP - 0.02, TOP]), q = bare.attributes.position;
+    for (let i = 0; i < q.count; i++) if (q.getY(i) < TOP - 0.01) q.setY(i, TOP - 0.001 - 0.012 * lot(20 + (i % 8)) ** 2);
+    kit.add('rivetPlate', bare, M(0, 0, 0.028), { ...skin, wash: undefined, streak: 0, tint: [0.62, 0.58, 0.54] });
+    kit.add('rivetPlate', sheetGrid([-0.116, 0.116], [-0.022, 0.024]), M(0, TOP + 0.0015, 0, 0, -Math.PI / 2), { ...skin, wash: undefined, streak: 0, tint: [0.62, 0.58, 0.54] });
+    for (const [x, y] of heads) kit.add('blackIron', hexBolt(0.019), facing(v3(x, y, y > LAP ? 0.026 : 0.036), v3(0, 0, 1), 1.35), { tint: IRON, grime: 0, streak: 0, vary: 0, shadow: false, still: true });
+  }
   /** What the trams carry. */
   const ORE = { coke: SOOT, ore: [1, 0.55, 0.4], slag: [0.62, 0.7, 0.72] };
   const brick = new THREE.BoxGeometry(0.34, 0.11, 0.17);
@@ -306,7 +342,7 @@ export function createProps(kit, f) {
         f.box('blackIron', 0.34, 0.04, d - 0.05, x, 0.52, 0);
       }
       const keel = tankKeel(p);
-      if (keel) f.box('rivetPlate', keel.half * 2, keel.y1 - keel.y0, 0.03, 0, (keel.y0 + keel.y1) / 2, keel.z, { c: 0.006, still: true });
+      if (keel) f.box('blackIron', keel.half * 2, keel.y1 - keel.y0, 0.03, 0, (keel.y0 + keel.y1) / 2, keel.z, { c: 0.006, still: true });
       // Pipework fills the gap below the belly.
       for (const z of [-0.45, 0, 0.45]) f.pipe([v3(-l / 2 + 0.3, 0.66, z), v3(l / 2 - 0.3, 0.66, z)], 0.075, { joint: 1.4, tint: [0.9, 0.8, 0.7] });
       if (p.coat === 'boiler') {
@@ -406,13 +442,13 @@ export function createProps(kit, f) {
         for (const s of [-1, 1]) {
           f.box('blackIron', l - 0.1, 0.16, 0.08, 0, 0.34, s * 0.36, { c: 0.014 });
           for (const x of [-0.78, 0.78]) {
-            kit.add('blackIron', lathe([[0.06, -0.06], [0.1, -0.055], [0.1, -0.02], [0.2, -0.015], [0.235, -0.045], [0.24, 0.025], [0.29, 0.03], [0.285, 0.06], [0.06, 0.06]], 36), M(x, 0.27, s * 0.46, 0, (-s * Math.PI) / 2), { tint: IRON });
+            kit.add('blackIron', lathe([[0.1, -0.055], [0.1, -0.02], [0.2, -0.015], [0.235, -0.045], [0.24, 0.025], [0.29, 0.03], [0.285, 0.06], [0.06, 0.06]], 30), M(x, 0.27, s * 0.46, 0, (-s * Math.PI) / 2), { tint: IRON });
             f.box('blackIron', 0.24, 0.2, 0.09, x, 0.31, s * 0.55, { c: 0.02 });
           }
           f.box('blackIron', 0.1, 0.2, d - 0.35, s * (l / 2 - 0.06), 0.36, 0, { c: 0.02 });
-          kit.add('blackIron', drum(0.1, 0.05, 28), M(s * (l / 2 - 0.01), 0.36, 0, 0, 0, Math.PI / 2));
+          kit.add('blackIron', lathe([[0.1, -0.015], [0.1, 0.01], [0.085, 0.025], [0, 0.025]], 24), M(s * (l / 2 - 0.01), 0.36, 0, 0, 0, (-s * Math.PI) / 2));
           // Rocker horn that the hopper tips on.
-          kit.add('rivetPlate', extrude([[-0.26, 0.4], [0.26, 0.4], [0.12, 0.98], [-0.12, 0.98]], 0.05), M(s * (l / 2 - 0.16), 0, 0, Math.PI / 2));
+          kit.in(M(s * (l / 2 - 0.16), 0, 0, (s * Math.PI) / 2), () => horn(p.x + s));
         }
         for (const x of [-0.78, 0.78]) kit.add('blackIron', drum(0.045, d - 0.3, 10), M(x, 0.27, 0, 0, Math.PI / 2));
         // Brackets from the frame out to the lips, halfway along.
@@ -611,7 +647,11 @@ export function createProps(kit, f) {
     }
     kit.add('basaltFloor', drum(R - 0.3, 0.9, 24, 0.02), M(0, 0.5, 0), { tint: SOOT });
     // The hearth the bowl was fired on, in the shade of the ring beam.
-    kit.add('basaltFloor', drum(c.hearth, 0.28, 24, 0.02), M(0, 1.16, 0), { tint: SOOT, still: true });
+    kit.add('basaltFloor', lathe([[c.hearth - 0.1, 1.02], [c.hearth - 0.1, 1.3]], 16), null, { tint: [0.2, 0.2, 0.2], still: true });
+    for (let i = 0; i < 16; i++) {
+      const a = (i * Math.PI) / 8, burnt = 0.42 + 0.3 * noise3(i * 1.7, 4, 2), fired = FIRED[(i * 5) % 4];
+      kit.add('rubble', chamferBox(2 * c.hearth * Math.tan(Math.PI / 16) - 0.014, 0.325, 0.2, 0.018), M(Math.sin(a) * (c.hearth - 0.1), 1.135, Math.cos(a) * (c.hearth - 0.1), a), { tint: fired.map((t) => t * burnt), still: true });
+    }
     // Everything above the plinth turns so the crack (modelled at -Z) opens towards the defended side.
     kit.push(M(0, 0, 0, c.turn));
     // Iron cradle: ring beam, six legs, tie rods.

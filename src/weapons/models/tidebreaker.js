@@ -21,6 +21,10 @@ export function tidebreaker(kit) {
   kit.bone('trigger', [0, 0.058, 0.048]);
   kit.bone('needle', [-0.012, 0.174, -0.06]);
   kit.bone('wedge', [0, RAM, 0.47]);
+  // Squeezed towards their origins as the gun is thrown back: the disc stack, and the butt plate on its two coil springs.
+  kit.bone('recoilSpring', [0, 0.106, -0.304]);
+  kit.bone('buttPlate', [0, 0.08, -0.375]);
+  kit.bone('buttSpring', [0, 0.07, -0.343]);
   for (let i = 0; i < 4; i++) {
     kit.bone(`louvreL${i}`, [0.036, 0.142, 0.262 + i * 0.062]);
     kit.bone(`louvreR${i}`, [-0.036, 0.142, 0.262 + i * 0.062]);
@@ -75,8 +79,8 @@ export function tidebreaker(kit) {
 
     // Reciprocating hammer: brass head, sprung guide rods, and a cocking lug through the window.
     K(turn([[-0.05, 0], [-0.05, 0.012], [-0.012, 0.012], [-0.012, 0.0165], [-0.004, 0.0165], [-0.004, 0.0145], [0.004, 0.0145], [0.004, 0.0165], [0.026, 0.0165], [0.031, 0.011], [0.031, 0]], { segs: 24 }), 'brass', { at: [0, BORE, 0.085], bone: 'hammer' });
-    K(plate(rect(-0.01, -0.006, 0.01, 0.006, 0.0025), 0.022, { bevel: 0.0016 }), 'blackIron', { at: [-0.026, BORE + 0.001, 0.07], bone: 'hammer' });
-    for (let i = 0; i < 3; i++) K(plate(rect(-0.0012, -0.0052, 0.0012, 0.0052, 0.0004), 0.0015, { bevel: 0.0004 }), 'blackIron', { at: [-0.0374, BORE + 0.001, 0.0655 + i * 0.0045], bone: 'hammer', micro: true });
+    K(plate(rect(-0.01, -0.006, 0.01, 0.006, 0.0025), 0.022, { bevel: 0.0016 }), 'blackIron', { at: [-0.026, BORE + 0.001, 0.106], bone: 'hammer' });
+    for (let i = 0; i < 3; i++) K(plate(rect(-0.0012, -0.0052, 0.0012, 0.0052, 0.0004), 0.0015, { bevel: 0.0004 }), 'blackIron', { at: [-0.0374, BORE + 0.001, 0.1015 + i * 0.0045], bone: 'hammer', micro: true });
     for (const y of [-0.013, 0.013]) {
       K(turn([[0.04, 0], [0.04, 0.003], [0.14, 0.003], [0.14, 0]], { segs: 12, round: 0.0004 }), 'blackIron', { at: [-0.0125, BORE + y, 0] });
       K(G.spring(0.0046, 0.001, 0.036, 6, 5), 'brass', { at: [-0.0125, BORE + y, 0.112], micro: true });
@@ -250,20 +254,20 @@ export function tidebreaker(kit) {
     K(turn([[-0.32, 0.0062], [-0.13, 0.0062]], { segs: 14 }), 'brass', { at: [0, 0.106, 0], tone: 0.8 });
     // Each disc is a shallow cone; neighbours face opposite ways, as they are stacked in a real buffer.
     const disc = turn([[-0.0034, 0.0075], [0.0012, 0.0186], [0.0036, 0.0186], [0.0008, 0.0075]], { segs: 24, round: 0, fade: false });
-    for (let i = 0; i < 13; i++) K(disc, i % 4 < 2 ? 'blackIron' : 'brass', { at: [0, 0.106, -0.153 - i * 0.0121], dir: [0, 0, i % 2 ? 1 : -1], tone: 0.45 + (i % 3) * 0.1 });
-    for (const z of [-0.1425, -0.3085]) K(turn([[z - 0.0045, 0], [z - 0.0045, 0.0192], [z + 0.0045, 0.0192], [z + 0.0045, 0]], { segs: 24 }), 'blackIron', { at: [0, 0.106, 0] });
+    for (let i = 0; i < 13; i++) K(disc, i % 4 < 2 ? 'blackIron' : 'brass', { at: [0, 0.106, -0.153 - i * 0.0121], dir: [0, 0, i % 2 ? 1 : -1], tone: 0.45 + (i % 3) * 0.1, bone: 'recoilSpring', squeezed: true });
+    for (const z of [-0.1425, -0.3085]) K(turn([[z - 0.0045, 0], [z - 0.0045, 0.0192], [z + 0.0045, 0.0192], [z + 0.0045, 0]], { segs: 18 }), 'blackIron', { at: [0, 0.106, 0], bone: z > -0.2 ? 'recoilSpring' : 'body' });
     // Cheek rest strapped along the top edge.
     K(plate([[-0.325, 0.1495, 0.003], [-0.165, 0.144, 0.003], [-0.172, 0.158, 0.007], [-0.318, 0.1635, 0.007]], 0.036, { bevel: 0.006, bevelSegs: 3, rim: 0.001 }), 'rubber', { tone: 0.6 });
     // Sprung butt plate with a moulded pad.
     for (const y of [0.03, 0.112]) {
-      K(turn([[-0.374, 0.006], [-0.335, 0.006]], { segs: 14 }), 'brass', { at: [0, y, 0] });
-      K(G.spring(0.0095, 0.0016, 0.022, 4, 8), 'blackIron', { at: [0, y, -0.3565] });
+      K(turn([[-0.374, 0.006], [-0.335, 0.006]], { segs: 14 }), 'brass', { at: [0, y, 0], bone: 'buttPlate', squeezed: true });
+      K(G.spring(0.0095, 0.0016, 0.022, 4, 7), 'blackIron', { at: [0, y, -0.3565], bone: 'buttSpring', squeezed: true });
     }
-    K(plate([[-0.38, 0.002, 0.004], [-0.37, 0.002, 0.004], [-0.37, 0.158, 0.004], [-0.38, 0.158, 0.004]], 0.04, { bevel: 0.0024 }), 'blackIron');
+    K(plate([[-0.38, 0.002, 0.004], [-0.37, 0.002, 0.004], [-0.37, 0.158, 0.004], [-0.38, 0.158, 0.004]], 0.04, { bevel: 0.0024 }), 'blackIron', { bone: 'buttPlate', squeezed: true });
     const pad = [[-0.379, 0.0, 0.004], [-0.379, 0.16, 0.004], [-0.392, 0.162, 0.006]];
     for (let i = 0; i < 4; i++) { const y = 0.15 - i * 0.0385; pad.push([-0.402, y, 0.004], [-0.402, y - 0.0295, 0.004], [-0.3965, y - 0.032, 0.0015], [-0.3965, y - 0.0355, 0.0015]); }
     pad.push([-0.392, -0.002, 0.005]);
-    K(plate(pad, 0.044, { bevel: 0.005, rim: 0 }), 'rubber');
+    K(plate(pad, 0.044, { bevel: 0.005, rim: 0 }), 'rubber', { bone: 'buttPlate', squeezed: true });
     for (const s of [-1, 1]) kit.fasten(G.socketBolt(0.0045), 'blackIron', [[s * 0.0165, 0.074, -0.332], [s * 0.0165, 0.142, -0.332], [s * 0.0245, 0.07, -0.111], [s * 0.0245, 0.148, -0.111]], [s, 0, 0]);
   }
 

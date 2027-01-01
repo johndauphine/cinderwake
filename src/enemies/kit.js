@@ -2,7 +2,7 @@
  * Sculpting kit for the Kilnborn: broken slabs of fired armour, turned metal, cast struts and cables.
  * Every primitive is written in the local space of the bone it belongs to, so a bone's world matrix is all the
  * vertex shader needs. Vertex data:
- *   aPaint  x edge wear (on slag: how far its rim has cooled), y ambient occlusion, z per-part seed, w inside face (1), or up to 0.5 how hard escaping heat has scorched it
+ *   aPaint  x edge wear (on slag: how far its rim has cooled), y ambient occlusion, z per-part seed in 0..1 plus the piece's ware (0 clean glaze, 1 smoked), w inside face (1), or up to 0.5 how hard escaping heat has scorched it
  *   aBone   bone index
  *   aMark   coordinates inside a maker's mark (0..1), or -9 where there is none
  */
@@ -29,6 +29,9 @@ const melt1 = (x, seed) => {
 };
 export const fracture = (x, seed) => jag1(x, seed) * 0.62 + jag1(x * 2.7 + 5, seed + 1) * 0.27 + jag1(x * 7.1, seed + 2) * 0.11;
 
+/** A function of one number that remembers its answers. On a grid the same few numbers are asked again and again. */
+const remember = (f) => { const seen = new Map(); return (x) => { let y = seen.get(x); if (y === undefined) seen.set(x, (y = f(x))); return y; }; };
+
 /** Smooth curve through points of any dimension; returns f(t) for t in 0..1. */
 export function curve(pts) {
   const n = pts.length - 1, dim = pts[0].length;
@@ -54,6 +57,7 @@ export class Sculpt {
     this.curBone = 0;
     this.curMat = 0;
     this.seed = 1;
+    this.ware = 0;
   }
 
   segs(n, min = 3) { return Math.max(min, Math.round(n * this.detail)); }
@@ -90,7 +94,7 @@ export class Sculpt {
   /** Append raw vertices: P, N are Vector3 arrays, UV flat pairs, E edge wear, I inside flags, T triangle indices, H how open each point is (1 if missing). */
   emit(P, N, UV, E, I, T, M, H) {
     const base = this.pos.length / 3, nm = new THREE.Matrix3().getNormalMatrix(this.m), v = V();
-    const flip = this.m.determinant() < 0, seed = hash(this.seed++);
+    const flip = this.m.determinant() < 0, seed = hash(this.seed++) + this.ware;
     for (let i = 0; i < P.length; i++) {
       v.copy(P[i]).applyMatrix4(this.m); this.pos.push(v.x, v.y, v.z);
       v.copy(N[i]).applyMatrix3(nm).normalize(); this.nor.push(v.x, v.y, v.z);
@@ -325,6 +329,8 @@ export class Sculpt {
    *   chip   metres that small breaks bite into every edge
    *   snap   { l, r, b, t }: metres that a large break reaches into that side
    *   pitch  size of a grid cell in metres before detail is applied
+   *   ware   0 clean glaze, 1 smoked dark
+   *   soot(v) 0..1, how black it has been smoked at that height, 0 at the bottom row
    *   melted the breaks were licked smooth by fire: long swells in place of struck runs, glazed all round
    */
   slab(rows, o = {}) {
@@ -351,12 +357,12 @@ export class Sculpt {
     const length = (along) => { let l = 0; for (let i = 0; i < 8; i++) { along(i / 8, p); along((i + 1) / 8, q); l += Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); } return l; };
     const w = length((k, out) => place(k, 0.5, out)), h = length((k, out) => place(0.5, k, out));
     // A whole edge runs smooth, with a nick here and there. A broken one is struck in straight runs between random points.
-    const nick = (side, len) => (k) => Math.max(0, fracture(k * (len / 0.045), seed + side * 3.1) - 0.3) * 1.5;
-    const gash = (side, len) => (k) => (snap['lrbt'[side]] ? o.melted ? melt1(k * (len / 0.3) + side, seed + side * 5.3) * 0.5 + 0.5 : Math.max(0, fracture(k * (len / 0.16) + side, seed + side * 5.3) * 0.7 + 0.45 + fracture(k * (len / 0.055) + side, seed + side * 7.7) * 0.16) : 0);
+    const nick = (side, len) => remember((k) => Math.max(0, fracture(k * (len / 0.045), seed + side * 3.1) - 0.3) * 1.5);
+    const gash = (side, len) => remember((k) => (snap['lrbt'[side]] ? o.melted ? melt1(k * (len / 0.3) + side, seed + side * 5.3) * 0.5 + 0.5 : Math.max(0, fracture(k * (len / 0.16) + side, seed + side * 5.3) * 0.7 + 0.45 + fracture(k * (len / 0.055) + side, seed + side * 7.7) * 0.16) : 0));
     // Lines stand closer where a break crosses them. Every edge is averaged over one cell, so none ends in a splinter of a single point.
     const crossed = (a, b) => (fine && (snap[a] || snap[b]) ? (o.melted ? 0.26 : 0.62) : 1), [cellU, cellV] = [[w, crossed('b', 't')], [h, crossed('l', 'r')]].map(([len, c]) => Math.min(0.2, (pitch * c) / Math.max(this.detail, 0.1) / len));
-    const even = (f, cell) => (k) => (f(k - cell * 0.5) + f(k - cell * 0.25) + f(k) + f(k + cell * 0.25) + f(k + cell * 0.5)) / 5;
-    const bite = (side, len, across) => even((k) => (chip * nick(side, len)(k) + (snap['lrbt'[side]] || 0) * gash(side, len)(k)) / across, side < 2 ? cellV : cellU);
+    const even = (f, cell) => remember((k) => (f(k - cell * 0.5) + f(k - cell * 0.25) + f(k) + f(k + cell * 0.25) + f(k + cell * 0.5)) / 5);
+    const bite = (side, len, across) => { const small = nick(side, len), large = gash(side, len); return even((k) => (chip * small(k) + (snap['lrbt'[side]] || 0) * large(k)) / across, side < 2 ? cellV : cellU); };
     const [bl, br, bb, bt] = [bite(0, h, w), bite(1, h, w), bite(2, w, h), bite(3, w, h)];
     const pull = (k, lo, hi) => k + Math.min(lo, 0.3) * Math.max(0, 1 - k / 0.34) - Math.min(hi, 0.3) * Math.max(0, (k - 0.66) / 0.34);
     // Corners are thumbed round before firing; one beside a break is nearly sharp.
@@ -373,7 +379,7 @@ export class Sculpt {
       return a.sort((x, y) => x - y);
     };
     // Clay shows only where a piece really came away; every other edge is a thin glazed lip.
-    const torn = [h, h, w, w].map((len, i) => (q) => o.melted ? 0 : Math.max(smooth(0.3, 0.55, gash(i, len)(q)), 0.8 * smooth(0.5, 0.9, nick(i, len)(q))));
+    const torn = [h, h, w, w].map((len, i) => { const small = nick(i, len), large = gash(i, len); return remember((q) => o.melted ? 0 : Math.max(smooth(0.3, 0.55, large(q)), 0.8 * smooth(0.5, 0.9, small(q)))); });
     const raw = (u, v) => {
       let s = 0, sum = 0;
       [u * w, (1 - u) * w, v * h, (1 - v) * h].forEach((d, i) => { const near = 1 / (d + 0.004) ** 2; s += near * torn[i](i < 2 ? v : u); sum += near; });
@@ -388,9 +394,12 @@ export class Sculpt {
       return x > 4 ? 0 : t * (whole * Math.min(1, 0.024 / t) * (0.34 * Math.exp(-(((x - 0.55) / 0.42) ** 2)) - 0.1 * Math.exp(-(((x - 1.8) / 0.7) ** 2))) - 0.42 * Math.max(0, 1 - x / 0.38) ** 2);
     };
     const open = (u, v) => { const x = inset(u, v) / rim; return x > 5 ? 1 : 1 - 0.5 * (1 - raw(u, v)) * Math.exp(-(((x - 1.7) / 0.9) ** 2)); };
-    const swell = crown * Math.min(w, h);
-    return this.shell(surf, { ...o, t: thick, wear, u0: 0, u1: 1, v0: 0, v1: 1, gu: grid(C, w, crossed('b', 't')), gv: grid(R, h, crossed('l', 'r'), bend), raw, open: fine ? open : null,
+    const swell = crown * Math.min(w, h), clean = (v) => 1 - 0.8 * (o.soot ? o.soot(v) : 0);
+    this.ware = o.ware || 0;
+    this.shell(surf, { ...o, t: thick, wear, u0: 0, u1: 1, v0: 0, v1: 1, gu: grid(C, w, crossed('b', 't')), gv: grid(R, h, crossed('l', 'r'), bend), raw, open: fine || o.soot ? (u, v) => (fine ? open(u, v) : 1) * clean(v) : null,
       disp: (u, v) => swell * (1 - (2 * u - 1) ** 2) * (1 - (2 * v - 1) ** 2) + bead(u, v) });
+    this.ware = 0;
+    return this;
   }
 
   /** Sides a circle needs so that close up its outline is never seen as a polygon; `off` is how far a side may cut inside it. */
@@ -399,7 +408,7 @@ export class Sculpt {
   /** Turned metal. Hard corners in the profile are bevelled so edges catch light. Points are [radius, y, cooled]; the last is for slag only. */
   lathe(profile, o = {}) {
     const { segs = 18, bevel = 0.004 } = o, hot = this.curMat === MATS.indexOf('molten'), wear = hot ? 0 : o.wear ?? 1;
-    const n = o.flat ? segs : this.sides(segs, Math.max(...profile.map((p) => p[0])), 0.0012);
+    const n = o.flat ? (this.fine ? segs : this.segs(segs, 6)) : this.sides(segs, Math.max(...profile.map((p) => p[0])), 0.0012);
     const pts = profile.map(([r, y]) => new THREE.Vector2(r, y)), rows = [];
     const dir = (a, b) => new THREE.Vector2().subVectors(b, a).normalize(), perp = (d) => new THREE.Vector2(d.y, -d.x);
     for (let i = 0; i < pts.length; i++) {

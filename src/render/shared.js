@@ -4,6 +4,7 @@
  * Importing this module applies the patches, so it must load before any material compiles.
  */
 import * as THREE from 'three';
+import { LAMP_BLOCK } from './lamps.js';
 
 export const SKY_DEPTH = 10000;
 
@@ -242,6 +243,10 @@ ${line}
   out = `${out.slice(0, sun)}if ( directLight.color.r > 0.0 ) { directLight.color *= cwCorner( cwAo ); ${call} }${out.slice(sun + call.length)}`;
   chunk.lights_fragment_begin = out;
 }
+
+// Lamps come from one block for all programs; see lamps.js.
+patch('lights_pars_begin', 'uniform PointLight pointLights[ NUM_POINT_LIGHTS ];', LAMP_BLOCK);
+patch('lights_fragment_begin', 'pointLight = pointLights[ i ];', 'pointLight = PointLight( cwLampAt[ i ].xyz, cwLampCol[ i ].rgb, cwLampAt[ i ].w, cwLampCol[ i ].w );');
 
 // three writes out one copy of the shading code per lamp. Ours cast no shadows, so a real loop gives the same light and
 // compiles in less than half the time.

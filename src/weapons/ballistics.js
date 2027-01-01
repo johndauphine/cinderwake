@@ -151,6 +151,19 @@ export function createBallistics(ctx, arsenal) {
     return aim;
   }
 
+  /* What takes the round before it gets where the reticle points. */
+  const block = { point: new THREE.Vector3(), dist: 0 }, short = slot();
+  let blockedUntil = -9;
+  /** For the last solve(): `block`, or null if the way is clear. Kept a moment after it clears, so an edge does not make it flicker. */
+  function obstacle() {
+    const now = ctx.time.t, reach = aim.point.distanceTo(aim.from);
+    if (aim.blocked) { block.point.copy(aim.from); block.dist = 0; blockedUntil = now + 0.1; return block; }
+    const h = reach > 0.3 ? cast(aim.from, aim.dir, reach, WORLD, short) : null;
+    // A step or a pebble beside the target is not worth a warning.
+    if (h && reach - h.dist > 0.5 + reach * 0.04) { block.point.copy(h.point); block.dist = h.dist; blockedUntil = now + 0.1; }
+    return now < blockedUntil ? block : null;
+  }
+
   function scatter(dir, cone, out) {
     if (cone <= 0) return out.copy(dir);
     right.crossVectors(dir, Math.abs(dir.y) > 0.95 ? Z : Y).normalize();
@@ -391,7 +404,7 @@ export function createBallistics(ctx, arsenal) {
   }
 
   return {
-    aim, solve, shoot, launch, scatter, cast, enemyShot, blast, hitStop, deliver, releaseStop,
+    aim, solve, obstacle, shoot, launch, scatter, cast, enemyShot, blast, hitStop, deliver, releaseStop,
     /** Sphere sweep against the world for thrown things; falls back to a ray. */
     sweep(o, d, r, max, out) {
       const ph = S.physics;

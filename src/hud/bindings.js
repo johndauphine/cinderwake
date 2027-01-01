@@ -9,14 +9,14 @@ const KEY = 'cinderwake.keys.v1';
 export const COLUMNS = [
   ['Moving and building', [
     ['forward', 'Move forward', 'Left stick'], ['back', 'Move back', ''], ['left', 'Move left', ''], ['right', 'Move right', ''],
-    ['run', 'Run', 'Press left stick'], ['evade', 'Cover, roll, vault', 'A'], ['crouch', 'Crouch, and stand again', 'Press right stick'],
+    ['run', 'Run', 'Hold A'], ['evade', 'Cover, roll, vault', 'A'], ['crouch', 'Crouch, and stand again', 'Press left stick'],
     ['use', 'Build, buy, repair (hold)', 'X'], ['prev', 'Previous in a list', 'D-pad left'], ['next', 'Next in a list', 'D-pad right'],
-    ['skip', 'Start the wave', 'D-pad down'], ['scores', 'Run record', 'View'], ['pause', 'Pause', 'Menu'],
+    ['skip', 'Start the wave', 'Y'], ['scores', 'Run record', 'LB'], ['pause', 'Pause', 'Menu'],
   ]],
   ['Fighting', [
     ['', 'Look', 'Right stick', 'Mouse'], ['aim', 'Aim', 'LT'], ['fire', 'Fire', 'RT'], ['vent', 'Cool your gun (hold)', 'RB'],
-    ['melee', 'Splitter wedge', 'B'], ['throw', 'Ember flask (hold to aim)', 'LB'], ['swap', 'Swap weapon', 'Y'], ['weapon1', 'Tidebreaker', ''],
-    ['weapon2', 'Hullgate', 'D-pad left'], ['weapon3', 'Deepline', 'D-pad right'], ['shoulder', 'Swap shoulder', 'D-pad up'],
+    ['melee', 'Splitter wedge', 'B'], ['throw', 'Ember flask (hold to aim)', 'D-pad up, RT'], ['swap', 'Swap weapon', ''], ['weapon1', 'Tidebreaker', 'D-pad right'],
+    ['weapon2', 'Hullgate', 'D-pad left'], ['weapon3', 'Deepline', 'D-pad down'], ['shoulder', 'Swap shoulder', 'Press right stick'],
   ]],
 ];
 export const FIXED = new Set(['', 'pause']);

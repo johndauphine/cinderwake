@@ -7,6 +7,7 @@
  * falloff: full damage up to [0], down to fraction [2] at [1].
  * recoil: [pitch, yaw] per shot, walked in order and then repeated from `loop`. Learnable, with a little noise on top.
  * kick: how the gun itself jumps for each bore fired. `back` metres into the shoulder, `rise` and `roll` radians, `settle` per second.
+ *       climb: how far the muzzle has crept up, in radians, by the end of a long burst. Only the picture: rounds still go to the reticle.
  */
 export const SPECS = {
   tidebreaker: {
@@ -14,7 +15,7 @@ export const SPECS = {
     heat: 0.03, coolDelay: 0.42, vent: { time: 1.6, jam: 0.7 },
     spread: { hip: 0.02, aim: 0.0045, bloom: 0.0021, max: 0.02, settle: 0.055 }, falloff: [20, 55, 0.55],
     recoil: { steps: [[0.0058, 0], [0.0072, 0.0012], [0.0074, 0.0022], [0.0066, 0.0026], [0.0056, 0.0008], [0.005, -0.0024], [0.0046, -0.0034], [0.0044, -0.0018], [0.0042, 0.0016], [0.0042, 0.003]], loop: 4, noise: 0.0012, kick: 0.3 },
-    kick: { back: 0.016, rise: 0.011, roll: 0.006, settle: 20 },
+    kick: { back: 0.03, rise: 0.017, roll: 0.012, settle: 24, climb: 0.062 },
     shake: [0.018, 0.07], heavy: 90, push: 26, eject: 'collar', flash: 1,
   },
   hullgate: {

@@ -31,6 +31,9 @@ change to `src/weapons/models/` or `src/weapons/geo.js`, rebuild it with the ser
 python tools/bake_guns.py
 ```
 
+To prepare changed guns from a staging copy, add `--page <staging page> --keep`: the file then serves the old and the new
+guns. Run it once more without options after they are live, which drops the old entries.
+
 It opens the game twice in headless Edge: once to compute, once to check that the game accepts the file. If you forget,
 the guns still look right, because each result is stored under a hash of its geometry and of the code that made it. The
 game then computes them at every load (about 2 s more) and logs one warning. For a staging copy of the weapons folder,

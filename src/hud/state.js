@@ -6,6 +6,9 @@
  */
 const num = (...v) => { for (const x of v) if (typeof x === 'number' && Number.isFinite(x)) return x; return undefined; };
 
+/** Share of full pressure below which the suit is in danger: the dial, the screen's rim and the warning all change there. */
+export const LOW_HP = 0.35;
+
 export function createReader(ctx) {
   const st = {
     phase: 'menu', wave: 0, remaining: 0, total: 0, alloy: 0, timer: 0, untimed: false, hp: 1, down: 0, downLeft: 0, revive: true,

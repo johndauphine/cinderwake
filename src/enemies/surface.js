@@ -151,6 +151,8 @@ vec3 kn = kRot * normalize(vKNor);
 vec3 kw = pow(abs(kn), vec3(6.0)); kw /= kw.x + kw.y + kw.z;
 vec3 kp = kRot * vKPos + vec3(7.3, 3.1, 5.7) * kSeed;
 float kPix = length(fwidth(vKPos));
+// Across the yard the haze eats them, so from a dozen metres on the shell throws back more of whatever light it gets, most of all along its outline, and the slag burns brighter.
+float kFar = smoothstep(12.0, 30.0, length(vKEye));
 float kNear = 1.0 / (1.0 + kPix * kPix * 90000.0);
 vec4 kLo = kTri(kp * 0.9, kw), kHi = kTri(kp * 3.2, kw);
 #if KILN_KIND == 0
@@ -177,6 +179,9 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   float pool = clamp(smoothstep(0.92, 0.3, kAO) + (kLo.b - 0.5) * 0.8, 0.0, 1.0);
   glaze *= mix(vec3(1.1, 1.08, 1.03), vec3(0.4, 0.55, 0.52), pool * 0.85);
   glaze = mix(glaze, glaze * vec3(1.02, 0.82, 0.64), smoothstep(0.52, 0.74, kLo.b + (kHi.b - 0.5) * 0.35) * 0.3);
+  // Smoked ware: reduced in the kiln to a patchy brown-black, with the glaze showing through in places.
+  float smoked = step(1.0, vKPaint.z) * (0.78 + 0.22 * smoothstep(0.62, 0.42, kLo.b + (kHi.b - 0.5) * 0.3));
+  glaze = mix(glaze, glaze * vec3(0.25, 0.22, 0.19) + vec3(0.012, 0.01, 0.008), smoked);
   // Iron specks.
   glaze *= 1.0 - 0.55 * smoothstep(0.73, 0.8, kHi.a) * kNear;
   // Crackle at two scales, each line held near a pixel's width and paler the further off: a net where the piece is stressed, a finer one in patches.
@@ -270,6 +275,7 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   // Light of the slag on the clay next to it, outside and in.
   kEm += col * kFire(1.0) * min(kHeat, 1.3) * kScorch * kScorch * 1.3;
   kEm += kFire(0.8 * kHeat) * inner * smoothstep(0.55, 0.0, kAO) * 0.22 * (0.4 + kLo.b);
+  col *= 1.0 + kFar * (1.0 - inner) * (0.4 + 0.8 * pow(1.0 - clamp(dot(normalize(vKEye), normalize(vKNor)), 0.0, 1.0), 2.5));
   diffuseColor.rgb = col;
   kRough = rough;
 }
@@ -319,7 +325,7 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   temp = cap * (1.0 - exp(-temp / cap * 1.6));
   temp *= mix(1.0, 0.42 + 0.2 * smoothstep(0.4, 0.6, f2.b), skin);
   temp += 0.55 * smoothstep(0.6, 0.72, f2.b + 0.05 * (heat - 1.0)) * (1.0 - skin) * body;
-  kEm += kFire(temp) * 1.3;
+  kEm += kFire(temp) * (1.3 + 1.5 * kFar);
   diffuseColor.rgb = mix(vec3(0.06, 0.03, 0.02), vec3(0.024, 0.018, 0.016), skin);
   kH += skin * 0.005 + (f.b - 0.5) * 0.008 + (kHi.b - 0.5) * 0.003 * skin;
   kRough = mix(0.42, 0.85, skin); kMetal = 0.0; kAO = mix(1.0, kAO, 0.5);

@@ -31,7 +31,7 @@ export async function create(ctx) {
 
   const draw = new V(), throwPoint = new V(), v = new V(), v2 = new V();
   const spare = [];
-  let flask = null, yaw = 0, pitch = 0, hp = HEALTH.max, calm = 99, fireT = 0, heat = 0, armed = null, stored = null, wet = 0, thin = 1;
+  let flask = null, yaw = 0, pitch = 0, hp = HEALTH.max, calm = 99, fireT = 0, owed = 0, owing = null, heat = 0, armed = null, stored = null, wet = 0, thin = 1;
   const idle = { x: 0, y: 0 }, held = { down: () => false, pressed: () => false, move: idle, look: idle };
 
   const pose = {
@@ -129,6 +129,7 @@ export async function create(ctx) {
   }
 
   function goDown() {
+    owed = 0;
     mover.exitCover(true);
     mover.state = 'down'; mover.t = 0; mover.running = mover.crouch = false; mover.low = 0;
     anim.throwCancel();
@@ -147,7 +148,7 @@ export async function create(ctx) {
   function reset(at, to) {
     const start = S.world?.playerStart;
     mover.place(at || start?.pos || v.set(0, 0, 0), to ?? start?.yaw ?? 0);
-    yaw = mover.facing; pitch = 0; hp = HEALTH.max; calm = 99; fireT = 0;
+    yaw = mover.facing; pitch = 0; hp = HEALTH.max; calm = 99; fireT = owed = 0;
     draw.copy(mover.body.pos);
     anim.reset(); cam.snap(); cam.shoulder = 1;
     thin = 1;
@@ -195,13 +196,15 @@ export async function create(ctx) {
       if (i.pressed('shoulder')) cam.shoulder = -cam.shoulder;
 
       const venting = !!S.weapons?.venting, cooking = !!S.weapons?.cooking;
-      const aim = i.down('aim') && !cooking, fire = i.down('fire');
+      // A click always gives its round, although the gun may still be on its way up: the press is kept for that gun for 0.3 s.
+      if (i.pressed('fire')) { owed = 0.3; owing = S.weapons?.current; } else owed = i === held || S.weapons?.current !== owing ? 0 : Math.max(0, owed - dt);
+      const aim = i.down('aim') && !cooking, fire = i.down('fire') || owed > 0;
       mover.slow = venting ? 0.8 : 1;
-      mover.update(dt, { x: i.move.x, y: i.move.y, yaw, aim, fire: fire && !venting, run: i.down('run') && !venting, evade: alive && i.pressed('evade'), melee: alive && i.pressed('melee'), crouch: alive && i.pressed('crouch'), busy: cooking });
+      mover.update(dt, { x: i.move.x, y: i.move.y, yaw, aim, fire: fire && !venting, run: i.down('run') && !venting, evade: alive && i.pressed('evade'), grab: alive && i.pressed('grab'), hold: !!i.usingPad, spend: i.spend, melee: alive && i.pressed('melee'), crouch: alive && i.pressed('crouch'), busy: cooking });
 
       fireT = fire && api.canFire ? 0.9 : Math.max(0, fireT - dt);
       // The gun has to be up before the first round goes, or it would leave the muzzle sideways.
-      if (fire && api.canFire && anim.weights.vent < 0.35 && anim.raised > 0.88) S.weapons?.fire?.();
+      if (fire && api.canFire && anim.weights.vent < 0.35 && anim.raised > 0.88 && S.weapons?.fire?.()) owed = 0;
       if (cooking !== pose.cooking) { pose.cooking = cooking; if (cooking) anim.throwHold(); else anim.throwRelease(); }
 
       calm += dt;
@@ -218,14 +221,14 @@ export async function create(ctx) {
         pose.facing = mover.facing; pose.grounded = b.grounded || mover.state === 'vault'; pose.fall = mover.fall;
         pose.aimYaw = yaw; pose.aimPitch = pitch; pose.aim = mover.aiming; pose.firing = fireT > 0 && !mover.blind; pose.run = mover.running;
         pose.low = mover.low; pose.cover = mover.cover; pose.coverSide = mover.coverSide; pose.plant = mover.plant; pose.over = mover.over; pose.braced = mover.braced; pose.wall = mover.wall; pose.blind = mover.blind; pose.lean = mover.lean;
-        pose.vent = !!S.weapons?.venting; pose.trigger = S.input?.down?.('fire') && api.canFire ? 1 : 0;
+        pose.vent = !!S.weapons?.venting; pose.trigger = (S.input?.down?.('fire') || owed > 0) && api.canFire ? 1 : 0;
         pose.weapon = armed; pose.close = cam.enabled ? cam.close : 0; pose.shoulder = cam.shoulder; pose.lens.copy(cam.position).sub(draw);
         anim.update(dt, pose);
-        if (armed) stow.settle(dt, S.weapons.guns, S.weapons.held?.id || null, anim.swapping, draw.y, cam.enabled ? cam.fade : 1, anim.balled);
+        if (armed) stow.settle(dt, S.weapons.guns, S.weapons.held?.id || null, anim.swapping, draw.y, cam.enabled ? cam.fade : 1, anim.balled, anim.weights.aim, anim.weights.low);
         const c = mover.cover;
         const frame = hp <= 0 ? (mover.aiming ? 'downAim' : 'down') : mover.state === 'roll' && mover.t < 0.42 ? 'roll' : mover.state === 'melee' && mover.t < 0.62 ? 'melee' : mover.running ? 'run' : mover.crouch ? (mover.aiming ? 'crouchAim' : 'crouch') : c ? (mover.aiming ? (c.high ? 'aim' : 'lowAim') : c.high ? 'high' : Math.sin(yaw) * c.normal.x + Math.cos(yaw) * c.normal.z > 0.3 ? 'over' : 'low') : mover.aiming ? 'aim' : 'walk';
         const engaged = mover.aiming || pose.firing || mover.blind;
-        cam.update(dt, { pos: draw, yaw, pitch, frame, engaged, phase: anim.phase, fovScale: api.fov / 62 });
+        cam.update(dt, { pos: draw, vel: mover.pace, yaw, pitch, frame, engaged, firing: pose.firing, phase: anim.phase, fovScale: api.fov / 62 });
         // World props between the lens and her thin out; the floor, guns and enemies never do.
         ctx.systems.materials.setView?.(ctx.camera, draw);
         if (cam.enabled) rig.setFade(cam.fade);

@@ -8,10 +8,10 @@ import * as THREE from 'three';
 
 const DOWN = new THREE.Vector3(0, -1, 0);
 const HIGH = 3.2, WIDE = 0.3;            // how far up a landing foot is tested, and its half thickness with some room
-const SHIN = 0.2, SOLE = 0.4;            // half thickness of the shin, and how far above the foot its test ends
+const SHIN = 0.24, SOLE = 0.45;            // half thickness of the shin, and how far above the foot its test ends
 const CLEAR = 0.15, STEP_UP = 1.45, STEP_DOWN = 0.6; // a floor may be this uneven; a prop may be this tall and still be stood on; no leg reaches lower
 /** Reach from the hip in metres, turn from the leg's own bearing in radians, and room to leave the other feet. */
-const REACH = [{ near: 0.8, far: 2.5, swing: 0.6, apart: 0.7 }, { near: 0.3, far: 2.8, swing: 1.15, apart: 0.5 }, { near: 0.1, far: 2.8, swing: 1.8, apart: 0.35 }];
+const REACH = [{ near: 1.3, far: 3, swing: 0.6, apart: 0.7 }, { near: 0.6, far: 3.2, swing: 1.15, apart: 0.5 }, { near: 0.1, far: 3.2, swing: 1.8, apart: 0.35 }];
 
 export function createFooting(ctx, ground) {
   const S = ctx.systems, from = new THREE.Vector3(), dir = new THREE.Vector3(), knee = new THREE.Vector3(), found = { top: 0, floor: 0 };

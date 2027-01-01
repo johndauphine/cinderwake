@@ -8,7 +8,22 @@
 
 import { VEIL } from './veil.js';
 
+/** How many tanks the shader knows by place and size. */
+export const TANKS = 3;
+
+/** A pixel on a tank knows where it is on it: x along the axis, y up, z across, in metres from the centre. w is 1 there. */
+const TANK = /* glsl */`
+#if defined( MT_CHIP ) || ( defined( MT_PATINA ) && defined( MT_ROWS ) )
+  #define MT_TANK
+  varying vec4 vMtTank; varying vec3 vMtSize; // half length, radius, bulge of the ends
+#endif
+`;
+
 const VERT_PARS = /* glsl */`
+${TANK}
+#ifdef MT_TANK
+  uniform vec4 mtTankAt[${TANKS}]; uniform vec3 mtTankBy[${TANKS}];
+#endif
 varying vec3 vMtP; varying vec3 vMtN; varying vec3 vMtW; varying vec3 vMtWN;
 #ifdef MT_ALONG
   attribute vec4 grainDir; // optional: unit direction of the board's length, and a random number per board. Zero when absent
@@ -32,6 +47,14 @@ const VERT_MAIN = /* glsl */`
   #endif
   vMtW = ( modelMatrix * mtW ).xyz;
   vMtWN = inverseTransformDirection( normalize( transformedNormal ), viewMatrix );
+  #ifdef MT_TANK
+    vMtTank = vec4( 0.0 ); vMtSize = vec3( 1.0 );
+    for ( int i = 0; i < ${TANKS}; i++ ) {
+      vec3 d = vMtW - mtTankAt[i].xyz; float s = mtTankAt[i].w, c = sqrt( max( 1.0 - s * s, 0.0 ) ); // w: sine of the turn
+      d = vec3( d.x * c - d.z * s, d.y, d.x * s + d.z * c );
+      if ( abs( d.x ) < mtTankBy[i].x + 0.05 && length( d.yz ) < mtTankBy[i].y + 0.08 ) { vMtTank = vec4( d, 1.0 ); vMtSize = mtTankBy[i]; }
+    }
+  #endif
   #if MT_MAP == 0
     vMtP = vMtW; vMtN = vMtWN;
   #elif MT_MAP == 1
@@ -81,6 +104,7 @@ const NORMALS = /* glsl */`
 
 const FRAG_PARS = /* glsl */`
 ${NORMALS}
+${TANK}
 varying vec3 vMtP; varying vec3 vMtN; varying vec3 vMtW; varying vec3 vMtWN;
 uniform sampler2D mtA, mtB, mtM, mtNoise, mtDetail;
 uniform vec4 mtTile;   // 1 / tile size, tile size, courses per tile, course phase
@@ -95,7 +119,7 @@ uniform vec4 mtMisc;   // normal strength, heat, porosity, wetness
 #if defined( MT_PATINA ) || defined( MT_CHIP )
   uniform vec4 mtPat;  // colour, amount
   uniform vec4 mtPatB; // streakiness, softness, roughness, stain
-  uniform vec3 mtPatC; // height of the layer in metres, share of broad noise in its placement, how far rims are rubbed clean
+  uniform vec4 mtPatC; // height of the layer in metres, share of broad noise in its placement, how far rims are rubbed clean, how much of its placement follows the weather (on paint: how dull the coat is)
 #endif
 uniform float mtRain, mtTime;
 #ifdef MT_PUDDLE
@@ -108,7 +132,7 @@ uniform vec4 mtFlow;   // direction xy, speed, opacity
 #endif
 
 float mtRough, mtMetal, mtAO, mtLift; vec3 mtSlope, mtEmis; // mtLift: height in metres of layers added at runtime
-float mtPool = 0.0; // standing water
+float mtPool = 0.0, mtSheen = 0.0; // standing water, and how clearly it mirrors: hardly at the shore, fully where it is deep
 float mtTooth, mtSpeck; // the arm's length layer, about -0.5..0.5: its height, and the grains of mineral in stone
 struct MtTex { vec4 a; vec4 b; vec4 m; };
 
@@ -149,8 +173,15 @@ void mtPlane( vec2 q, vec2 qx, vec2 qy, float w, float near, float close, inout 
   #ifdef MT_SLAG
     uv -= mtFlow.xy * mtFlow.z * mtTime * mtTile.x; // the crust rides along in one piece
   #endif
-  MtTex t = mtSample( uv, dx, dy );
-  slope = mtUnpack( t.b.rg ) * mtMisc.x;
+  #ifdef MT_BEDS
+    // Close up the tile is enlarged, and its pixels would line up with the screen on a wall seen square on: a weave. Turn it.
+    mat2 turn = mat2( 0.88, 0.475, -0.475, 0.88 );
+    MtTex t = mtSample( turn * uv, turn * dx, turn * dy );
+    slope = mtUnpack( t.b.rg ) * turn * mtMisc.x;
+  #else
+    MtTex t = mtSample( uv, dx, dy );
+    slope = mtUnpack( t.b.rg ) * mtMisc.x;
+  #endif
   if ( near > 0.01 ) {
     vec4 d = textureGrad( mtDetail, q * mtDet.x, qx * mtDet.x, qy * mtDet.x );
     slope += mtUnpack( d.rg ) * mtDet.y * near;
@@ -275,6 +306,23 @@ void mtSurface( inout vec4 diffuseColor ) {
   // Bevels found from curvature: every edge of the mesh wears, whatever the texture does there.
   float curve = mtCurve( normalize( MT_VIEW_N ), -vViewPosition );
   float bevel = smoothstep( 12.0, 75.0, curve ), rim = bevel, nook = 0.0, below = 0.0;
+  vec2 fall = vec2( vMtP.x + vMtP.z, vMtP.y ); // the way water takes: across it, and down
+  #ifdef MT_TANK
+    // On a tank it runs round the shell and straight down the ends. Seams are the edges of the bands and the rims of the ends.
+    vec3 tp = vMtTank.xyz; float onTank = step( 0.999, vMtTank.w ), ends = 0.0, seam = 9.0, rivet = 0.0;
+    if ( onTank > 0.0 ) {
+      float ax = abs( tp.x ), last = vMtSize.x - vMtSize.z;
+      ends = step( last, ax ); fall = vec2( ends > 0.5 ? tp.z : tp.x, tp.y );
+      #ifdef MT_CHIP
+        float inner = ax;
+      #else
+        float inner = abs( ax - vMtSize.x * 0.33 );
+      #endif
+      if ( ends < 0.5 ) seam = abs( min( inner, abs( ax - last + 0.1 ) ) - 0.09 );
+      else seam = vMtSize.z < 0.1 ? max( vMtSize.y - length( tp.yz ), 0.0 ) : ax - last + 0.01;
+      rivet = abs( fract( atan( tp.z, tp.y ) * 6.3662 ) * 2.0 - 1.0 ); // forty to a band: 1 beside one, 0 between two
+    }
+  #endif
   #if defined( MT_EDGE ) || defined( MT_PATINA )
     // Seen along the cube's diagonal, so small marks keep their shape on faces of every direction.
     vec2 cp = vec2( vMtP.x - vMtP.y, ( vMtP.x + vMtP.y ) * 0.577 - vMtP.z * 1.155 ) * 0.87 + vec2( mi.r, mi.b - 0.45 ) * 0.22;
@@ -282,10 +330,30 @@ void mtSurface( inout vec4 diffuseColor ) {
   #endif
   #ifdef MT_EDGE
     // What collects under a bolt or a ledge leaves it in separate threads, each as long as it likes.
-    float thread = texture2D( mtNoise, vec2( ( vMtP.x + vMtP.z + mi.b * 0.03 ) * 3.7, vMtP.y * 0.19 ) ).g;
-    mtSurround( dist, curve, mi.r * 0.7 + fine.r * 0.9 + grain * 0.6, clamp( 0.55 + thread * 1.5 + grain * 0.5, 0.1, 1.5 ) );
+    float thread = texture2D( mtNoise, vec2( ( fall.x + mi.b * 0.03 ) * 3.7, fall.y * 0.19 ) ).g;
+    float seek = dist;
+    #ifdef MT_TANK
+      seek += 99.0 * onTank * mtPatC.w; // a tank knows its edges, so it need not look for them
+    #endif
+    mtSurround( seek, curve, mi.r * 0.7 + fine.r * 0.9 + grain * 0.6, clamp( 0.55 + thread * 1.5 + grain * 0.5, 0.1, 1.5 ) );
     rim = max( bevel, mtRim ); nook = mtNook; below = mtBelow * smoothstep( -0.1, 0.35, thread + fine.r * 0.3 );
   #endif
+
+  // Stone breaks along its worn edges: bites out of every bevel, and on the ground grit packed into the quieter stretches.
+  if ( mtMisc.z > 0.95 && near > 0.0 ) {
+    float lip = bevel * near;
+    if ( lip > 0.0 ) {
+      // Explicit gradients, so the rest of the floor really skips these reads.
+      vec2 mx = px.xz + px.y * vec2( 0.37, 0.71 ), my = py.xz + py.y * vec2( 0.37, 0.71 );
+      vec4 bite = textureGrad( mtNoise, mp * 2.3 + vMtP.y * 0.9, mx * 2.3 + px.y * 0.9, my * 2.3 + py.y * 0.9 );
+      vec4 chew = textureGrad( mtNoise, mp * 8.1 - vMtP.y * 3.1, mx * 8.1 - px.y * 3.1, my * 8.1 - py.y * 3.1 );
+      float gone = lip * smoothstep( -0.05, 0.2, bite.r + chew.g * 0.6 ), grit = lip * smoothstep( 0.0, 0.25, mi.b - 0.4 + bite.g * 0.6 ) * ( 1.0 - gone ) * smoothstep( 0.25, 0.6, normalize( MT_WORLD_N ).y );
+      col *= 1.0 + gone * ( chew.r * 0.6 - 0.12 ) - lip * 0.12;
+      col = mix( col, vec3( 0.052, 0.044, 0.036 ) * ( 1.0 + chew.b * 0.8 + mtSpeck ), grit * 0.8 );
+      mtLift += ( chew.r * 0.5 + bite.r ) * lip * 0.012 - gone * 0.01;
+      mtRough = mix( mtRough, 0.95, max( gone, grit ) ); bevel *= 1.0 - gone; rim = bevel; // broken stone is no paler than the rest
+    }
+  }
 
   #ifdef MT_BOARDS
   {
@@ -313,20 +381,59 @@ void mtSurface( inout vec4 diffuseColor ) {
   #ifdef MT_CHIP
   {
     // Paint broken through to red primer and then steel, from the rims inwards. Rust sits in the older, deeper chips.
-    float f = s.m.b + lo.g * 0.22 + mi.g * 0.3 + grain * 0.3 + rim * ( 0.3 + mi.r * 0.35 + fine.r * 0.35 + s.m.b * 0.35 ) + nook * 0.2 + mtPat.a - 1.0;
+    float dull = mtPatC.w, weep = 0.0, hurt = 0.0;
+    if ( dull > 0.0 ) {
+      // Oxide red under soot. Soot lies on top and hangs below; down the sides the rain has washed lanes through it.
+      float lean = normalize( MT_WORLD_N ).y, lane = thread + fine.r * 0.2, plate = 0.0;
+      float soot = 0.3 + 0.4 * smoothstep( 0.35, 0.95, lean + mi.r * 0.3 ) + 0.35 * smoothstep( 0.1, -0.75, lean + mi.r * 0.4 );
+      float clean = smoothstep( 0.02, 0.3, -lane ) * smoothstep( -0.5, 0.1, lean ) * ( 1.0 - smoothstep( 0.6, 0.95, lean ) );
+      if ( onTank > 0.0 ) {
+        float lap = -0.5 * vMtSize.y, zz = abs( tp.z ), ax = abs( tp.x ), low = smoothstep( 0.3, -0.7, tp.y / vMtSize.y );
+        float hang = smoothstep( -0.18, 0.24, lane + fine.g * 0.22 ); // what runs down does so in separate threads
+        plate = mtHash( sign( tp.x ) * ( 2.0 + ends * 3.0 ) + ( ends < 0.5 && tp.y < lap ? 11.0 : 0.0 ) ) - 0.5;
+        // Water stands along the bands and the rims, longest underneath, and bleeds out beside the rivets.
+        float reach = max( ( 0.05 + 0.08 * low ) * ( 0.6 + rivet * 0.8 + mi.r * 1.3 + fine.r * 1.4 ), 0.008 );
+        weep = ( 1.0 - smoothstep( 0.0, reach, seam ) ) * ( 0.7 + 0.4 * low );
+        // How far below a fitting this is: on the ends the door, its bar and the sight glass, on the shell the manhole and the tappings.
+        float drop = -1.0, len = 0.3 + 0.6 * clamp( lane + 0.3, 0.0, 1.0 );
+        if ( ends > 0.5 ) {
+          drop = zz < 0.4 ? -0.16 - sqrt( 0.16 - zz * zz ) - tp.y : ( zz < 0.49 ? -0.2 - tp.y : -1.0 );
+          if ( zz < 0.075 && tp.y > 0.0 ) drop = 0.4 - tp.y;
+        } else {
+          if ( ax < 0.34 ) { drop = vMtSize.y - tp.y; len *= 1.5; }
+          if ( tp.z > 0.0 && abs( abs( ax - 0.76 ) - 0.38 ) < 0.07 ) drop = 0.14 - tp.y;
+          // The lap of the lower plates flakes, and the saddles hold the wet.
+          float off = tp.y - lap;
+          hurt = 0.34 * ( 1.0 - smoothstep( 0.0, max( 0.05 + 0.05 * mi.g + 0.04 * fine.r, 0.01 ), abs( off + 0.012 ) ) );
+          weep = max( weep, max( hurt * 1.6, hang * 0.8 * step( off, 0.0 ) * ( 1.0 - smoothstep( 0.02, 0.3, -off ) ) ) );
+          weep = max( weep, ( 1.0 - smoothstep( 0.0, reach, max( abs( ax - 1.14 ) - 0.1, 0.0 ) ) ) * smoothstep( -0.1, -0.25, tp.y ) );
+          mtLift += 0.002 * smoothstep( -0.002, 0.002, off ) * near;
+        }
+        if ( drop > 0.0 ) weep = max( weep, hang * ( 1.0 - smoothstep( 0.15 * len, len, drop ) ) );
+        // Carts bump into the lowest part.
+        hurt += ( 0.2 * smoothstep( -0.35, -0.6, tp.y ) + 0.22 * weep ) * smoothstep( -0.1, 0.3, mi.g + fine.g * 0.5 );
+      }
+      vec3 coat = mtTint * mix( vec3( 0.46, 0.4, 0.36 ), vec3( 0.3, 0.38, 0.4 ), plate + 0.5 ) * ( 1.0 + grain * mtDet.z );
+      coat = mix( coat, vec3( 0.014, 0.012, 0.0115 ), soot * ( 1.0 - 0.85 * clean ) );
+      col = mix( col, coat, dull ); mtRough = mix( mtRough, 0.76 - 0.16 * clean + grain * 0.1, dull );
+      mtMetal = mix( mtMetal, 0.5, dull ); // half a metal, so that it throws back red and no grey sky: that is what made it pink
+    }
+    float f = hurt + s.m.b + lo.g * 0.22 + mi.g * 0.3 + grain * 0.3 + rim * ( 0.3 + mi.r * 0.35 + fine.r * 0.35 + s.m.b * 0.35 ) + nook * 0.2 + mtPat.a - 1.0;
     float e = max( fwidth( f ), mtPatB.y ), chip = smoothstep( 0.5 - e, 0.5 + e, f ), bare = smoothstep( 0.56 - e, 0.56 + e, f );
     float rust = bare * smoothstep( -0.1, 0.35, lo.r + mi.b - 0.5 + fine.g * 0.7 + nook * 0.5 );
     float tone = clamp( 0.5 + grain * 1.6 + mtTooth * 1.4 + fine.r * 0.7, 0.0, 1.0 );
-    vec3 steel = mix( mtWearC.rgb * ( 0.75 + grain * 0.6 + mtTooth * 0.7 ), mtPat.rgb * mix( vec3( 0.28 ), vec3( 1.7, 1.55, 1.4 ), tone * tone ), rust );
+    vec3 steel = mix( mix( mtWearC.rgb, vec3( 0.035, 0.032, 0.031 ), dull ) * ( 0.75 + grain * 0.6 + mtTooth * 0.7 ), mix( mtPat.rgb * mix( vec3( 0.28 ), vec3( 1.7, 1.55, 1.4 ), tone * tone ), mix( vec3( 0.014, 0.008, 0.006 ), vec3( 0.075, 0.026, 0.009 ), tone * tone ), dull ), rust );
     // Rust creeps under the film around a chip and washes down from every fixing above.
-    float creep = smoothstep( 0.22, 0.5, f ) * ( 0.35 + 0.65 * clamp( mi.r + 0.5, 0.0, 1.0 ) ) * 0.7, wash = below * ( 0.65 + 0.5 * s.m.b );
+    float creep = smoothstep( 0.22, 0.5, f ) * ( 0.35 + 0.65 * clamp( mi.r + 0.5, 0.0, 1.0 ) ) * 0.7, wash = max( below * ( 0.65 + 0.5 * s.m.b ), weep * ( 1.0 + 0.4 * mi.b + grain ) );
+    creep *= mix( 1.0, 0.15 + weep, dull ); // on the red coat only where water has been
     float seep = clamp( creep + wash * 0.75, 0.0, 0.85 ) * ( 1.0 - chip );
-    col = mix( col, mtPat.rgb * ( 0.7 + tone * 0.6 ), seep ); mtRough = mix( mtRough, 0.78, seep );
+    vec3 run = mix( mtPat.rgb * ( 0.7 + tone * 0.6 ), mix( vec3( 0.1, 0.034, 0.01 ), vec3( 0.014, 0.007, 0.005 ), smoothstep( 0.2, 0.65, seep + grain * 0.5 + fine.r * 0.3 ) ) * ( 0.45 + tone * 1.1 ), dull ); // orange where thin, nearly black where thick
+    col = mix( col, run, dull > 0.0 ? smoothstep( 0.05, 0.5, seep ) * 0.92 : seep ); mtRough = mix( mtRough, 0.78, seep );
     col = mix( col, mix( vec3( 0.045, 0.021, 0.016 ) * ( 0.8 + mtTooth ), steel, bare ), chip );
     col *= 1.0 - 0.5 * chip * ( 1.0 - smoothstep( 0.5, 0.53, f ) );      // shadow under the lip
     mtRough = mix( mtRough, mix( 0.7, mix( 0.34, 0.9, rust ), bare ), chip );
-    mtMetal = mix( mtMetal * ( 1.0 - seep ), bare * ( 1.0 - rust ) * 0.95, chip );
-    s.m.g *= 1.0 - chip; bevel *= 1.0 - chip; rim = 0.0;
+    mtMetal = mix( mtMetal * ( 1.0 - seep * ( 1.0 - 0.7 * dull ) ), bare * ( 1.0 - rust ) * 0.95, chip );
+    s.m.g *= ( 1.0 - chip ) * ( 1.0 - 0.8 * dull ); bevel *= 1.0 - max( chip, dull ); rim = 0.0;
     mtLift -= ( chip * 0.6 + bare * 0.4 - rust * ( 0.4 + grain ) ) * 0.0007 * near;
   }
   #endif
@@ -334,22 +441,35 @@ void mtSurface( inout vec4 diffuseColor ) {
   #ifdef MT_PATINA
   {
     // Rust or verdigris. Placement comes from noise in metres, not from the tile, so it never repeats with it.
-    float across = vMtP.x + vMtP.z + mi.r * 0.14 + mi.b * 0.05; // bent, so runs never end in straight sides
-    float run = texture2D( mtNoise, vec2( across * 0.67, vMtP.y * 0.11 ) ).r;
-    float drip = texture2D( mtNoise, vec2( across * 2.9, vMtP.y * 0.17 ) ).g;
+    float across = fall.x + mi.r * 0.14 + mi.b * 0.05; // bent, so runs never end in straight sides
+    float run = texture2D( mtNoise, vec2( across * 0.67, fall.y * 0.11 ) ).r;
+    float drip = texture2D( mtNoise, vec2( across * 2.9, fall.y * 0.17 ) ).g;
     vec4 crumb = vec4( 0.0 ); vec2 cx = dFdx( cp ) * 3.1, cy = dFdy( cp ) * 3.1;
     if ( near > 0.0 ) crumb = textureGrad( mtNoise, mat2( 0.6, 0.8, -0.8, 0.6 ) * cp * 3.1, cx, cy ) * near;
     // Broad noise suits walls. On a long pipe it only makes bands, so a thin coat is broken up by small patches instead.
-    float f = s.m.b + ( lo.g * 0.75 + lo.r * 0.35 ) * mtPatC.y + mi.g * 0.32 + ( run * mtPatC.y + drip * 0.5 ) * mtPatB.x
-      + ( fine.r * 0.4 + fine.g * 0.25 ) * ( 1.0 - mtPatC.y ) * clamp( 0.6 + lo.b * 0.8, 0.2, 1.2 ) + crumb.r * 0.16 + grain * 0.25 + mtTooth * 0.15 + mtPat.a - 1.0
+    // Weather: green where rain lies and runs, bare brown where the part hangs over itself. Chance only frays that.
+    float sky = normalize( MT_WORLD_N ).y + mi.r * 0.35 + drip * 0.5, chance = 1.0 - 0.72 * mtPatC.w;
+    float f = s.m.b + ( ( lo.g * 0.75 + lo.r * 0.35 ) * mtPatC.y + mi.g * 0.32 ) * chance + ( run * mtPatC.y + drip * 0.5 ) * mtPatB.x
+      + mtPatC.w * ( 0.3 * smoothstep( -0.75, 0.1, sky ) - 0.14 )
+      + ( fine.r * 0.4 + fine.g * 0.25 ) * ( 1.0 - mtPatC.y ) * clamp( 0.6 + lo.b * 0.8, 0.2, 1.2 ) * chance + crumb.r * 0.16 + grain * 0.25 + mtTooth * 0.15 + mtPat.a - 1.0
       + nook * 0.24 + below * 0.3 - rim * mtPatC.z;
+    float pale = 0.6;
+    #ifdef MT_TANK
+      if ( onTank * mtPatC.w > 0.0 ) {
+        // Worn brown beside the rivets, and two runs below the manhole that the rain keeps clean.
+        float gone = 1.0 - smoothstep( 0.0, max( 0.05 * ( 0.7 + rivet * 0.7 + mi.r + fine.r * 1.3 ), 0.008 ), seam );
+        float lane = abs( abs( tp.x + 0.06 ) - 0.27 + mi.b * 0.08 ), down = vMtSize.y - tp.y;
+        gone = max( gone, ( 1.0 - smoothstep( 0.015, 0.05 + 0.03 * fine.r, lane ) ) * ( 1.0 - smoothstep( 0.5, 1.5, down + drip ) ) * ( 1.0 - ends ) );
+        f += 0.05 - 0.45 * gone; pale = 0.3;
+      }
+    #endif
     float e = max( mtPatB.y, fwidth( f ) * 0.7 );
     float stain = smoothstep( 0.2, 0.52, f ), pat = smoothstep( 0.5 - e, 0.5 + e, f ), deep = clamp( ( f - 0.5 ) * 1.6, 0.0, 1.0 );
     // Three tones in separate scales: dark where it is young, the named colour, and dry pale dust on the oldest, thickest part.
     float crust = clamp( mtPatC.x * 600.0, 0.35, 1.0 );
     float v = crumb.r * 0.95 + crumb.g * 0.6 + fine.r * 0.35 + grain * 1.2 + mtTooth * 0.7 - deep * 0.1;
-    float mid = smoothstep( -0.16, 0.12, v ), old = smoothstep( 0.24, 0.5, v );
-    vec3 pc = mtPat.rgb * mix( mix( vec3( 0.3, 0.27, 0.27 ), vec3( 0.9 ), mid ), vec3( 1.65, 1.75, 1.85 ), old * 0.6 );
+    float mid = mix( clamp( 0.45 + drip * 1.3, 0.0, 1.0 ), smoothstep( -0.16, 0.12, v ), pale * 1.6667 ), old = smoothstep( 0.24, 0.5, v );
+    vec3 pc = mtPat.rgb * mix( mix( vec3( 0.3, 0.27, 0.27 ), vec3( 0.9 ), mid ), vec3( 1.65, 1.75, 1.85 ), old * pale );
     pc = mix( mtPat.rgb * 0.8, pc, 0.2 + 0.8 * crust ) * ( 1.0 + mtTooth * 0.7 );
     // It stains the metal well past its own edge.
     col = mix( col, col * 0.5 + mtPat.rgb * 0.3, stain * mtPatB.w );
@@ -443,7 +563,7 @@ void mtSurface( inout vec4 diffuseColor ) {
       float lane = texture2D( mtNoise, vec2( across * 3.1, vMtP.y * 0.21 + mtTime * 0.085 ) ).r;
       runny = smoothstep( 0.06, 0.32, lane + streak * 0.45 - ( h - 0.6 ) * 0.5 ) * film * near * smoothstep( 0.35, 0.8, side ) * ( 1.0 - 0.6 * mtMisc.z );
     }
-    float puddle = 0.0;
+    float puddle = 0.0, wade = 0.0; // standing water, and how far it covers the relief of the stone: none at the shore, all where it is deep
     #ifdef MT_PUDDLE
       // Broad smooth noise, blind to the slabs: water finds its own level, so a pool lies across joints and never frays.
       float bowl = lo.a + mi.a * 0.16 - mix( 0.9, -0.02, wet ), lies = smoothstep( 0.93, 0.985, wn.y ) * step( 0.02, wet );
@@ -452,11 +572,12 @@ void mtSurface( inout vec4 diffuseColor ) {
       vec2 slant = vec2( bx * wy.z - by * wx.z, by * wx.x - bx * wy.x ) / ( abs( area ) < 1e-9 ? 1e-9 : area );
       float shore = bowl / clamp( length( slant ), 0.08, 0.6 ) + ( 0.62 - h ) * 0.03, px1 = max( fwidth( shore ), 0.004 );
       puddle = smoothstep( 0.0, max( 0.045, px1 ), shore ) * lies;
-      float deepness = smoothstep( 0.0, 0.45, shore ) * lies, damp = smoothstep( -0.34 - mi.r * 0.16, -0.01, shore + ( fract( h * 7.0 ) - 0.5 ) * 0.02 ) * lies;
-      // The stone around it has drunk its fill, and under water it is darker still but never hidden.
+      float deepness = smoothstep( 0.0, 0.45, shore ) * lies, damp = smoothstep( -0.8 - mi.r * 0.4, 0.03, shore + mi.b * 0.16 + ( 0.62 - h ) * 0.3 ) * lies;
+      // The stone around it has drunk its fill. The bed starts as dark as that, so no line runs along the shore, and goes on darkening.
       float bed = clamp( 1.1 + dot( mtSlope.xz, vec2( 1.3, 0.9 ) ) + ( h - 0.7 ) * 4.0, 0.3, 2.0 ) * mix( 0.35, 1.0, mtAO );
-      col *= mix( 1.0 - 0.5 * damp, bed * ( 0.78 - 0.3 * deepness ), puddle ); mtRough = mix( mtRough, 0.72, damp * 0.7 ); film = max( film, damp );
-      mtPool = puddle * ( 0.2 + 0.8 * smoothstep( 0.0, 0.2, shore ) );
+      col *= mix( 1.0 - 0.5 * damp, bed * mix( 0.33, 0.24, deepness ), puddle ); mtRough = mix( mtRough, 0.72, damp * 0.7 ); film = max( film, damp );
+      wade = smoothstep( 0.0, 0.2, shore + ( 0.62 - h ) * 0.25 ) * puddle; // high stone breaks the surface first
+      mtPool = puddle; mtSheen = mix( 0.12, 1.0, wade );
     #endif
     // Splash zone above standing water: soaked dark, ragged along its top.
     float tide = 1.0 - smoothstep( 0.55, 1.0, ( vMtW.y - mtShore.x ) / max( mtShore.y * ( 1.0 + mi.r * 0.7 + mi.b * 0.3 ), 1e-3 ) );
@@ -470,12 +591,16 @@ void mtSurface( inout vec4 diffuseColor ) {
     mtRough = mix( mtRough, mix( 0.1, 0.6, mtMisc.z ), runny ); // above 0.46 the renderer does not march reflections
     mtSlope *= 1.0 - 0.3 * film * ( 1.0 - mtMisc.z );
     // Standing water: flat, smooth and dimpled by drops.
-    mtSlope *= 1.0 - puddle * 0.97;
-    mtRough = mix( mtRough, 0.045, smoothstep( 0.3, 0.45, puddle ) ); // a quick step: half-rough water would mirror the sky through walls
-    mtAO = mix( mtAO, 1.0, puddle * 0.8 );
+    mtSlope *= 1.0 - smoothstep( 0.0, 0.55, wade ) * 0.97; // flat first and smooth after, or every ridge along the shore would flash
+    mtRough = mix( mtRough, 0.045, smoothstep( 0.45, 0.95, wade ) );
+    mtAO = mix( mtAO, 1.0, puddle * 0.3 );
+    #ifdef MT_PUDDLE
+      // Wind: slow, shallow waves, so the mirror image bends and never lies there as one even tone.
+      if ( puddle > 0.0 ) mtSlope.xz += ( texture2D( mtNoise, vMtW.xz * 0.83 + mtTime * vec2( 0.021, 0.013 ) ).rb + texture2D( mtNoise, vMtW.zx * 2.1 - mtTime * vec2( 0.017, 0.03 ) ).gr * 0.5 ) * 0.022 * wade;
+    #endif
     if ( up > 0.8 && near > 0.0 ) {
       vec2 r = texture2D( mtRipple, vMtW.xz * 0.72 ).rg + 0.6 * texture2D( mtRipple, vMtW.zx * 1.17 + 0.37 ).gr;
-      mtSlope.xz += r * mix( 0.05 * film, 0.14, puddle ) * mtRain * near;
+      mtSlope.xz += r * mix( 0.05 * film, 0.14, wade ) * mtRain * near;
     }
   }
   #endif
@@ -539,13 +664,16 @@ const POOL = /* glsl */`
     vec2 mt2 = ( sign( mr.xz ) * mtYard.xy - vMtW.xz ) / ( abs( mr.xz ) + 1e-4 ) * sign( mr.xz );
     float mt = max( min( mt2.x, mt2.y ), 0.0 ), mx = vMtW.x + mr.x * mt;
     float gap = mr.z < 0.0 && mt2.y < mt2.x ? smoothstep( mtGap.x - 1.0, mtGap.x + 1.0, mx ) * ( 1.0 - smoothstep( mtGap.y - 1.0, mtGap.y + 1.0, mx ) ) : 0.0;
-    float top = mix( mtYard.z, mtGap.z, gap ), open = smoothstep( top - 1.5, top + 1.5, vMtW.y + mr.y * mt );
+    float top = mix( mtYard.z, mtGap.z, gap ), open = smoothstep( top - 4.0, top + 0.5, vMtW.y + mr.y * mt ); // waves lift the pale horizon over the wall
     float land = 1.0 - smoothstep( 0.5, 0.7, -mr.z / max( length( mr.xz ), 1e-4 ) );
     float crest = mix( 1.0, smoothstep( mtRidge.y - 8.0, mtRidge.y + 8.0, vMtW.y + mr.y * ( mt + mtRidge.x ) ), land );
-    vec3 seen = getIBLRadiance( geometryViewDir, geometryNormal, 0.05 ) * mix( 0.13, mix( 0.16, 0.6, crest ), open );
-    seen = mix( seen, cwHit.rgb, cwHit.a );
+    vec3 sky = getIBLRadiance( geometryViewDir, geometryNormal, 0.05 ) * 0.75, seen = sky * mix( 0.2, mix( 0.35, 1.0, crest ), open );
+    // STOPGAP, remove once cwReflect leaves gas out: last frame holds the steam, which would turn a pool white. Bright grey light
+    // is cut down to a dull sky; fire and lamps have colour and stay.
+    vec3 found = cwHit.rgb - max( min( cwHit.r, min( cwHit.g, cwHit.b ) ) - 0.6 * max( sky.r, max( sky.g, sky.b ) ), 0.0 );
+    seen = mix( seen, found, cwHit.a );
     float mf = pow( 1.0 - saturate( dot( geometryNormal, geometryViewDir ) ), 5.0 );
-    radiance = mix( radiance, seen * ( 0.024 + 0.976 * mf ) / ( 0.04 + 0.96 * mf ), mtPool );
+    radiance = mix( radiance, seen * ( 0.024 + 0.976 * mf ) / ( 0.04 + 0.96 * mf ) * mtSheen, mtPool );
   }
 #endif`;
 

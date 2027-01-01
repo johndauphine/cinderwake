@@ -8,7 +8,7 @@ export class EmitterPool {
     this.streams = streams; this.lights = lights; this.scale = scale;
     this.list = Array.from({ length: MAX }, () => ({
       used: false, keep: false, kind: '', on: true, level: 1, radius: 0.4, rate: 1,
-      pos: new THREE.Vector3(), last: new THREE.Vector3(), dir: new THREE.Vector3(0, 1, 0), dark: false, acc: 0, n: 0, slot: null, ramp: 0,
+      pos: new THREE.Vector3(), last: new THREE.Vector3(), dir: new THREE.Vector3(0, 1, 0), dark: false, acc: 0, n: 0, slot: null, ramp: 0, due: -1, told: false,
       release() { this.used = this.keep = false; },
     }));
   }
@@ -17,7 +17,7 @@ export class EmitterPool {
     if (!this.streams[kind]) { console.error(`vfx: unknown emitter "${kind}"`); return null; }
     const e = this.list.find((s) => !s.used);
     if (!e) return null;
-    e.used = true; e.kind = kind; e.on = true; e.level = o.level ?? 1; e.radius = o.radius ?? 0.4; e.rate = o.rate ?? 1; e.dark = false; e.boost = 1; e.acc = 0; e.n = 0; e.ramp = 0;
+    e.used = true; e.kind = kind; e.on = true; e.level = o.level ?? 1; e.radius = o.radius ?? 0.4; e.rate = o.rate ?? 1; e.dark = false; e.boost = 1; e.acc = 0; e.n = 0; e.ramp = 0; e.due = -1; e.told = false;
     if (o.pos) e.pos.copy(o.pos);
     e.last.copy(e.pos);
     if (o.dir) e.dir.copy(o.dir).normalize(); else e.dir.set(0, 1, 0);

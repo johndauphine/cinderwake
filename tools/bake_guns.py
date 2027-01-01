@@ -3,6 +3,7 @@
 Usage:
   python tools/bake_guns.py                          bake the guns of the game
   python tools/bake_guns.py --page shots/x.html      bake the guns of another page, such as one with a staging copy
+  python tools/bake_guns.py --page ... --keep        and keep what the file holds, while old and new guns are both in use
 
 Run it after any change to src/weapons/models or src/weapons/geo.js. Until then the game still shows the right guns,
 but computes them at every load and logs a warning. Needs the server (tools/serve.py) to be running. The game is opened
@@ -56,24 +57,41 @@ def differences(data):
     return bytes((a - b) & 255 for a, b in zip(data, b"\0" + data[:-1]))
 
 
+def read():
+    """The results in the present file: hash words -> differences."""
+    with open(OUT, "rb") as f:
+        data = gzip.decompress(f.read())
+    count, found = struct.unpack_from("<I", data)[0], {}
+    at = 4 + count * 12
+    for i in range(count):
+        a, b, size = struct.unpack_from("<III", data, 4 + i * 12)
+        found[a, b] = data[at:at + size]
+        at += size
+    return found
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--page", default="index.html")
-    page = p.parse_args().page
+    p.add_argument("--keep", action="store_true")
+    a = p.parse_args()
+    page = a.page
 
     made = play(page, [{"js": RECORD}])["steps"][0].get("js")
     if not isinstance(made, list) or not made:
         sys.exit(f"nothing was baked: {made}")
-    head, body = struct.pack("<I", len(made)), b""
+    results = read() if a.keep else {}
     for key, text in made:
-        data = base64.b64decode(text)
-        head += struct.pack("<III", *map(int, key.split(",")), len(data))
-        body += differences(data)
+        results[tuple(map(int, key.split(",")))] = differences(base64.b64decode(text))
+    head, body = struct.pack("<I", len(results)), b""
+    for key, data in results.items():
+        head += struct.pack("<III", *key, len(data))
+        body += data
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "wb") as f:
         # No time stamp, so that the same guns always give the same file.
         f.write(gzip.compress(head + body, 9, mtime=0))
-    print(f"{len(made)} results, {len(body) / 1e6:.1f} MB, stored as {os.path.getsize(OUT) / 1e6:.2f} MB in {os.path.relpath(OUT, ROOT)}")
+    print(f"{len(results)} results, {len(body) / 1e6:.1f} MB, stored as {os.path.getsize(OUT) / 1e6:.2f} MB in {os.path.relpath(OUT, ROOT)}")
 
     refused = [line for line in play(page, [])["logs"] if "baked.bin" in line]
     if refused:

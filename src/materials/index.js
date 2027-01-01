@@ -21,8 +21,9 @@ import * as THREE from 'three';
 import { createBaker } from './bake.js';
 import { RECIPES } from './recipes.js';
 import { loadScans, disposeScans } from './scans.js';
-import { patchSurface, patchWetOnly } from './surface.js';
+import { patchSurface, patchWetOnly, TANKS } from './surface.js';
 import { cuts, liftVeil, setVeil, veil } from './veil.js';
+import { PROPS } from '../world/layout.js';
 
 const col = (hex) => new THREE.Color(hex);
 
@@ -41,7 +42,7 @@ const SPEC = {
   rubble: { ...STONE, wetness: 0.6, macro: [0.4, 0.06, 0.12, 0], flags: { MT_STOCH: 1, MT_BEDS: 1 } },
   blackIron: { under: ['#5d6164', 0.4, 0.96], edge: 0.36, wetness: 0.5, flags: { MT_STOCH: 1, MT_EDGE: 1 }, macro: [0.28, 0.1, 0.2, 0], fine: [7.7, 0.9, 0.35, 0.014], patina: ['#40291c', 0.63, 0.25, 0.07, 0.9, 0.75, 0.0018, 1, 0.12] },
   rivetPlate: { under: ['#8a9399', 0.28, 0.97], wetness: 0.5, flags: { MT_ROWS: 1, MT_EDGE: 1 }, rows: [2, 0], macro: [0.3, 0.12, 0.3, 0], fine: [7.7, 0.7, 0.3, 0.016], patina: ['#46301f', 0.56, 0.2, 0.08, 0.9, 0.65, 0.0015, 1, 0.12] },
-  verdigrisCopper: { under: ['#c98560', 0.27, 0.97], edge: 0.62, wetness: 0.45, flags: { MT_ROWS: 1, MT_EDGE: 1 }, rows: [2, 0.5], macro: [0.26, 0.1, 0.1, 0], fine: [7.9, 0.55, 0.25, 0.018], patina: ['#33626a', 1.16, 0.7, 0.04, 0.82, 0.6, 0.0007, 0.55, 0.5] },
+  verdigrisCopper: { under: ['#c98560', 0.27, 0.97], edge: 0.62, wetness: 0.45, flags: { MT_ROWS: 1, MT_EDGE: 1 }, rows: [2, 0.5], macro: [0.26, 0.1, 0.1, 0], fine: [7.9, 0.55, 0.25, 0.018], patina: ['#33626a', 1.16, 0.7, 0.04, 0.82, 0.6, 0.0007, 0.55, 0.5, 1] },
   brass: { under: ['#cdb07a', 0.2, 1], edge: 0.5, soft: 0.12, flags: { MT_STOCH: 1, MT_EDGE: 1 }, macro: [0.16, 0.08, 0.04, 0], det: [5, 0.06, 0.16, 0.14], fine: [9, 0.1, 0.1, 0.007], patina: ['#30281e', 0.9, 0.0, 0.2, 0.5, 0.5, 0.0003, 0.6, 0.4] },
   gantryGrate: { map: 'uv', under: ['#868a89', 0.3, 0.96], edge: 0, wetness: 0.4, flags: { MT_CUTOUT: 1 }, side: THREE.DoubleSide, macro: [0.3, 0.1, 0.4, 0] },
   roofSheet: { under: ['#8b9190', 0.4, 0.9], wetness: 0.6, macro: [0.34, 0.12, 0.3, 0], patina: ['#5b3f2c', 0.86, 0.9, 0.2, 0.88, 0.5] },
@@ -73,6 +74,12 @@ const ALIAS = {
 };
 const PAINT = { ochre: '#7d6a3c', teal: '#4a6a69' };
 const MODE = { world: 0, object: 1, uv: 2, board: 2 };
+/** Where the painted and the copper tanks stand, so that rust can start at their bands, seams and fittings. Sizes as in world/props.js. */
+const VESSELS = PROPS.filter((p) => p.type === 'tank' && p.coat !== 'iron').slice(0, TANKS).map(({ x, y = 0, z, yaw, l, d, h, coat }) => {
+  const r = d / 2 - 0.05;
+  return { at: new THREE.Vector4(x, y + h - r - 0.06, z, Math.sin(yaw)), size: new THREE.Vector3((l - 0.1) / 2, r, coat === 'copper' ? 0.36 : 0.07) };
+});
+while (VESSELS.length < TANKS) VESSELS.push({ at: new THREE.Vector4(), size: new THREE.Vector3(-1, -1, 0) });
 
 const DETAIL = /* glsl */`
 uniform sampler2D nA, nB; out vec4 o;
@@ -152,6 +159,7 @@ export async function create(ctx) {
     mtShore: { value: new THREE.Vector2(-1e4, 0) },
     mtYard: { value: new THREE.Vector3(32, 24, 9) }, mtGap: { value: new THREE.Vector3(-13, 15, 1.3) },
     mtRidge: { value: new THREE.Vector2(40, 24) },
+    mtTankAt: { value: VESSELS.map((v) => v.at) }, mtTankBy: { value: VESSELS.map((v) => v.size) },
   };
   const stats = {
     ms: Math.round(performance.now() - t0), loadMs: Math.round(tLoad - t0), scans: Object.keys(scans).length, wantedScans: ids.length,
@@ -164,8 +172,11 @@ export async function create(ctx) {
     const spec = { ...BASE, ...SPEC[name], ...opts }, set = sets[name], size = RECIPES[name].size * spec.scale;
     if (opts.color && PAINT[opts.color]) spec.tint = PAINT[opts.color];
     const tint = col(spec.tint);
+    // Oxide red goes dull under soot where the other coats keep their gloss, and it keeps its hue: faded, it would turn pink.
+    const oxide = name === 'paintedSteel' && tint.g < tint.r * 0.2;
+    if (oxide) { spec.patina = [...spec.patina.slice(0, 6), 0, 1, 0, 1]; spec.wetness *= 0.6; }
     // Weathered paint: callers name the hue, sun and salt have taken a quarter of its strength.
-    if (name === 'paintedSteel') { const l = tint.r * 0.2126 + tint.g * 0.7152 + tint.b * 0.0722; tint.lerp(col(0).setRGB(l * 0.92, l, l * 1.12), 0.2).multiplyScalar(1 / (1 + l * 2.2)); }
+    if (name === 'paintedSteel') { const l = tint.r * 0.2126 + tint.g * 0.7152 + tint.b * 0.0722; tint.lerp(col(0).setRGB(l * 0.92, l, l * 1.12), oxide ? 0.04 : 0.2).multiplyScalar(1 / (1 + l * 2.2)); }
     const flags = { MT_MAP: MODE[spec.map] ?? 1, ...spec.flags };
     if (spec.wetness > 0) flags.MT_WET = 1;
     if (spec.map === 'board') flags.MT_ALONG = 1;
@@ -184,10 +195,10 @@ export async function create(ctx) {
       mtFlow: { value: new THREE.Vector4(...spec.flow, spec.opacity) },
     };
     if (spec.patina) {
-      const [c, amount, streak, soft, rough, stain, lift = 0.0004, broad = 1, rub = 0] = spec.patina;
+      const [c, amount, streak, soft, rough, stain, lift = 0.0004, broad = 1, rub = 0, weather = 0] = spec.patina;
       u.mtPat = { value: new THREE.Vector4(...col(c).toArray(), amount) };
       u.mtPatB = { value: new THREE.Vector4(streak, soft, rough, stain) };
-      u.mtPatC = { value: new THREE.Vector3(lift, broad, rub) };
+      u.mtPatC = { value: new THREE.Vector4(lift, broad, rub, weather) };
     }
     const m = spec.physical ? new THREE.MeshPhysicalMaterial(spec.physical) : new THREE.MeshStandardMaterial();
     m.roughness = 1; m.metalness = 1;

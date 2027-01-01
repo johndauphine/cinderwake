@@ -20,20 +20,23 @@ const SHAPES = {
   gate: '<path d="M3 22V11a9 9 0 0 1 18 0v11z"/><path class="solid" d="M8 12h8l-4 6z"/>',
   strike: '<path d="M12 2L22 20H2z"/><path class="solid" d="M11 8h2v6h-2zM11 15.500h2v2h-2z"/>',
 };
-const FOE = new Set(['foe', 'brand', 'strike', 'fort', 'saint', 'gate']);
+/** Threats, drawn in the colour of danger. */
+const FOE = new Set(['foe', 'brand', 'strike', 'fort', 'saint']);
 /** Kinds that tell the player where to go: these step aside rather than vanish. */
 const GOAL = new Set(['objective', 'press']);
 /** Corners the instruments own, in em: [side (-1 left, 1 right), end (-1 top, 1 bottom), width, height]. */
 const KEEP = [[-1, -1, 24, 8], [1, -1, 17, 9], [-1, 1, 11, 10], [1, 1, 27, 10]];
 /** Half width of the header and its depth from the top of the screen, and the clear space round the reticle, in em. */
 const HEADER_X = 21, HEADER_Y = 13.6, RING = 5.2;
-/** Where a first-time prompt sits, in em: left and right of the middle, top and bottom above the lower edge. */
-const TIP = [4.5, 31.5, 20.8, 8.6];
+/** Where a hint sits, in em: left and right of the middle, top and bottom above the lower edge. */
+const TIP = [-19, 19, 8.5, 0];
 /** Top and bottom of the words under the reticle, in em below the middle. They come first: no marker covers them. */
 const WORDS = [10.1, 13.6];
 /** The notices at the right: width, and top and bottom below the upper edge. */
 const NOTE = [29, 11, 21];
 const SAFE_EM = 116, MARGIN_EM = 4.6;
+/** From this many enemies on, their edge markers are grouped by direction, each group this wide in radians. */
+const CROWD = 6, SECTOR = 0.8;
 /** Half the width and height a marker takes up at the edge of the screen, in em, and the gap left between two. */
 const SIZE = { saint: [4.6, 4.2], gate: [3.4, 2.3] }, PLAIN = [2.3, 2.3], GAP = 0.5;
 const _v = new THREE.Vector3();
@@ -44,10 +47,10 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
     const h = el('div', 'mk', parent), arrow = el('div', 'ar', h), inner = el('div', 'in', h);
     arrow.innerHTML = '<svg viewBox="-24 -24 48 48"><path d="M0 -23L7 -14L0 -17L-7 -14z"/></svg>';
     const sh = el('div', '', inner), lb = el('div', 'lb', inner);
-    return { h, arrow, sh, lb, kind: '', out: false, x: 0, y: 0, count: 1, label: '' };
+    return { h, arrow, sh, lb, kind: '', out: false, x: 0, y: 0, alpha: 0, count: 1, label: '' };
   });
   const custom = new Map(), hero = { on: false, x0: 0, x1: 0, y0: 0, y1: 0 };
-  let n = 0, W = 1, H = 1, em = 16, half = 1, titled = false, panel = null, tip = false, noted = false, words = 0;
+  let n = 0, W = 1, H = 1, em = 16, half = 1, panel = null, tip = false, noted = false, words = 0, crowded = false;
 
   const behindHero = (x, y) => hero.on && x > hero.x0 && x < hero.x1 && y > hero.y0 && y < hero.y1;
 
@@ -60,12 +63,14 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
       || (tip && meets(at.x, at.y, side, below, TIP[0], TIP[1], low - TIP[2], low - TIP[3]))
       || (noted && meets(at.x, at.y, side, below, half / em - NOTE[0], half / em + 3, NOTE[1] - low, NOTE[2] - low));
   }
+  /** Whether a place on the frame lies in the direction of `at`, with the frame's sides counted as equally long. */
+  const sameWay = (x, y, hx, hy) => { const a = Math.atan2(x / hx, y / hy) - Math.atan2(at.x / hx, at.y / hy); return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < SECTOR; };
   /**
    * Stacks an edge marker clear of those already there, along the side it is on. Threats are put first and go to the nearer
    * side of each other; gates and goals go under them, or above where there is no more room below. Markers of one kind that
    * meet become one with a count, but a gate keeps its name. Returns false when it was counted in or nothing is free.
    */
-  function stack(kind, hx, top, bottom) {
+  function stack(kind, hx, top, bottom, alpha) {
     const [w, h] = SIZE[kind] || PLAIN, under = kind === 'gate' || GOAL.has(kind), upright = Math.abs(at.x) > hx - 2, x0 = at.x, y0 = at.y;
     for (const turn of [1, -1]) {
       let way = 0;
@@ -75,7 +80,11 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
         for (let i = 0; i < n && !hit; i++) {
           const o = pool[i], ox = o.x / em, oy = o.y / em, [ow, oh] = SIZE[o.kind] || PLAIN;
           if (!o.out) continue;
-          if (o.kind === kind && kind !== 'gate' && Math.hypot(ox - at.x, oy - at.y) < 4.2) { o.count++; return false; }
+          if (o.kind === kind && kind !== 'gate' && (Math.hypot(ox - at.x, oy - at.y) < 4.2 || (crowded && kind === 'foe' && sameWay(ox, oy, hx, bottom)))) {
+            o.count++;
+            if (alpha > o.alpha) setOpacity(o.h, o.alpha = alpha);
+            return false;
+          }
           if (Math.abs(ox - at.x) < w + ow + GAP - 0.01 && Math.abs(oy - at.y) < h + oh + GAP - 0.01) hit = { x: ox, y: oy, w: ow, h: oh };
         }
         if (!hit) return true;
@@ -112,8 +121,6 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
       veiled = false;
     }
     if (meets(at.x, at.y, side, below, -HEADER_X, HEADER_X, -low, HEADER_Y - low)) { if (goal) at.y = HEADER_Y - low + 1.5; else return 0; }
-    // The banner's band starts 27% down the screen.
-    if (titled && meets(at.x, at.y, side, below, -24, 24, -0.46 * low, 10 - 0.46 * low)) return 0;
     for (const [s, end, w, h] of KEEP) if (s * at.x + side > half / em - w && end * at.y + (end > 0 ? below : 1.4) > low - h - 2.1) return 0;
     if (covered(side, below)) return 0;
     return !goal && veiled ? 0.22 : 1;
@@ -139,7 +146,7 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
       if (covered(1.4, 1.4)) return;
       const side = big ? 4.6 : named ? 3 : 1.4;
       if (overWords(side, named ? 4.6 : 1.4)) { if (!beside(side)) return; sx = at.x * em; }
-      if (!stack(kind, hx / em, 13 - H / 2 / em, H / 2 / em - 14.5) || covered(1.4, 1.4)) return;
+      if (!stack(kind, hx / em, 13 - H / 2 / em, H / 2 / em - 14.5, alpha) || covered(1.4, 1.4)) return;
       sx = at.x * em; sy = at.y * em;
     } else {
       at.x = sx / em; at.y = sy / em;
@@ -160,13 +167,13 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
     setOpacity(m.h, alpha);
     setOpacity(m.arrow, out ? 1 : 0);
     if (out) setTransform(m.arrow, `rotate(${Math.atan2(sx, -sy).toFixed(2)}rad)`);
-    m.out = out; m.x = sx; m.y = sy; m.count = 1; m.label = out && !named ? '' : label || '';
+    m.out = out; m.x = sx; m.y = sy; m.alpha = alpha; m.count = 1; m.label = out && !named ? '' : label || '';
   }
 
   return {
-    /** Call first each frame with the window size, the interface scale in pixels per em, the hero's feet or null, and what is open: a banner, the rectangle of a panel, a tip, notices, and half the width in em of the words under the reticle. */
-    begin(w, h, scale, feet = null, banner = false, rect = null, tipped = false, notices = false, telling = 0) {
-      W = w; H = h; em = scale; n = 0; titled = banner; panel = rect; tip = tipped; noted = notices; words = telling;
+    /** Call first each frame with the window size, the interface scale in pixels per em, the hero's feet or null, and what is open: the rectangle of a panel, a tip, notices, half the width in em of the words under the reticle, and how many enemies will be marked. */
+    begin(w, h, scale, feet = null, rect = null, tipped = false, notices = false, telling = 0, enemies = 0) {
+      W = w; H = h; em = scale; n = 0; panel = rect; tip = tipped; noted = notices; words = telling; crowded = enemies >= CROWD;
       half = Math.min(W - MARGIN_EM * em, SAFE_EM * em) / 2;
       hero.on = false;
       if (!feet) return;
@@ -190,8 +197,11 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
         put(o.pos, o.kind || 'objective', o.label);
       }
       for (let i = 0; i < n; i++) { const m = pool[i]; setText(m.lb, m.count > 1 ? `${m.count}` : m.label); }
+      for (let i = 0; i < pool.length; i++) setClass(pool[i].h, 'off', i >= n);
       for (let i = n; i < pool.length; i++) setOpacity(pool[i].h, 0);
     },
     clear() { custom.clear(); },
+    /** Removes every lasting marker of one kind. */
+    drop(kind) { for (const [id, o] of custom) if (o.kind === kind) custom.delete(id); },
   };
 }

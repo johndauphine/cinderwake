@@ -25,7 +25,8 @@ export function createFx(ctx, group, kit, f, props, out) {
   // The falling water itself is drawn by src/vfx/gates.js; here only the spray it throws up is placed.
   for (const s of out.falls) emitters.push({ kind: 'spray', pos: s.pos.clone().addScaledVector(s.in, 0.6).add(v3(0, 0.15, 0)), dir: s.in.clone(), radius: s.w * 0.45, rate: 1 });
   // Waves breaking on the footings of the collapsed north wall.
-  emitters.push({ kind: 'breaker', pos: v3(2, -0.4, -25.2), dir: v3(0, 0, 1), radius: 4, rate: 1 });
+  emitters.push({ kind: 'breaker', pos: v3(2, -2.6, -25.2), dir: v3(0, 0, 1), radius: 4, rate: 1 });
+  emitters.push({ kind: 'breaker', pos: v3(-9.5, -2.6, -25.4), dir: v3(0, 0, 1), radius: 3, rate: 1 });
 
   // Wash spreading over the paving at the foot of the west gate.
   const w = out.falls.find((s) => s.pos.y === 0), wash = new THREE.PlaneGeometry(w.w + 3, 4.6);

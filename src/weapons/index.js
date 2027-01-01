@@ -17,6 +17,8 @@
  * HUD state: `hud` { id, heat, banked, locked, spread, vent: { from } | null, flasks }, one reused object. Also on the system itself:
  *            heat, banked (0..1, the share of the full damage bonus), locked, venting, spread, flasks, cooking, blocked (a wall
  *            is in front of the muzzle), aimPoint, aimTarget.
+ *            hud.block is null while rounds reach what the reticle points at, or { point, dist }: where something solid stops them
+ *            short of it, and how far that is from the muzzle.
  * ventPhase  for the hands: 0 idle, to 0.5 while the vent bar is hauled back, 0.5 while it is held open, to 1 as it slams home.
  *
  * kick       { back, rise, roll } of the gun in hand right now, in metres and radians, 0 at rest. Whoever holds the gun moves
@@ -35,8 +37,9 @@ import { ready } from './baked.js';
 import { createBallistics, WORLD } from './ballistics.js';
 import { createFlasks } from './flasks.js';
 import { createHeat } from './heat.js';
-import { createMotion, poseHeat, poseVent, poseWedge } from './motion.js';
+import { createMotion, poseHeat, poseVent, poseWedge, SHED } from './motion.js';
 import { SPECS, ORDER, FLASK, STEAM } from './specs.js';
+import { breath } from '../core/breath.js';
 
 const SWAP_TIME = 0.42;
 const SPENT = 40;
@@ -44,31 +47,36 @@ const SPENT = 40;
 export async function create(ctx) {
   await ready();
   const S = ctx.systems, { events } = ctx, rng = ctx.rng.fork(17);
-  const arsenal = createArsenal(ctx), ballistics = createBallistics(ctx, arsenal), flasks = createFlasks(ctx, arsenal, ballistics);
+  const arsenal = createArsenal(ctx);
+  await breath();
+  const ballistics = createBallistics(ctx, arsenal), flasks = createFlasks(ctx, arsenal, ballistics);
   const v = new THREE.Vector3(), d = new THREE.Vector3(), e = new THREE.Vector3(), q = new THREE.Quaternion();
   const wall = { point: new THREE.Vector3(), normal: new THREE.Vector3(), dist: 0 };
 
-  const guns = new Map(ORDER.map((id) => {
+  const guns = new Map();
+  for (const id of ORDER) {
+    await breath();
     const spec = SPECS[id], object = arsenal.build(id), heat = createHeat(spec);
     object.visible = false;
     // Baked now, because it takes too long to do at the first swap.
+    await breath();
     arsenal.slim(id);
     ctx.scene.add(object);
     const node = (n) => object.getObjectByName(n);
-    return [id, {
+    guns.set(id, {
       id, name: id, label: spec.label, spec, object, state: heat, motion: createMotion(),
       muzzle: node('muzzle'), bores: spec.bores.map(node), ventNode: node('vent'), ejectNode: node('eject'),
-      interval: 60 / spec.rpm, shown: false, wait: 0, bloom: 0, step: 0, calm: 9, steam: null,
+      interval: 60 / spec.rpm, shown: false, shed: 0, shedT: 0, wait: 0, bloom: 0, step: 0, calm: 9, steam: null,
       get heat() { return heat.heat; },
       get spread() { return cone(this); },
-    }];
-  }));
+    });
+  }
 
   // `cur` is the gun chosen; `held` is the one really in the hand, which during a swap may be another or none.
   let cur = guns.get(ORDER[0]), held = cur, socket = null, stows = null;
   let last = ORDER[1], swapT = 0, trigger = 0, firedFrame = -9, ventFrame = -9, ventGun = null, swapFrame = -9, dryT = 0;
   const queue = [];      // second bore of the Hullgate
-  const hudVent = { from: 0 }, hud = { id: cur.id, heat: 0, banked: 0, locked: false, spread: 0, vent: null, flasks: flasks.count };
+  const hudVent = { from: 0 }, hud = { id: cur.id, heat: 0, banked: 0, locked: false, spread: 0, vent: null, block: null, flasks: flasks.count };
 
   const aiming = () => !!(S.player?.aiming ?? S.player?.state?.aiming ?? S.input?.down?.('aim'));
   function cone(g) {
@@ -93,10 +101,11 @@ export async function create(ctx) {
     return [name, { mesh, next: 0, bodies: new Array(SPENT).fill(null) }];
   }));
 
-  function eject(gun) {
+  /** aside: metres to the left of the port's middle. */
+  function eject(gun, aside = 0) {
     const s = spent[gun.spec.eject], ph = S.physics;
     if (!s || !ph?.addBody || ph.stub) return;
-    worldPos(gun.ejectNode, v);
+    worldPos(gun.ejectNode, v).addScaledVector(worldDir(gun.ejectNode, 0, d), aside);
     const i = s.next;
     s.next = (i + 1) % SPENT;
     s.bodies[i]?.remove?.();
@@ -121,7 +130,8 @@ export async function create(ctx) {
     else ballistics.shoot(gun.id, spec, spreadNow, banked);
     // The renderer's effect already draws both bores, so each Hullgate barrel asks for a smaller flash.
     S.vfx?.muzzle?.({ pos: v, dir: shot.dir, weapon: gun.id, scale: spec.bores.length > 1 ? 0.8 : spec.flash });
-    if (spec.eject) eject(gun);
+    // The Hullgate keeps its spent charges until the breech opens.
+    if (spec.bores.length > 1) { gun.shed++; gun.shedT = SHED - spec.boreDelay * bore; } else if (spec.eject) eject(gun);
     gun.motion.fired(bore);
     gun.motion.jump(spec.kick, bore);
 
@@ -235,7 +245,7 @@ export async function create(ctx) {
     if (!guns.has(id) || id === cur.id || ctx.time.frame === swapFrame) return false;
     swapFrame = ctx.time.frame;
     shutVent(cur);
-    queue.length = 0;
+    queue.length = cur.shed = 0;
     flasks.cancel();
     const from = cur;
     last = from.id;
@@ -283,6 +293,7 @@ export async function create(ctx) {
     // A locked gun flares and beats slowly until it is cold, so the lock can be read from the metal alone.
     const { lock } = g.object.userData;
     lock.value += ((h.locked ? 0.8 + 0.2 * Math.cos(ctx.time.t * 8) : 0) - lock.value) * Math.min(1, dt * 14);
+    if (g.shed > 0 && (g.shedT -= dt) <= 0) while (g.shed > 0) { eject(g, g.shed > 1 ? 0.016 : -0.016); g.shed--; }
     g.motion.settle(dt, g.spec.kick.settle);
     g.motion.update(g.object, dt, h.heat, h.venting, g === cur ? trigger : 0, g.interval);
     if (!h.venting) return;
@@ -322,7 +333,7 @@ export async function create(ctx) {
     blast: ballistics.blast,
     hitStop: ballistics.hitStop,
     reset() {
-      guns.forEach((g) => { shutVent(g); g.state.reset(); g.motion.reset(); g.wait = g.bloom = 0; g.object.userData.heat.x = g.object.userData.heat.y = g.object.userData.soak.value = g.object.userData.lock.value = 0; });
+      guns.forEach((g) => { shutVent(g); g.state.reset(); g.motion.reset(); g.wait = g.bloom = g.shed = 0; g.object.userData.heat.x = g.object.userData.heat.y = g.object.userData.soak.value = g.object.userData.lock.value = 0; });
       queue.length = 0; swapT = 0;
       flasks.reset();
       ballistics.clear();
@@ -352,7 +363,9 @@ export async function create(ctx) {
     fixedUpdate(dt) { flasks.fixedUpdate(dt); },
     lateUpdate() {
       // Keep the reticle's wall warning live even when not shooting.
-      if (S.player?.pos && cur.object.visible && held === cur) ballistics.solve(worldPos(cur.muzzle, v), cur.spec.range);
+      const ready = S.player?.pos && cur.object.visible && held === cur;
+      if (ready) ballistics.solve(worldPos(cur.muzzle, v), cur.spec.range);
+      hud.block = ready ? ballistics.obstacle() : null;
     },
     dispose() {
       ballistics.clear(); flasks.dispose();

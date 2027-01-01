@@ -21,7 +21,7 @@ export class Being {
     this.tread = new Float32Array(this.feet.length / FOOT * 3); // where each foot is drawn, lifted or not
     this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3(); this.want = new THREE.Vector3(); this.look = new THREE.Vector3(); this.was = new THREE.Vector3();
     this.radius = spec.radius; this.height = spec.height;
-    this.capsule = spec.flies ? null : { pos: this.pos, radius: type === 'saint' ? 0.9 : spec.radius, height: spec.height, stepHeight: type === 'saint' ? 0.7 : 0.4, mass: spec.mass, solid: true };
+    this.capsule = spec.flies ? null : { pos: this.pos, radius: type === 'saint' ? 1.05 : spec.radius, height: spec.height, stepHeight: type === 'saint' ? 0.7 : 0.4, mass: spec.mass, solid: true };
     this.react = { clip: null, t: 0, rate: 1, gain: 0, last: 0, yaw: 0 };
     this.push = { x: 0, z: -1 };        // which way the last blow sent it, in its own frame
     this.knock = { t: 9, k: 0, x: 0, z: 0, plate: -1 }; // the last hit: time since, strength, direction in its own frame, plate struck
@@ -105,7 +105,7 @@ export class Being {
 
   /** Heat follows the core: flares when hurt, gathers in the weapon before it fires, and dies away after death. */
   glow(dt) {
-    const p = this.pose, cool = this.dead ? (1 - ease(this.deadT / (this.type === 'saint' ? 10 : 5))) * (0.9 + 0.1 * Math.sin(this.time * 23 + this.seed * 9)) : 1;
+    const p = this.pose, boss = this.type === 'saint', cool = this.dead ? (boss ? 1.5 * Math.exp(-this.deadT / 24) : 1 - ease(this.deadT / 5)) * (0.9 + 0.1 * Math.sin(this.time * 23 + this.seed * 9)) : 1;
     this.flare *= Math.exp(-4 * dt);
     this.primed *= Math.exp(-6 * dt);
     if (this.dead) this.deadT += dt;

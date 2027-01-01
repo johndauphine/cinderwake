@@ -334,7 +334,7 @@ function exchanger(b) {
   for (const x of [-0.1, 0.1]) for (const y of [-0.12, 0.12]) b.add(xf(lathe([[0.017, 0, 0], [0.017, 0.045, 0]], 14), at(x, y, 0.05, [90, 0, 0])), SURF.iron, 'chest');
 
   // Two fin banks over vertical tubes, either side of the pressure flask. A few fins are bent.
-  const fin = outline([[-0.046, -0.05], [0.046, -0.05], [0.05, 0.026], [0.032, 0.05], [-0.036, 0.05], [-0.05, 0.03]], 0.01, 0.06, 1);
+  const fin = [[-0.046, -0.05], [0.046, -0.05], ...range(0, Math.PI, 9).map((a) => [Math.sign(Math.cos(a)) * 0.05 * Math.abs(Math.cos(a)) ** 0.6, 0.004 + 0.046 * Math.sin(a) ** 0.6])];
   const N = 13;
   for (const s of [-1, 1]) {
     for (let k = 0; k < N; k++) {
@@ -387,7 +387,7 @@ function exchanger(b) {
       const m = Math.sin(t * Math.PI) ** 2 * 0.85, e = smooth(0.2, 0.8, t);
       return [[ends[0], (1 - m) * (1 - e)], [ends[1], (1 - m) * e], [mid, m]];
     };
-    b.add(hose(path, r, { rib, pitch: r, seg: 8 }), SURF.rubber, skin);
+    b.add(hose(path, r, { rib: rib * 0.8, pitch: r * 1.5, seg: r < 0.01 ? 6 : 8 }), SURF.rubber, skin);
     const a = samples[0], z = samples[60];
     b.add(xf(fitting(r + rib, 0.022), frameAt(a.p, a.w)), SURF.brass, ends[0]);
     b.add(xf(fitting(r + rib, 0.022), frameAt(z.p, z.w.clone().negate())), SURF.brass, ends[1]);
@@ -469,17 +469,17 @@ function pauldrons(b) {
 // ---------------------------------------------------------------- arms and hands (modelled hanging, then posed)
 
 const SLEEVE = new Loft([
-  { t: 0, c: [0, -0.285, 0], rx: 0.067, rf: 0.0721, rb: 0.0721 },
+  { t: 0, c: [0, -0.285, 0], rx: 0.057, rf: 0.062, rb: 0.062 },
   { t: 0.32, c: [0, -0.18, 0], rx: 0.0785, rf: 0.0837, rb: 0.085 },
   { t: 0.62, c: [0, -0.08, 0], rx: 0.0889, rf: 0.0927, rb: 0.0953 },
   { t: 0.85, c: [-0.002, 0, 0], rx: 0.0927, rf: 0.1005, rb: 0.103 },
   { t: 1, c: [-0.01, 0.055, 0], rx: 0.0644, rf: 0.0773, rb: 0.0799 },
 ]);
 const FORE = new Loft([
-  { t: 0, c: [0, -0.565, 0], rx: 0.0484, rf: 0.0578, rb: 0.0578, n: 2.2 },
-  { t: 0.35, c: [0, -0.48, 0], rx: 0.0631, rf: 0.0685, rb: 0.0685, n: 2.3 },
-  { t: 0.75, c: [0, -0.38, 0], rx: 0.0766, rf: 0.0806, rb: 0.082, n: 2.3 },
-  { t: 1, c: [0, -0.31, 0], rx: 0.0698, rf: 0.0752, rb: 0.0752 },
+  { t: 0, c: [0, -0.565, 0], rx: 0.036, rf: 0.046, rb: 0.046, n: 2.2 },
+  { t: 0.35, c: [0, -0.48, 0], rx: 0.053, rf: 0.0605, rb: 0.0605, n: 2.3 },
+  { t: 0.75, c: [0, -0.38, 0], rx: 0.071, rf: 0.0765, rb: 0.078, n: 2.3 },
+  { t: 1, c: [0, -0.31, 0], rx: 0.057, rf: 0.063, rb: 0.063 },
 ]);
 const foreT = (y) => (y + 0.565) / 0.255;
 
@@ -487,8 +487,8 @@ function arms(b) {
   const crease = (th, t) => 0.0035 * Math.sin(t * 34 + Math.sin(th * 2 + 1) * 1.6) + 0.002 * Math.sin(t * 61 + th * 2);
   b.both(A(SLEEVE.mesh(20, 14, { disp: crease, capEnd: true })), SURF.quilt, armSkin, UNDER);
   b.both(A(FORE.mesh(20, 6)), SURF.quilt, armSkin, UNDER);
-  const elbow = new Loft([{ t: 0, c: [0, -0.372, 0], rx: 0.0795, rf: 0.0838, rb: 0.085 }, { t: 0.5, c: [0, -0.302, 0], rx: 0.0755, rf: 0.0805, rb: 0.0815 }, { t: 1, c: [0, -0.232, 0], rx: 0.0762, rf: 0.0812, rb: 0.0822 }]);
-  b.both(A(bellows(elbow, 0, 1, 4, -0.003, 0.0055, 22)), SURF.rubber, armSkin, UNDER);
+  const elbow = new Loft([{ t: 0, c: [0, -0.366, 0], rx: 0.0715, rf: 0.077, rb: 0.0785 }, { t: 0.5, c: [0, -0.302, 0], rx: 0.0655, rf: 0.0705, rb: 0.0715 }, { t: 1, c: [0, -0.238, 0], rx: 0.072, rf: 0.077, rb: 0.078 }]);
+  b.both(A(bellows(elbow, 0, 1, 5, -0.001, 0.0095, 20)), SURF.rubber, armSkin, UNDER);
   const em = elbow.map(-62, 0.5, { h: 0.007, flat: 0.3 });
   b.both(A(plate(em, disc(0.043, 28), { t: 0.01, b: 0.0026, crown: 0.012, loops: 4, back: true, face: [[0.008, 0], [0.0095, -0.0018]] })), SURF.plate, 'lowerArmL');
   b.both(A(seat(em, bolt(0.009, 0.007), 0, 0, 0.0105)), SURF.brass, 'lowerArmL');
@@ -498,11 +498,11 @@ function arms(b) {
   // Vambraces: an outer and an inner shell, latched together.
   const shape = (map, k) => (x, y, h) => map(x * lerp(0.97, 1.22, smooth(-0.09, 0.09, y)), y, h + k * (1 - smooth(0, 0.05, Math.abs(x))));
   const out = shape(FORE.map(-14, foreT(-0.438), { h: 0.013 }), 0.005), inn = shape(FORE.map(166, foreT(-0.438), { h: 0.009 }), 0);
-  const vo = outline([[-0.088, 0.084], [-0.035, 0.1], [0.035, 0.1], [0.088, 0.084], [0.078, -0.07], [0.036, -0.094], [-0.036, -0.094], [-0.078, -0.07]], 0.013, 0.015);
+  const vo = outline([[-0.088, 0.084], [-0.035, 0.1], [0.035, 0.1], [0.088, 0.084], [0.074, -0.042], [0.036, -0.064], [-0.036, -0.064], [-0.074, -0.042]], 0.013, 0.015);
   b.both(A(plate(out, vo, { t: 0.01, b: 0.0026, loops: 5, back: true, face: [[0.008, 0.0014], [0.012, 0.0014, 1], [0.0145, -0.001]] })), SURF.plate, 'lowerArmL');
-  b.both(A(plate(inn, outline([[-0.082, 0.07], [0.082, 0.07], [0.072, -0.075], [-0.072, -0.075]], 0.014, 0.018), { t: 0.007, b: 0.002, loops: 3, face: [[0.008, 0], [0.01, -0.0015]] })), SURF.plateDark, 'lowerArmL');
-  b.both(A(scatter(out, [[-0.052, 0.068], [0.052, 0.068], [-0.043, -0.062], [0.043, -0.062]], rivet(0.0048), 0.001)), SURF.steel, 'lowerArmL');
-  for (const y of [0.042, -0.036]) for (const [d, s] of [[76, SURF.steel], [256, SURF.iron]]) b.both(A(latch(FORE.map(d, foreT(-0.438 + y), { h: 0.0035 }), 0, 0, 0, 0.03)), s, 'lowerArmL');
+  b.both(A(plate(inn, outline([[-0.08, 0.07], [0.08, 0.07], [0.068, -0.05], [-0.068, -0.05]], 0.014, 0.018), { t: 0.007, b: 0.002, loops: 3, face: [[0.008, 0], [0.01, -0.0015]] })), SURF.plateDark, 'lowerArmL');
+  b.both(A(scatter(out, [[-0.052, 0.068], [0.052, 0.068], [-0.045, -0.04], [0.045, -0.04]], rivet(0.0048), 0.001)), SURF.steel, 'lowerArmL');
+  for (const y of [0.046, -0.018]) for (const [d, s] of [[76, SURF.steel], [256, SURF.iron]]) b.both(A(latch(FORE.map(d, foreT(-0.438 + y), { h: 0.0035 }), 0, 0, 0, 0.03)), s, 'lowerArmL');
   // Left forearm: depth gauge. Right forearm: coolant junction feeding the weapon hand.
   b.add(A(seat(out, join(
     lathe([[0.027, -0.004, 0], [0.029, 0.004], [0.029, 0.016], [0.024, 0.02], [0.0225, 0.014], [0.0001, 0.0135, 0]], 30),
@@ -518,7 +518,7 @@ function arms(b) {
     return (up ? SLEEVE : FORE).at(d * DEG, clamp(up ? (y + 0.285) / 0.34 : foreT(y)), h).applyMatrix4(ARM_MATRIX);
   });
   const path = new Path([v(0.15, 1.52, -0.264), v(0.19, 1.53, -0.229), v(0.225, 1.5, -0.169), ...line]);
-  b.add(mirror(hose(path, 0.0088, { rib: 0.0024, pitch: 0.0105, seg: 6 })), SURF.rubber, (x, y, z) => {
+  b.add(mirror(hose(path, 0.0088, { rib: 0.002, pitch: 0.016, seg: 7 })), SURF.rubber, (x, y, z) => {
     const s = alongArm(-x, y, z), c = 1 - smooth(-0.03, 0.09, s) * smooth(-0.24, -0.1, z), e = smooth(UPPER_ARM - 0.045, UPPER_ARM + 0.045, s);
     return [['chest', c], ['upperArmR', (1 - c) * (1 - e)], ['lowerArmR', (1 - c) * e]];
   });
@@ -529,13 +529,13 @@ function arms(b) {
 
 function hands(b) {
   const wrist = new Loft([
-    { t: 0, c: [0, WRIST - 0.012, 0], rx: 0.029, rf: 0.04, rb: 0.038, n: 2.5 },
-    { t: 0.35, c: [0, WRIST + 0.018, 0], rx: 0.036, rf: 0.044, rb: 0.043, n: 2.3 },
-    { t: 1, c: [0, WRIST + 0.062, 0], rx: 0.05, rf: 0.055, rb: 0.055, n: 2.2 },
+    { t: 0, c: [0, WRIST - 0.012, 0], rx: 0.0285, rf: 0.0405, rb: 0.039, n: 2.5 },
+    { t: 0.3, c: [0, WRIST + 0.012, 0], rx: 0.0295, rf: 0.0385, rb: 0.038, n: 2.3 },
+    { t: 1, c: [0, WRIST + 0.068, 0], rx: 0.0505, rf: 0.0585, rb: 0.0585, n: 2.2 },
   ]);
-  b.both(A(cuff(wrist, [[0, 0], [0.02, 0.0015, 0], [0.055, 0.003, 0], [0.07, 0.0045], [0.0735, 0.0045], [0.0735, 0], [0.05, -0.001]], 36, { r: 0.002, lump: (th, y) => 0.0012 * Math.sin(y * 260) })), SURF.hide, wristSkin, UNDER);
-  b.both(A(band(wrist, 0.42, 0.018, 0.003, 0.003, 26)), SURF.web, wristSkin);
-  b.both(A(buckle(frameAt(wrist.at(-20 * DEG, 0.42, 0.005), v(0, 1, 0), wrist.normal(-20 * DEG, 0.42)), 0.022, 0.024)), SURF.brass, wristSkin);
+  b.both(A(cuff(wrist, [[0, 0], [0.02, 0.0015, 0], [0.055, 0.003, 0], [0.066, 0.003], [0.068, 0.0062], [0.0795, 0.0062], [0.0795, 0], [0.055, -0.001]], 36, { r: 0.002, lump: (th, y) => 0.0014 * Math.sin(y * 300 + Math.sin(th * 2)) * (1 - smooth(0.03, 0.05, y)) })), SURF.hide, wristSkin, UNDER);
+  b.both(A(band(wrist, 0.3, 0.018, 0.0035, 0.002, 26)), SURF.web, wristSkin);
+  b.both(A(buckle(frameAt(wrist.at(-20 * DEG, 0.3, 0.0045), v(0, 1, 0), wrist.normal(-20 * DEG, 0.3)), 0.022, 0.024)), SURF.brass, wristSkin);
 
   // Palm: squared section, wide from thumb to little finger.
   const palm = new Loft([
@@ -594,7 +594,7 @@ function legs(b) {
   b.both(THIGH.mesh(24, 15, { disp: crease }), SURF.drill, legSkin, UNDER);
   b.both(SHIN.mesh(24, 14, { disp: (th, t) => 0.003 * Math.sin(t * 40 + Math.sin(th * 2) * 2) }), SURF.drill, legSkin, UNDER);
   const knee = new Loft([{ t: 0, c: [0.153, 0.455, 0], rx: 0.077, rf: 0.08, rb: 0.085 }, { t: 0.5, c: [0.15, 0.53, 0.008], rx: 0.076, rf: 0.081, rb: 0.08 }, { t: 1, c: [0.147, 0.605, 0.009], rx: 0.083, rf: 0.088, rb: 0.087 }]);
-  b.both(bellows(knee, 0, 1, 6, 0.002, 0.014, 22), SURF.rubber, legSkin, UNDER);
+  b.both(bellows(knee, 0, 1, 6, 0.002, 0.014, 18), SURF.rubber, legSkin, UNDER);
 
   // Knee cop: a stepped cup with a side wing.
   const km = knee.map(82, 0.52, { h: 0.022, flat: 0.25 });
@@ -606,9 +606,9 @@ function legs(b) {
 
   // Cuisses: a front plate tucked under a broad outer one.
   const tf = THIGH.map(96, thT(0.775), { h: 0.014, flat: 0.15 });
-  b.both(plate(tf, outline([[-0.068, 0.1], [0.055, 0.1], [0.066, -0.02], [0.05, -0.115], [-0.045, -0.115], [-0.066, -0.03]], 0.018, 0.018), { t: 0.009, b: 0.0024, crown: 0.004, loops: 5, back: true, face: [[0.01, 0.0012], [0.0135, 0.0012, 1], [0.016, -0.001]] }), SURF.plate, 'upperLegL');
+  b.both(plate(tf, outline([[-0.068, 0.1], [0.055, 0.1], [0.066, -0.02], [0.05, -0.115], [-0.045, -0.115], [-0.066, -0.03]], 0.018, 0.028), { t: 0.009, b: 0.0024, crown: 0.004, loops: 5, back: true, face: [[0.01, 0.0012], [0.0135, 0.0012, 1], [0.016, -0.001]] }), SURF.plate, 'upperLegL');
   const to = outerThigh();
-  b.both(plate(to, outline([[-0.07, 0.085], [0.07, 0.1], [0.076, -0.04], [0.045, -0.12], [-0.05, -0.105], [-0.076, -0.02]], 0.018, 0.018), { t: 0.01, b: 0.0026, crown: 0.004, loops: 5, back: true, face: [[0.01, 0.0014], [0.0135, 0.0014, 1], [0.016, -0.001]] }), SURF.plateDark, 'upperLegL');
+  b.both(plate(to, outline([[-0.07, 0.085], [0.07, 0.1], [0.076, -0.04], [0.045, -0.12], [-0.05, -0.105], [-0.076, -0.02]], 0.018, 0.028), { t: 0.01, b: 0.0026, crown: 0.004, loops: 5, back: true, face: [[0.01, 0.0014], [0.0135, 0.0014, 1], [0.016, -0.001]] }), SURF.plateDark, 'upperLegL');
   b.both(scatter(to, [[-0.056, 0.064], [0.056, 0.078], [0.061, -0.036], [0.034, -0.1], [-0.04, -0.088]], rivet(0.0052), 0.0015), SURF.steel, 'upperLegL');
   for (const y of [0.835, 0.715]) {
     b.both(band(THIGH, thT(y), 0.032, 0.004, 0.006, 26), SURF.web, 'upperLegL');
@@ -618,10 +618,10 @@ function legs(b) {
   // Greaves: ridged shin shell, calf shell, latches down both sides.
   const gf = SHIN.map(88, shT(0.31), { h: 0.013 });
   const ridge = (x, y, h) => gf(x, y, h + 0.011 * Math.exp(-((x / 0.02) ** 2)) * (1 - smooth(0.1, 0.18, y)));
-  b.both(plate(ridge, outline([[-0.108, 0.115], [-0.05, 0.158], [0.05, 0.158], [0.108, 0.115], [0.096, -0.1], [0.07, -0.15], [-0.07, -0.15], [-0.096, -0.1]], 0.018, 0.016), { t: 0.011, b: 0.0028, loops: 6, back: true, face: [[0.009, 0.0014], [0.0125, 0.0014, 1], [0.015, -0.001]] }), SURF.plate, 'lowerLegL');
+  b.both(plate(ridge, outline([[-0.108, 0.115], [-0.05, 0.158], [0.05, 0.158], [0.108, 0.115], [0.096, -0.1], [0.07, -0.15], [-0.07, -0.15], [-0.096, -0.1]], 0.018, 0.026), { t: 0.011, b: 0.0028, loops: 6, back: true, face: [[0.009, 0.0014], [0.0125, 0.0014, 1], [0.015, -0.001]] }), SURF.plate, 'lowerLegL');
   b.both(scatter(ridge, [[-0.084, 0.108], [0.084, 0.108], [-0.05, 0.135], [0.05, 0.135], [-0.058, -0.128], [0.058, -0.128]], rivet(0.005), 0.0012), SURF.steel, 'lowerLegL');
   const gb = SHIN.map(270, shT(0.33), { h: 0.012 });
-  b.both(plate(gb, outline([[-0.102, 0.06], [-0.04, 0.105], [0.04, 0.105], [0.102, 0.06], [0.09, -0.09], [0.035, -0.125], [-0.035, -0.125], [-0.09, -0.09]], 0.018, 0.016), { t: 0.01, b: 0.0026, crown: 0.003, loops: 5, back: true, face: [[0.01, 0], [0.012, -0.0022], [0.022, -0.0022], [0.024, 0]] }), SURF.plateDark, 'lowerLegL');
+  b.both(plate(gb, outline([[-0.102, 0.06], [-0.04, 0.105], [0.04, 0.105], [0.102, 0.06], [0.09, -0.09], [0.035, -0.125], [-0.035, -0.125], [-0.09, -0.09]], 0.018, 0.026), { t: 0.01, b: 0.0026, crown: 0.003, loops: 5, back: true, face: [[0.01, 0], [0.012, -0.0022], [0.022, -0.0022], [0.024, 0]] }), SURF.plateDark, 'lowerLegL');
   b.both(scatter(gb, [[0, 0.085], [-0.045, -0.076], [0.045, -0.076]], bolt(0.0055, 0.005)), SURF.steel, 'lowerLegL');
   for (const d of [-2, 182]) b.both(plate(SHIN.map(d, shT(0.305), { h: 0.012 }), rect(0.05, 0.2, 0.008, 0.016), { t: 0.01, b: 0.002, loops: 2 }), SURF.iron, 'lowerLegL');
   for (const y of [0.37, 0.24]) for (const d of [-2, 182]) b.both(latch(SHIN.map(d, shT(y), { h: 0.013 }), 0, 0, 0, 0.05), SURF.steel, 'lowerLegL');
@@ -652,10 +652,10 @@ function boots(b) {
   b.both(plate(sole(0.041), foot, { t: 0.019, b: 0.0028, loops: 2, back: true }), SURF.rubber, footSkin);
   b.both(plate(sole(0.047), foot.map(([x, y]) => [x * 1.07, y * 1.015]), { t: 0.008, b: 0.0024, loops: 1 }), SURF.hide, footSkin);
   const cl = [];
-  for (const [z, w] of [[0.19, 0.03], [0.15, 0.034], [0.11, 0.035], [0.07, 0.033], [-0.04, 0.03], [-0.085, 0.028]]) for (const s of [-1, 1]) cl.push(block(place([0.168 + s * w * 1.13, 0, z * 1.07], [90, 0, s * 8]), 0.038, 0.026, 0.026, { r: 0.005 }));
+  for (const [z, w] of [[0.19, 0.03], [0.15, 0.034], [0.11, 0.035], [0.07, 0.033], [-0.04, 0.03], [-0.085, 0.028]]) for (const s of [-1, 1]) cl.push(block(place([0.168 + s * w * 1.13, 0, z * 1.07], [90, 0, s * 8]), 0.038, 0.026, 0.026, { r: 0 }));
   b.both(join(cl), SURF.iron, footSkin);
   const ank = new Loft([{ t: 0, c: [0.166, 0.115, -0.015], rx: 0.075, rf: 0.0792, rb: 0.077 }, { t: 1, c: [0.166, 0.185, -0.015], rx: 0.0784, rf: 0.0803, rb: 0.0858 }]);
-  b.both(bellows(ank, 0, 1, 4, 0.001, 0.01, 22), SURF.rubber, legSkin, UNDER);
+  b.both(bellows(ank, 0, 1, 4, 0.001, 0.01, 18), SURF.rubber, legSkin, UNDER);
   const st = range(-28, 208, 10).map((d) => BOOT.at(d * DEG, 0.52, 0.003));
   b.both(sweep(new Path(st, { up: (p) => v(p.x - 0.166, p.y - 0.05, 0.1 * (p.y - 0.05)) }), strapProfile(0.026, 0.004), 26), SURF.web, 'footL');
   b.both(buckle(frameAt(BOOT.at(38 * DEG, 0.52, 0.006), v(0, 0.35, 0.94), BOOT.normal(38 * DEG, 0.52)), 0.03, 0.03), SURF.brass, 'footL');

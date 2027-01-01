@@ -484,6 +484,8 @@ export function buildShell(kit, f, props, out) {
 
   function sluice(g) {
     const w = WALL[g.wall], [ox, oz] = onWall(w, g.at, 0), R = g.w / 2, sg = SIGN[g.wall];
+    // The lamp hangs beside the gate; at the west one it hangs over the board, which is the darker side.
+    const lit = g.no === 3 ? -sg : sg, high = g.no === 3 ? 3.1 : 2.7;
     kit.in(M(ox, g.y, oz, w.yaw), () => {
       for (const s of [-1, 1]) {
         for (let i = 0; i < 6; i++) f.stone(0.7, g.h / 6 - 0.012, 0.55, s * (R + 0.36), (g.h / 6) * (i + 0.5), 0.05, 0, { chip: 0.5, tint: [0.72, 0.84, 0.78], streak: 1.2 });
@@ -539,11 +541,11 @@ export function buildShell(kit, f, props, out) {
       }
       // Weed and scale ropes hanging from the lip.
       for (let i = 0; i < 16; i++) { const x = rng.range(-R, R), l = rng.range(0.15, 0.7); kit.add('rope', tube([v3(x, gy - gh / 2, 0.44), v3(x + 0.03, gy - gh / 2 - l * 0.5, 0.46), v3(x, gy - gh / 2 - l, 0.45)], (t) => 0.018 * (1 - t * 0.7), 5, false), null, { tint: [0.4, 0.55, 0.36] }); }
-      f.lamp(v3(sg * (R + 1.2), 2.7 - g.y, 0.1), v3(0, 0, 1));
+      f.lamp(v3(lit * (R + 1.35), high - g.y, 0.1), v3(0, 0, 1));
     });
-    const [bx, bz] = onWall(w, g.at, g.depth - 0.1), [lx, lz] = onWall(w, g.at + R + 1.2, -0.55), [fx, fz] = onWall(w, g.at, -0.4);
+    const [bx, bz] = onWall(w, g.at, g.depth - 0.1), [lx, lz] = onWall(w, g.at + lit * sg * (R + 1.35), -0.55), [fx, fz] = onWall(w, g.at, -0.4);
     out.falls.push({ pos: v3(fx, g.y, fz), back: v3(bx, g.y, bz), yaw: w.yaw, w: g.w, h: g.h, id: g.id, in: v3(-w.out[0], 0, -w.out[1]) });
-    out.lamps.push({ pos: v3(lx, 2.7, lz), power: 24, range: 11 });
+    out.lamps.push({ pos: v3(lx, high, lz), power: 24, range: 11 });
     // Cold light off the falling water.
     const [cx, cz] = onWall(w, g.at, -0.7);
     out.glows.push({ pos: v3(cx, g.y + 1.9, cz), color: 0x86b9cc, power: 34, range: 13 });

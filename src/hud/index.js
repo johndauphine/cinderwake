@@ -37,6 +37,10 @@ const SHOT_S = 13;
 const SAINT_FAR = 12.5, SAINT_FOV = 46;
 /** Share of its strength below which a defence under attack calls for help. */
 const FORT_LOW = 0.6;
+/** Seconds a new kind of wave is announced at the start of a build phase, before the clock and the task come up. */
+const RULE_S = 3.8;
+/** Enemy actions that hurt. */
+const ATTACKS = new Set(['slash', 'leap', 'slam', 'gout']);
 /** Seconds a gate is named when a group comes in, and how far from its gate the Saint's marker still names it. */
 const GATE_S = 5, GATE_NEAR = 9;
 /** The Saint's sealed cores: this note belongs under its bar, not in the corner. */
@@ -131,7 +135,7 @@ export async function create(ctx) {
     play(e, [{ opacity: 0, transform: 'translateX(1.5em)' }, { opacity: 1, transform: 'none', offset: 0.05 }, { opacity: 1, transform: 'none', offset: 0.92 }, { opacity: 0, transform: 'none' }], { duration: o.ms || 4200 })
       .onfinish = () => e.remove();
   }
-  function showBanner(title, text = '', ms = 3400) {
+  function showBanner(title, text = '', ms = 2600) {
     setText(bh, title); setText(bp, text);
     play(banner, [{ opacity: 0, transform: 'translateY(.6em)' }, { opacity: 1, transform: 'none', offset: 0.09 }, { opacity: 1, transform: 'none', offset: 0.86 }, { opacity: 0, transform: 'none' }], { duration: ms });
   }
@@ -177,7 +181,7 @@ export async function create(ctx) {
   const off = [
     events.on('hit', (p = {}) => {
       if (p.source === 'horde' || p.source === 'enemy') return;
-      reticle.mark(/vent|core|weak|head|seam/.test(p.part || '') || p.weak ? 'weak' : 'hit');
+      reticle.mark(p.weak ? 'weak' : 'hit');
     }),
     events.on('kill', (p = {}) => { if (p.source !== 'horde') reticle.mark('kill'); }),
     events.on('player:damage', (p = {}) => {
@@ -191,17 +195,16 @@ export async function create(ctx) {
       if (amount) enter(amount, why || 'Alloy');
     }),
     events.on('horde:note', (o) => {
-      if (o.tone === 'rule') { ruleT = 5.2; showBanner(o.title, o.text, 5200); }
+      if (o.tone === 'rule') { ruleT = RULE_S; showBanner(o.title, o.text, RULE_S * 1000); }
       else if (CORE_NOTE.test(o.title) && ctx.systems.horde?.boss) callCores(); else toast(o);
     }),
     events.on('horde:gate', ({ name, pos }) => markers.add({ id: name, pos: new THREE.Vector3(pos.x, pos.y + 2.6, pos.z), kind: 'gate', label: name, ttl: GATE_S })),
     events.on('horde:deny', () => toast({ title: 'Not enough Alloy', tone: 'bad', ms: 1600 })),
     // A boss wave has its own opening: see arrive().
     events.on('wave:start', ({ wave, boss: b, total }) => { if (!b) showBanner(`Wave ${wave}`, `${total} Kilnborn`); }),
-    events.on('wave:clear', ({ wave, pay, goal }) => { if (!goal) showBanner(`Wave ${wave} held`, `${pay} Alloy`); }),
+    events.on('wave:clear', ({ wave, pay, goal }) => { markers.drop('gate'); if (!goal) showBanner(`Wave ${wave} held`, `${pay} Alloy`); }),
     events.on('game:won', () => { menus.open('won'); ctx.systems.input?.unlock?.(); freeze(true); }),
     events.on('perk:offer', () => { if (menus.open_ !== 'perk') { menus.open('perk'); ctx.systems.input?.unlock?.(); freeze(true); } }),
-    events.on('perk:taken', (p) => toast({ title: p.name, text: p.text, ms: 6000 })),
     events.on('game:over', () => {
       ctx.systems.input?.unlock?.();
       // Fade to black, clear the hall behind it, then come up on the fallen Warden with the result beside them.
@@ -252,6 +255,9 @@ export async function create(ctx) {
       p.options.length > 1 ? `<span>${cap(pad ? '\u25c4' : binds.name('prev'), pad)}${cap(pad ? '\u25ba' : binds.name('next'), pad)}Choose</span>` : ''}`;
   }
 
+  /** True while an enemy is shooting, charging or in the middle of a blow. */
+  const attacking = (e) => e.mood === 'fire' || e.charge > 0 || (ATTACKS.has(e.act?.name) && e.act.k < 1);
+
   /** Living enemies, nearest first, refreshed ten times a second; positions are read live every frame. */
   function findFoes(dt) {
     if ((threatT -= dt) > 0) return;
@@ -279,7 +285,7 @@ export async function create(ctx) {
   }
   function drawMarkers(h, st, dt) {
     const me = ctx.systems.player?.pos;
-    markers.begin(W, H, em, h?.phase === 'over' ? null : me, banner._a?.playState === 'running', h?.prompt?.options.length ? box : null, tips.shown, toasts.childElementCount > 0, heatArc.words);
+    markers.begin(W, H, em, h?.phase === 'over' ? null : me, h?.prompt?.options.length ? box : null, tips.shown, toasts.childElementCount > 0, heatArc.words, foes.length);
     if (h && !h.stub && me) {
       if (st.phase === 'build') {
         if (h.press?.pos) mark(h.press.pos, 3.1, 'press', 'The Press: upgrades', me);
@@ -297,7 +303,8 @@ export async function create(ctx) {
         for (let i = 0; i < foes.length && i < 12; i++) {
           const e = foes[i];
           if (gone(e) || e === h.boss || (foes.length > 3 && e._hudD > 20 * 20)) continue;
-          mark(posOf(e), 2.3, 'foe', '', null, 1, st.remaining > 3);
+          const alpha = i === 0 || attacking(e) ? 1 : Math.max(0.45, 1.05 - Math.sqrt(e._hudD) / 32);
+          mark(posOf(e), 2.3, 'foe', '', null, alpha, st.remaining > 3);
         }
         for (const f of h.forts || []) {
           if (f.alive && f.flash > 0 && f.hp < f.maxHp * FORT_LOW) f._hudT = 1.6;
@@ -328,15 +335,16 @@ export async function create(ctx) {
     heatArc.update(st, vent, st.phase === 'clear');
     pressure.update(st, dt);
     plate.update(st, ruleT > 0 ? '' : h?.rules?.name);
-    clock.update(st);
+    const announcing = banner._a?.playState === 'running';
+    clock.update(st, announcing);
     if (st.phase === 'build') {
       const can = !!h?.canBuild, saint = !!h?.next?.boss;
       setText(clock.task, saint ? 'Crucible Saint next' : can ? 'Build defences' : 'Get ready');
       const p = h?.prompt, o = p?.options[p.sel], verb = o && verbOf(p, o);
       const how = !o || o.id === 'scrap' || (p.kind === 'spot' && !can) ? (can ? (saint ? 'Build defences before it comes.' : 'Go to a build spot.') : 'Take cover.')
-        : o.ok && o.afford ? `Hold ${cap(pad ? 'X' : binds.name('use'), pad)}to ${verb}.` : p.kind === 'spot' ? 'Choose one you can afford.' : 'Choose something you can buy.';
+        : o.ok && o.afford ? `Hold ${cap(pad ? 'X' : binds.name('use'), pad)}to ${verb}.` : p.options.some((q) => q.ok && q.afford && q.id !== 'scrap') ? 'Choose one you can afford.' : 'Nothing affordable. Start the wave when ready.';
       if (clock.how._h !== how) clock.how.innerHTML = clock.how._h = how;
-      if (clock.go._pad !== pad || clock.go._free !== st.untimed) { clock.go._pad = pad; clock.go._free = st.untimed; clock.go.innerHTML = `${cap(pad ? 'D-pad down' : binds.name('skip'), pad)}${st.untimed ? 'Start the wave when you are ready' : 'Start the wave now'}`; }
+      if (clock.go._pad !== pad || clock.go._free !== st.untimed) { clock.go._pad = pad; clock.go._free = st.untimed; clock.go.innerHTML = `${cap(pad ? 'Y' : binds.name('skip'), pad)}${st.untimed ? 'Start the wave when you are ready' : 'Start the wave now'}`; }
     }
     setText(av, `${st.alloy}`);
 
@@ -369,7 +377,7 @@ export async function create(ctx) {
     drawMarkers(h, st, dt);
 
     const down = st.phase === 'down';
-    tips.update(st, dt, foes, pad, !!h?.prompt?.options.length || scoresOn || down, rackT > 0);
+    tips.update(st, dt, foes, pad, !!h?.prompt?.options.length || scoresOn || down || (announcing && st.phase === 'build'));
     // The rim closes in below a third of pressure. It beats like a pulse, or holds steady for reduced flashing.
     setOpacity(rim, tips.low ? (0.66 + Math.max(0, 0.34 - st.hp)) * (calm() ? 0.9 : 0.86 + 0.14 * Math.sin(ctx.time.t * 6)) : 0);
     setOpacity(cold, down ? 0.92 - 0.3 * st.down : 0);
@@ -393,19 +401,19 @@ export async function create(ctx) {
   /** The three guns and the flasks with their keys: shown on a swap, at the start and with the swap tip, then faded out. */
   let rackSig = '';
   function drawRack(st, dt, pad) {
-    // On a first run the list waits until the movement tip is done with.
-    const wait = tips.current === 'move';
-    rackT = Math.max(0, tips.current === 'swap' ? 1 : wait ? rackT : rackT - dt);
-    const show = listOpen || wait ? 0 : Math.min(1, rackT / 0.2);
+    // With a flask in hand on a gamepad the list stays up, so it is plain what the trigger will do.
+    const ready = !!ctx.systems.input?.flask;
+    rackT = Math.max(0, ready || (tips.shown && tips.current === 'swap') ? 1 : rackT - dt);
+    const show = listOpen ? 0 : Math.min(1, rackT / 0.2);
     setOpacity(rack, show);
     setOpacity(arms, show > 0 ? 0 : 1);
     if (rackT <= 0) return;
-    const sig = `${st.weapon}|${st.flasks}|${pad}`;
+    const sig = `${st.weapon}|${st.flasks}|${pad}|${ready}`;
     if (sig === rackSig) return;
     rackSig = sig;
     const row = (id, key, on, name) => `<div class="${on ? 'on' : ''}">${key ? cap(key, pad) : '<i></i>'}${glyph(id)}<b>${name}</b></div>`;
-    rack.innerHTML = (ctx.systems.weapons?.ORDER || SLOTS).map((id, i) => row(id, pad ? ['', '\u25c4', '\u25ba'][i] : binds.name(`weapon${i + 1}`), id === st.weapon, WEAPON[id] || id)).join('')
-      + (st.flasks === null ? '' : row('flask', pad ? 'LB' : binds.name('throw'), false, `Ember flasks, ${st.flasks}`));
+    rack.innerHTML = (ctx.systems.weapons?.ORDER || SLOTS).map((id, i) => row(id, pad ? ['\u25ba', '\u25c4', '\u25bc'][i] : binds.name(`weapon${i + 1}`), id === st.weapon && !ready, WEAPON[id] || id)).join('')
+      + (st.flasks === null ? '' : row('flask', pad ? '\u25b2' : binds.name('throw'), ready, `Ember flasks, ${st.flasks}`));
   }
 
   function drawScores(h) {
@@ -525,6 +533,9 @@ export async function create(ctx) {
       const gun = { heat: 0.9, locked: false, banked: 0.5, vent: null };
       for (const [st, kind] of [[gun, 'hit'], [{ ...gun, vent: {} }, 'weak'], [{ ...gun, locked: true }, 'kill']]) {
         dial.update(st, 'R'); heatArc.update(st, 'R', false);
+        // The suit dial in danger, just hurt and well; the hint as a warning, a line and a sentence; the offer as a list and a line.
+        pressure.update({ hp: kind === 'hit' ? 0.2 : 0.7 }, 0.1);
+        tip.className = `tip ${kind === 'hit' ? 'line warn' : kind === 'weak' ? 'line' : ''}`; prompt.classList.toggle('brief', kind === 'weak');
         dial.burst(st.locked ? 'lock' : 'cold', false); reticle.mark(kind);
         play(hurt, [{ opacity: 0.6 }, { opacity: 0 }], { duration: 520 });
         play(tip, [{ transform: 'translateY(.5em)' }, { transform: 'none' }], { duration: 180 });
@@ -539,6 +550,7 @@ export async function create(ctx) {
     } finally {
       for (const a of layer.getAnimations({ subtree: true })) a.cancel();
       toasts.replaceChildren(); gains.replaceChildren(); ledger.clear();
+      tip.className = 'tip'; prompt.classList.remove('brief'); tips.redraw();
       styles.forEach((v, e) => (v === null ? e.removeAttribute('style') : e.setAttribute('style', v)));
       root.classList.toggle('menu', menu);
     }

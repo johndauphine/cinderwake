@@ -1,8 +1,10 @@
 /** Canvas-drawn gauge faces. Each redraws only when the value it shows has moved by a visible amount. */
 import { BANK } from '../weapons/specs.js';
+import { glyph } from './glyphs.js';
+import { LOW_HP } from './state.js';
 import { el, canvas, setText, setTransform, setOpacity, setClass, play } from './dom.js';
 
-const INK = '#e9e5d6', BRASS = '#d9ac5c', EMBER = '#ff8436', HOT = '#ffc36b', GLASS = 'rgba(13,18,20,.62)';
+const INK = '#e9e5d6', BRASS = '#d9ac5c', EMBER = '#ff8436', HOT = '#ffc36b', SUIT = '#b6d8c2', DANGER = '#ff4b4b', DANGER_SAFE = '#ffd23f', GLASS = 'rgba(13,18,20,.62)';
 const TAU = Math.PI * 2;
 
 /** Radial tick marks between two angles (0 is up, clockwise), every fifth one long. */
@@ -138,39 +140,35 @@ export function createHeatArc(parent) {
 }
 
 const H0 = -1.95, H1 = 1.95;
-/** Suit pressure. Its linework is quiet at full and bright when hurt; the backing never fades. */
+/** Suit pressure: a thick arc in ten cells round the suit's helmet and the number. What was just lost shows red and drains away. Below LOW_HP all of it turns red. It never moves, shrinks or hides. */
 export function createPressure(parent) {
   const root = el('div', 'hp', parent);
   el('div', 'back', root);
-  const face = el('div', 'faces', root), c = canvas(face, '', 9);
+  const c = canvas(el('div', 'faces', root), '', 9);
+  el('div', 'suit', root, glyph('suit'));
   const n = el('b', '', el('div', 'num', root));
-  let px = 0, sig = '', shown = 1, last = 1, awake = 0;
+  let px = 0, sig = '', shown = 1;
   return {
     root,
     scale(p) { px = p; sig = ''; },
     update(st, dt) {
-      if (Math.abs(st.hp - last) > 0.001) { awake = 3; last = st.hp; }
-      awake = Math.max(0, awake - dt);
-      shown += (st.hp - shown) * (1 - Math.exp(-9 * dt));
-      if (Math.abs(st.hp - shown) < 0.002) shown = st.hp;
-      setOpacity(face, st.hp > 0.98 && awake <= 0 ? 0.72 : 1);
+      const low = st.hp < LOW_HP, danger = document.documentElement.classList.contains('cw-safe') ? DANGER_SAFE : DANGER;
+      shown = st.hp > shown ? st.hp : shown + (st.hp - shown) * (1 - Math.exp(-3.5 * dt));
+      if (shown - st.hp < 0.003) shown = st.hp;
       setText(n, `${Math.round(st.hp * 100)}`);
-      setClass(root, 'low', st.hp < 0.34 && st.hp > 0); setClass(root, 'full', st.hp > 0.98 && awake <= 0);
-      const s = `${st.hp < 0.34}|${Math.round(shown * 400)}|${px}`;
+      setClass(root, 'low', low);
+      const s = `${Math.round(st.hp * 400)}|${Math.round(shown * 400)}|${px}|${danger}`;
       if (s === sig) return;
       sig = s;
       const g = c.g;
       c.fit(px); c.clear();
-      ticks(g, 3.95, 40, H0, H1, 0.28, 0.54, 5);
-      const low = H0 + (H1 - H0) * 0.34;
-      arc(g, 3.95, H0, low, 0.14, EMBER);
-      if (shown > 0) arc(g, 3.05, H0, H0 + (H1 - H0) * shown, st.hp < 0.34 ? 0.6 : 0.32, st.hp < 0.34 ? EMBER : '#b6d8c2');
-      g.fillStyle = INK; g.beginPath(); g.arc(0, 0, 0.2, 0, TAU); g.fill();
-      // The needle is part of the drawing: the dial shrinks while aiming, and a clipped element on that moving layer froze the first fight.
-      g.rotate(H0 + (H1 - H0) * shown);
-      g.beginPath(); g.moveTo(0, -3.3);
-      for (const [x, y] of [[0.07, -2.85], [0.07, 0.45], [-0.07, 0.45], [-0.07, -2.85]]) g.lineTo(x, y);
-      g.fill();
+      const at = (v) => H0 + (H1 - H0) * v, R = 3.48, WIDE = 0.86;
+      arc(g, R, H0, H1, WIDE, 'rgba(4,7,8,.85)');
+      if (shown > st.hp) arc(g, R, at(st.hp), at(shown), WIDE, low ? '#fff' : danger);
+      if (st.hp > 0) arc(g, R, H0, at(st.hp), WIDE, low ? danger : SUIT);
+      for (let i = 1; i < 10; i++) arc(g, R, at(i / 10) - 0.012, at(i / 10) + 0.012, WIDE, 'rgba(4,7,8,.9)');
+      // Where danger begins.
+      arc(g, R + WIDE / 2 + 0.16, H0, at(LOW_HP), 0.12, danger);
     },
   };
 }
@@ -197,7 +195,7 @@ export function createWavePlate(parent) {
       disc(g, 2.62);
       for (let i = 0; i < total; i++) {
         const q = (i / total) * TAU, x = Math.sin(q), y = -Math.cos(q), on = i < Math.ceil(k * total);
-        g.strokeStyle = on ? EMBER : 'rgba(233,229,214,.28)';
+        g.strokeStyle = on ? INK : 'rgba(233,229,214,.28)';
         g.lineWidth = Math.min(0.16, (TAU * 2.4) / total / 2);
         g.beginPath(); g.moveTo(x * 2.48, y * 2.48); g.lineTo(x * (on ? 2.02 : 2.2), y * (on ? 2.02 : 2.2)); g.stroke();
       }
@@ -220,8 +218,9 @@ export function createClock(parent, span = 30) {
   return {
     root, task: el('b', '', t), how: el('span', '', t), go: el('span', 'go', t),
     scale(p) { px = p; sig = ''; },
-    update(st) {
-      const on = st.phase === 'build';
+    /** @param hush true while a banner has the place */
+    update(st, hush) {
+      const on = st.phase === 'build' && !hush;
       setOpacity(root, on ? 1 : 0);
       if (!on) return;
       setClass(root, 'free', st.untimed);
@@ -234,7 +233,7 @@ export function createClock(parent, span = 30) {
       c.fit(px); c.clear();
       disc(g, 2.7);
       ticks(g, 2.56, 60, 0, TAU, 0.2, 0.36, 5);
-      arc(g, 2.02, TAU * (1 - k), TAU, 0.16, st.timer <= 5 ? EMBER : BRASS);
+      arc(g, 2.02, TAU * (1 - k), TAU, st.timer <= 5 ? 0.3 : 0.16, INK);
     },
   };
 }

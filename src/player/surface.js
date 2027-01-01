@@ -127,7 +127,7 @@ function buildLayers(N) {
     write(LAYER.steel, h, r, 1.5);
   }
   // Padded canvas: stitched diamonds, full in the middle and drawn tight at the thread, with short puckers running off it.
-  // The rows wander a little, as hand-guided work does. The weave is left out: at this scale it only reads as fur.
+  // The rows wander a little, as hand-guided work does. Its weave is laid over it in the shader, at the scale of the thread.
   {
     const [h, r] = make((u, v, i) => {
       const wu = u + (broad[i] - 0.5) * 0.03, wv = v + (broad[mod(i + (N >> 1) * N, N * N)] - 0.5) * 0.03;
@@ -180,11 +180,12 @@ function buildLayers(N) {
   // Waxed canvas: plain weave with slubs and fold lines.
   {
     const [h, r] = make((u, v, i) => {
-      const w = Math.sin(u * Math.PI * 2 * 56) * Math.sin(v * Math.PI * 2 * 56) * (0.09 + (mid[i] - 0.5) * 0.12);
-      const fold = sstep(0.05, 0, Math.abs(broad[i] - 0.5)) * 0.16;
-      return [0.55 + w + fold + (broad[i] - 0.5) * 0.4, 0.55 + (mid[i] - 0.5) * 0.5 - fold];
+      // Each thread passes over one neighbour and under the next; some are thicker than others.
+      const a = u * 40, b = v * 40, ia = Math.floor(a), ib = Math.floor(b), ca = Math.cos((a - ia - 0.5) * Math.PI), cb = Math.cos((b - ib - 0.5) * Math.PI);
+      const w = (ia + ib) & 1 ? ca * (0.55 + 0.45 * cb) * (0.8 + 0.4 * hash(ia, 3, 61)) : cb * (0.55 + 0.45 * ca) * (0.8 + 0.4 * hash(5, ib, 67));
+      return [0.3 + w * 0.34 + (mid[i] - 0.5) * 0.16 + (broad[i] - 0.5) * 0.24, 0.62 - w * 0.14 + (mid[i] - 0.5) * 0.4];
     });
-    write(LAYER.canvas, h, r, 3.6);
+    write(LAYER.canvas, h, r, 2.6);
   }
   return data;
 }
@@ -261,6 +262,11 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
   int layer = int(vSurf.z + 0.5);
   bool cloth = layer == 1 || layer == 3 || layer == 7;
   suitDet = texture(tDetail, vec3(vDUv, float(layer)));
+  if (layer == 1) {
+    vec4 weave = texture(tDetail, vec3(vDUv * 2.0, 7.0));
+    suitDet.xy += (weave.xy - 0.5) * 1.2;
+    suitDet.z += (weave.z - 0.5) * 0.16;
+  }
   vec4 n1 = suitNoise(0.9), n2 = suitNoise(3.1), n3 = suitNoise(9.0);
   float ao = vMask.y, edge = vMask.x, hgt = suitDet.z;
   suitAlb = diffuseColor.rgb;

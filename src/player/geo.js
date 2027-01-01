@@ -353,11 +353,10 @@ export const strapProfile = (w, t) => bevel([[-w / 2, 0], [-w / 2, t], [w / 2, t
 
 /** Corrugated or plain hose. `rib` is ridge depth, `pitch` ridge spacing in metres. */
 export function hose(path, r, { rib = 0, pitch = 0.012, seg = 10, step = 0.012, taper = null } = {}) {
-  const n = rib ? Math.round(path.length / pitch) * 2 : Math.max(4, Math.round(path.length / step));
+  const prof = [0, 0.72, 1, 0.72], n = rib ? Math.round(path.length / pitch) * prof.length : Math.max(4, Math.round(path.length / step));
   const f = path.frames(n);
-  const prof = [0, 1];
   return grid((u, j) => {
-    const g = f[j], k = rib ? prof[j % 2] : 1;
+    const g = f[j], k = rib ? prof[j % prof.length] : 1;
     const R = (r + rib * k) * (taper ? taper(j / n) : 1);
     const p = g.p.clone().addScaledVector(g.x, Math.cos(u) * R).addScaledVector(g.y, -Math.sin(u) * R);
     return [p.x, p.y, p.z, rib ? (k === 1 ? 0.5 : 0) : 0];

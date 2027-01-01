@@ -2,7 +2,7 @@
  * Sprite layers, put together once at load.
  *
  * Fire, smoke, steam, dust and splashes are flipbooks baked from our own fluid solver (tools/fluid, tools/bake_vfx.py).
- * Flat shapes (sparks, chips, droplets, slag) and the faint wisps are drawn here by shaders. All share one layout:
+ * Flat shapes (sparks, chips, droplets, slag) are drawn here by shaders. All share one layout:
  *   A.rgba = light arriving from sprite right, left, up, down
  *   B.rgba = light from the viewer side, light from behind, heat (emission), coverage
  * The particle shader can then relight any sprite from any direction with one weighted sum, in one draw call.
@@ -12,30 +12,28 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { NOISE } from './glsl.js';
 import { LayerPacker, loadClips, motionTexture } from './flipbooks.js';
 
-const VOL = 96;
-
-/** Baked clips and their frame counts. They come first, so a layer below CLIP_LAYERS has motion data. */
-const CLIPS = [['blast', 16], ['blastB', 16], ['puff', 14], ['column', 10], ['steam', 10], ['flame', 14], ['dust', 12],
+/** Baked clips: name, frames, tiles per side of a layer. They come first, so a layer below CLIP_LAYERS has motion data. */
+const CLIPS = [['blast', 16], ['blastB', 16], ['burst', 48, 2], ['burstF', 32, 2], ['roll', 48, 2], ['jet', 48, 2], ['flame', 14],
   ...[0, 1, 2, 3, 4, 5].map((i) => [`muzzle${i}`, 1]), ...[0, 1, 2, 3, 4, 5].map((i) => [`star${i}`, 1]), ...[0, 1, 2, 3].map((i) => [`splash${i}`, 5])];
 const SHAPES = [
   ['glow', 0, 1], ['spark', 1, 1], ['ember', 2, 1], ['ring', 5, 1], ['drop', 6, 2], ['streak', 7, 1], ['ripple', 9, 1],
   ['chip', 10, 4], ['sheet', 11, 2], ['slag', 12, 4], ['tracer', 13, 1], ['melt', 14, 2], ['pool', 15, 1],
 ];
-const WISP_FRAMES = 8;
 
-/** Sprite name -> { base layer, frame count }. */
+/** Sprite name -> { base layer, layer count, frames }. */
 export const SPRITE = {};
 let layers = 0;
-const lay = (name, n) => { SPRITE[name] = { base: layers, count: n }; layers += n; };
-CLIPS.forEach(([name, n]) => lay(name, n));
+const lay = (name, n, tile = 1) => { const count = Math.ceil(n / (tile * tile)); SPRITE[name] = { base: layers, count, frames: n }; layers += count; };
+CLIPS.forEach((c) => lay(...c));
+/** Loose smoke, dust and steam: these layers hold four frames each and store thickness instead of cover. */
+export const GAS = { base: SPRITE.burst.base, count: SPRITE.flame.base - SPRITE.burst.base };
 export const CLIP_LAYERS = layers;
-lay('wisp', WISP_FRAMES);
 SHAPES.forEach(([name, , n]) => lay(name, n));
 // Single-frame flashes next to each other double as one sprite with six variants.
-SPRITE.muzzle = { base: SPRITE.muzzle0.base, count: 6 }; SPRITE.star = { base: SPRITE.star0.base, count: 6 };
+SPRITE.muzzle = { base: SPRITE.muzzle0.base, count: 6, frames: 6 }; SPRITE.star = { base: SPRITE.star0.base, count: 6, frames: 6 };
 /** Decal name -> { base layer, variants }. */
 export const DECAL = {};
-const DECALS = [['stone', 0, 3], ['metal', 1, 2], ['ceramic', 2, 2], ['wood', 3, 2], ['scorch', 4, 2], ['gouge', 6, 1], ['crater', 7, 2], ['pock', 8, 2], ['bore', 9, 2], ['punch', 10, 2]];
+const DECALS = [['stone', 0, 8], ['metal', 1, 2], ['ceramic', 2, 2], ['wood', 3, 2], ['scorch', 4, 2], ['gouge', 6, 1], ['crater', 7, 3], ['pock', 8, 4], ['bore', 9, 3], ['punch', 10, 2], ['damp', 11, 3], ['cracks', 12, 2]];
 let decalLayers = 0;
 for (const [name, , n] of DECALS) { DECAL[name] = { base: decalLayers, count: n }; decalLayers += n; }
 
@@ -58,62 +56,6 @@ void main(){
     w *= 0.5;
   }
   o = vec4(a * 0.62 + 0.5, c * 0.72 + 0.42, b * 0.62 + 0.5, d * 0.8 + 0.42);
-}`;
-
-const DENSITY_FRAG = /* glsl */`${HEAD}
-layout(location = 0) out vec4 o;
-uniform sampler3D uNoise;
-uniform float uZ, uT;
-uniform int uSeed;
-${NOISE}
-vec2 wisp(vec3 p){
-  vec3 off = vec3(float(uSeed) * 0.17, uT * 0.10, uT * 0.16);
-  vec3 warp = texture(uNoise, p * 0.28 + off).rgb - 0.5;
-  vec4 n = texture(uNoise, p * vec3(0.40, 0.30, 0.40) + warp * 0.55 + off);
-  float ridge = pow(1.0 - abs(n.r * 2.0 - 1.0), 2.6) * 0.8 + n.b * 0.55 - 0.34;
-  float r = length(p * vec3(1.0, 1.08, 1.0) + warp * 0.6);
-  float rho = ridge * smoothstep(0.92, mix(0.10, 0.35, uT), r);
-  return vec2(clamp(rho * mix(1.4, 0.75, uT), 0.0, 1.0), 0.6 + 0.6 * n.r);
-}
-
-void main(){
-  vec3 p = vec3(vUv, uZ) * 2.0 - 1.0;
-  vec2 r = wisp(p);
-  vec3 w = smoothstep(vec3(1.0), vec3(0.88), abs(p));
-  o = vec4(r.x * w.x * w.y * w.z, clamp(r.y * 0.5, 0.0, 1.0), 0.0, 1.0);
-}`;
-
-const MARCH_FRAG = /* glsl */`${HEAD}
-layout(location = 0) out vec4 oA;
-layout(location = 1) out vec4 oB;
-uniform sampler3D uVol;
-uniform float uSigma;
-const int STEPS = 64;
-float shade(vec3 p, vec3 dir){
-  // Longer strides further out: near occlusion matters most.
-  float tau = 0.0, s = 0.035;
-  for (int i = 0; i < 6; i++) { p += dir * s; tau += texture(uVol, p).r * s; s *= 1.45; }
-  tau *= uSigma * 1.1;
-  return exp(-tau) * 0.72 + exp(-tau * 0.22) * 0.28;   // second lobe stands in for multiple scattering
-}
-void main(){
-  vec3 lit1 = vec3(0.0), lit2 = vec3(0.0);
-  float trans = 1.0, heat = 0.0, dz = 1.0 / float(STEPS);
-  for (int i = 0; i < STEPS; i++) {
-    vec3 p = vec3(vUv, 1.0 - (float(i) + 0.5) * dz);
-    vec2 v = texture(uVol, p).rg;
-    if (v.x < 0.004) continue;
-    float a = 1.0 - exp(-v.x * uSigma * dz);
-    lit1 += trans * a * vec3(shade(p, vec3(1,0,0)), shade(p, vec3(-1,0,0)), shade(p, vec3(0,1,0)));
-    lit2 += trans * a * vec3(shade(p, vec3(0,-1,0)), shade(p, vec3(0,0,1)), shade(p, vec3(0,0,-1)));
-    heat += trans * a * v.y * 2.0;
-    trans *= 1.0 - a;
-    if (trans < 0.004) break;
-  }
-  float alpha = 1.0 - trans;
-  float inv = 1.0 / max(alpha, 1e-3);
-  oA = vec4(lit1 * inv, lit2.x * inv);
-  oB = vec4(lit2.yz * inv, clamp(heat, 0.0, 1.0), alpha);
 }`;
 
 const SHAPE_FRAG = /* glsl */`${HEAD}
@@ -257,15 +199,22 @@ vec3 field(vec2 p){
   vec4 n = N(vec3(p * 0.55 + sd * 3.0, sd)), m = N(vec3(p * 1.7 + sd, sd + 0.3));
   float lobe = N(vec3(c * 0.45 + sd * 5.0, sd)).r - 0.5;
   if (uKind == 0 || uKind == 7) {
-    // Spalled pit: black inner hole, dark broken bowl, a pale chipped rim, faint dust halo.
-    float k = uKind == 0 ? 1.0 : 1.35;
-    float bowlR = (0.48 + lobe * 0.24 + (n.g - 0.5) * 0.34 + (m.g - 0.5) * 0.10) * k;
-    float bowl = smoothstep(bowlR, bowlR * 0.35, r), hole = smoothstep(0.15, 0.06, r + (m.r - 0.5) * 0.08);
-    float h = -bowl * (0.55 + 0.4 * m.g) - hole * 0.5;
-    float rim = smoothstep(0.02, 0.22, bowl) * smoothstep(0.62, 0.30, bowl) * smoothstep(0.30, 0.55, m.g + 0.2 * n.r);
-    float fresh = mix(0.20 + 0.24 * m.g, 1.95, rim) * mix(1.0, 0.18, hole);
-    float dust = smoothstep(0.98, 0.42, r + (n.r - 0.5) * 0.5) * (0.35 + 1.1 * m.r) * 0.75;
-    return vec3(h, mix(1.75, fresh, smoothstep(0.0, 0.12, bowl)), max(smoothstep(0.0, 0.10, bowl), dust));
+    // Stone spalls in scallops: a deep one where the shot went in and shallow flakes that broke away round it. Where two
+    // meet they leave a ridge, and the outline is theirs, so no two variants share a shape.
+    float k = uKind == 0 ? 1.0 : 1.3, deep = 0.0;
+    for (int i = 0; i < 7; i++) {
+      vec3 q = hash1(i + uIndex * 23, 57u);
+      float a = (float(i) + q.x) * 1.047, R = (i == 0 ? 0.30 : mix(0.16, 0.40, q.y * q.y)) * k, off = i == 0 ? 0.0 : mix(0.12, 0.34, q.z) * k;
+      vec2 d = p - vec2(cos(a), sin(a)) * off;
+      float t = dot(d, d) * (1.0 + 0.5 * sin(2.0 * atan(d.y, d.x) + q.z * 6.28)) / (R * R);
+      deep = max(deep, (1.0 - t) * (i == 0 ? 0.62 : mix(0.20, 0.44, q.x)));
+    }
+    deep += (m.r - 0.5) * 0.10 + (n.b - 0.5) * 0.10;
+    float in_ = smoothstep(0.0, 0.035, deep), hole = smoothstep(0.13, 0.07, r + (m.r - 0.5) * 0.07);
+    // Fresh breaks are pale at the chipped rim and dark where the dust and the shadow lie.
+    float rim = in_ * smoothstep(0.20, 0.04, deep), fresh = mix(mix(1.05, 0.42, smoothstep(0.10, 0.50, deep)) * (0.75 + 0.5 * m.g), 1.80, rim * (0.55 + 0.45 * n.g)) * mix(1.0, 0.14, hole);
+    float dust = smoothstep(0.80, 0.30, r + (n.r - 0.5) * 0.6) * smoothstep(0.42, 0.62, m.r) * 0.35;
+    return vec3(-max(deep, 0.0) * 1.5 - hole * 0.4, mix(1.35, fresh, in_), max(in_, dust));
   } else if (uKind == 1) {
     // Dent: smooth dish, raised bright lip, radial scratches.
     float dish = smoothstep(0.32, 0.0, r + lobe * 0.10), lip = exp(-pow((r - 0.32 - lobe * 0.10) / 0.055, 2.0));
@@ -330,6 +279,28 @@ vec3 field(vec2 p){
     float scr = smoothstep(0.60, 0.78, N(vec3(c * 1.9 + sd, r * 0.12)).b) * smoothstep(0.95, 0.4, r) * (1.0 - hole), blue = smoothstep(0.85, 0.35, r + lobe * 0.3);
     return vec3(lip * 0.6 - hole * 0.8, mix(mix(mix(1.0, 0.42, blue), 1.95, max(lip, scr * 0.8)), 0.04, hole), max(max(hole, lip), max(scr, blue * 0.85)));
   }
+  else if (uKind == 11) {
+    // Thrown water: a soaked patch with fingers and a few drops flung past it. It only darkens.
+    float far = 0.46 + lobe * 0.55 + (n.g - 0.5) * 0.25, wet = smoothstep(far, far - 0.12, r);
+    for (int i = 0; i < 12; i++) {
+      vec3 q = hash1(i + uIndex * 31, 97u); float a = q.x * 6.2832, l = mix(0.45, 0.88, q.y);
+      vec2 d = p - vec2(cos(a), sin(a)) * l; d = vec2(dot(d, vec2(cos(a), sin(a))) * 0.55, dot(d, vec2(-sin(a), cos(a))));
+      wet = max(wet, smoothstep(0.02 + 0.055 * q.z * q.z, 0.012, length(d)));
+    }
+    return vec3(0.0, 0.52, wet);
+  }
+  else if (uKind == 12) {
+    // Paving broken by a great weight: a crushed middle, long wandering cracks and short arcs that join them.
+    float crack = 0.0, crushed = smoothstep(0.36 + lobe * 0.35, 0.12, r + (m.g - 0.5) * 0.22);
+    for (int i = 0; i < 9; i++) {
+      vec3 q = hash1(i + uIndex * 19, 109u);
+      float a = (float(i) + q.x * 0.9) * 0.6981 + (N(vec3(r * 0.45 + q.y, q.z, sd)).r - 0.5) * 1.9 * r, len = mix(0.50, 1.0, q.z);
+      float off = abs(dot(p, vec2(-sin(a), cos(a)))), w = 0.026 * (1.0 - r / len) * (0.5 + m.g);
+      if (dot(p, vec2(cos(a), sin(a))) > 0.0 && r < len) crack = max(crack, smoothstep(w, w * 0.35, off));
+    }
+    for (int j = 0; j < 3; j++) crack = max(crack, smoothstep(0.016, 0.005, abs(r - 0.28 - 0.19 * float(j) - (n.r - 0.5) * 0.30)) * smoothstep(0.50, 0.58, N(vec3(c * 0.7 + sd, 0.2 + 0.3 * float(j))).r));
+    return vec3(-crushed * (0.2 + 0.5 * m.r) - crack * 0.5, mix(mix(1.0, 0.65 + 0.9 * m.g, crushed), 0.10, crack), max(crack, crushed * 0.8));
+  }
   // Splitter gouge: one deep wedge cut with a burr.
   float w = 0.13 * pow(max(1.0 - p.y * p.y * 1.25, 0.0), 0.7) * (0.8 + 0.5 * n.g);
   float cut = smoothstep(w, 0.0, abs(p.x + (n.r - 0.5) * 0.08)), burr = exp(-pow((abs(p.x) - w * 1.15) / 0.035, 2.0)) * step(0.02, w);
@@ -385,24 +356,16 @@ export async function bakeAtlas(renderer) {
 
   const noise = volumeTarget(64, THREE.RepeatWrapping);
   const mNoise = pass(NOISE_FRAG, { uZ: { value: 0 } });
-  const packer = new LayerPacker(renderer, layers), vol = volumeTarget(VOL, THREE.ClampToEdgeWrapping);
-  const mDensity = pass(DENSITY_FRAG, { uNoise: { value: noise.texture }, uZ: { value: 0 }, uT: { value: 0 }, uSeed: { value: 5 } });
-  const mMarch = pass(MARCH_FRAG, { uVol: { value: vol.texture }, uSigma: { value: 5.5 } });
+  const packer = new LayerPacker(renderer, layers);
   const mShape = pass(SHAPE_FRAG, { uNoise: { value: noise.texture }, uKind: { value: 0 }, uIndex: { value: 0 } });
   const mDecal = pass(DECAL_FRAG, { uNoise: { value: noise.texture }, uKind: { value: 0 }, uIndex: { value: 0 } });
 
   // The shaders compile side by side while the clips download, instead of one after another at their first draw.
-  const [clips] = await Promise.all([loadClips(CLIPS), precompile(renderer, noise, [mNoise, mDensity, mMarch, mShape, mDecal, ...packer.materials])]);
+  const [clips] = await Promise.all([loadClips(CLIPS), precompile(renderer, noise, [mNoise, mShape, mDecal, ...packer.materials])]);
   renderer.autoClear = false;
   for (let z = 0; z < 64; z++) { mNoise.uniforms.uZ.value = (z + 0.5) / 64; draw(mNoise, noise, z); }
 
-  CLIPS.forEach(([name, n], i) => packer.addClip(clips.images[i], n, SPRITE[name].base));
-
-  for (let f = 0; f < WISP_FRAMES; f++) {
-    mDensity.uniforms.uT.value = f / (WISP_FRAMES - 1);
-    for (let z = 0; z < VOL; z++) { mDensity.uniforms.uZ.value = (z + 0.5) / VOL; draw(mDensity, vol, z); }
-    packer.add(mMarch, SPRITE.wisp.base + f);
-  }
+  CLIPS.forEach(([name, n, tile], i) => packer.addClip(clips.images[i], n, SPRITE[name].base, tile));
 
   for (const [name, kind, n] of SHAPES) for (let i = 0; i < n; i++) {
     mShape.uniforms.uKind.value = kind; mShape.uniforms.uIndex.value = i;
@@ -420,8 +383,8 @@ export async function bakeAtlas(renderer) {
 
   renderer.setRenderTarget(saved.target);
   renderer.autoClear = saved.auto;
-  for (const m of [mNoise, mDensity, mMarch, mShape, mDecal]) m.dispose();
-  vol.dispose(); quad.dispose();
+  for (const m of [mNoise, mShape, mDecal]) m.dispose();
+  quad.dispose();
   const motion = motionTexture(clips, CLIPS);
   return {
     a: sprites.a, b: sprites.b, motion, decals: decals.texture, noise: noise.texture,

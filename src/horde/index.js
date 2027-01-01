@@ -173,9 +173,9 @@ export async function create(ctx) {
   const onWheel = (e) => { if (browsing() && e.deltaY) turn = Math.sign(e.deltaY); };
   addEventListener('wheel', onWheel, { passive: true });
   const input = ctx.systems.input, pressed = input?.pressed;
-  if (pressed) input.pressed = (a) => !((a === 'weapon2' || a === 'weapon3') && input.usingPad && browsing()) && pressed(a);
+  if (pressed) input.pressed = (a) => !((a === 'weapon1' || a === 'weapon2') && input.usingPad && browsing()) && pressed(a);
   function takeTurn() {
-    const by = (a, b) => (pressed?.(a) ? 1 : 0) - (pressed?.(b) ? 1 : 0), d = turn || by('next', 'prev') || (input?.usingPad ? by('weapon3', 'weapon2') : 0);
+    const by = (a, b) => (pressed?.(a) ? 1 : 0) - (pressed?.(b) ? 1 : 0), d = turn || by('next', 'prev');
     turn = 0;
     return d;
   }

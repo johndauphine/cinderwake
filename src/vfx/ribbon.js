@@ -1,7 +1,7 @@
 /**
  * Smoke left along a known path, as one camera-facing strip: debris trails and the Deepline's line of condensate.
  * The path is ballistic and solved in the vertex shader. Each point widens and drifts from the moment the head passed it, and
- * the strip is worn away by noise along its length, so a trail thins into wisps and never breaks into beads.
+ * the strip loses thickness evenly with its edge growing softer, so a trail thins into haze and never tears into shreds.
  */
 import * as THREE from 'three';
 import { RAMP, sceneBridge } from './glsl.js';
@@ -25,7 +25,7 @@ void main(){
   vec3 p = path(s) + wander * 0.30 * (1.0 - exp(-age * 2.4)) * rShape.z / 0.4 + vec3(0.0, 0.10 * age, 0.0);
   vec3 eye = cameraPosition - p; float dist = length(eye); eye /= max(dist, 1e-3);
   vec3 side = cross(normalize(vel + vec3(1e-4)), eye); float sl = length(side); side /= max(sl, 1e-3);
-  float w = mix(rShape.y, rShape.z, 1.0 - exp(-age * 3.5)) * (0.8 + 0.4 * sin(along * 0.7));
+  float w = mix(rShape.y, rShape.z, 1.0 - exp(-u * 3.0)) * (0.85 + 0.22 * sin(along * 1.7 + rLook.w * 20.0) + 0.16 * sin(along * 4.1));
   p += side * position.y * w;
   vQ = vec2(along, position.y);
   // Closed at both ends: soft at the head, and a soft start where it left the ground or the barrel.
@@ -53,8 +53,8 @@ ${RAMP}
 varying vec2 vQ; varying vec3 vWear, vLitA, vLitB; varying float vViewZ; varying vec4 vFog;
 void main(){
   vec4 n = texture(uNoise, vec3(vQ.x * 0.16, vQ.y * 0.22 + vWear.x * 0.12, vWear.x * 0.25)), m = texture(uNoise, vec3(vQ.x * 0.52, vQ.y * 0.55, 0.4 + vWear.x * 0.5));
-  float y = vQ.y + (n.g - 0.5) * 0.9, body = 1.0 - 1.15 * abs(y), d = body + (n.r - 0.5) * 1.5 + (m.r - 0.5) * 0.8 - 0.15 - vWear.x * 1.7;
-  float a = smoothstep(0.0, 0.45, d) * smoothstep(1.0, 0.55, abs(vQ.y)) * vWear.y * softness(vViewZ, 0.12) * smoothstep(1.0, 0.7, vWear.x);
+  float y = vQ.y + (n.g - 0.5) * (0.5 + 1.6 * vWear.x), body = 1.0 - 1.15 * abs(y), d = body + (n.r - 0.5) * 1.2 + (m.r - 0.5) * 0.8 - 0.15, rim = 1.0 - vQ.y * vQ.y, left = 1.0 - min(vWear.x, 1.0);
+  float a = smoothstep(-0.9 * vWear.x, 0.5 + 0.9 * vWear.x, d) * rim * rim * left * left * vWear.y * softness(vViewZ, 0.12);
   vec3 hot = heatColor(vWear.z * clamp(d + 0.2, 0.0, 1.2)) * smoothstep(1.0, 0.6, abs(vQ.y));
   if (a + hot.r < 0.003) discard;
   vec3 lit = mix(vLitB, vLitA, clamp(0.5 + 0.55 * y, 0.0, 1.0)) * (0.62 + 0.75 * m.g) * mix(1.15, 0.75, smoothstep(0.2, 1.0, d));

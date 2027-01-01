@@ -13,6 +13,7 @@ const vp = new THREE.Matrix4(), view = new THREE.Frustum(), known = new WeakMap(
 function bounds(o) {
   const g = o.geometry, e = o.matrixWorld.elements, version = g.attributes.position.version;
   let b = known.get(o);
+  if (b && b.still) return b;
   if (!b) known.set(o, b = { c: new THREE.Vector3(), h: new THREE.Vector3(), part: 0, at: new Float32Array(16).fill(NaN), g: null, version: -1 });
   let same = b.g === g && b.version === version;
   for (let i = 0; same && i < 16; i++) same = b.at[i] === Math.fround(e[i]);
@@ -33,6 +34,14 @@ function bounds(o) {
   b.h.set(Math.abs(e[0]) * x + Math.abs(e[4]) * y + Math.abs(e[8]) * z, Math.abs(e[1]) * x + Math.abs(e[5]) * y + Math.abs(e[9]) * z,
     Math.abs(e[2]) * x + Math.abs(e[6]) * y + Math.abs(e[10]) * z);
   return b;
+}
+
+const stay = () => {};
+/** For pieces that never move or change: their world matrix and bounds are worked out once. */
+export function holdStill(o) {
+  o.updateMatrixWorld(true);
+  bounds(o).still = true;
+  o.updateMatrixWorld = stay;
 }
 
 const spread = (n, h) => Math.abs(n.x) * h.x + Math.abs(n.y) * h.y + Math.abs(n.z) * h.z;

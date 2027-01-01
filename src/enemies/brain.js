@@ -15,8 +15,8 @@ const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 /** Footprints: circles along the body, [distance ahead, radius]. A Shard is far longer than it is wide. */
 const PRINT = { shard: [[0.55, 0.36], [-0.4, 0.36]], potter: [[0, 0.45]], bellows: [[0, 0.85]] };
 const HERO = 0.42;
-/** Free ground round the Saint's middle that its route asks for, in metres. */
-const GIRTH = 1.25;
+/** Free ground round the Saint's middle that its route asks for, in metres: as much as it would like, and what it needs. */
+const ROOM = 1.6, GIRTH = 1.25;
 /** Seconds between two burns while she stands in the Bellows' fire. */
 const BURN = 0.19;
 
@@ -71,8 +71,8 @@ export function createBrain(ctx, api, slag, ground) {
 
   /** Waypoints to a goal. The Saint keeps to ground that is wide enough for its legs, as long as such a way exists. */
   function way(e, goal) {
-    const wide = e.type === 'saint' ? nav().path(e.pos, goal, { radius: GIRTH }) : null;
-    return wide?.length ? wide : nav().path(e.pos, goal, { radius: Math.min(e.radius, 0.9) });
+    if (e.type === 'saint') for (const radius of [ROOM, GIRTH]) { const p = nav().path(e.pos, goal, { radius }); if (p.length && (radius === GIRTH || flat(p[p.length - 1], goal) < 2.5)) return p; }
+    return nav().path(e.pos, goal, { radius: Math.min(e.radius, 0.9) });
   }
 
   function route(e, goal) {
@@ -542,13 +542,16 @@ export function createBrain(ctx, api, slag, ground) {
   const STAMP = 8.2;
   /** Metres a second at full stride, which it keeps up until it is near. */
   const STRIDE = 4.7;
+  /** A lost core sends it scrambling back this far, this fast. */
+  const SCRAMBLE = { far: 6, speed: 3.8, push: 7, time: 2.6 };
   /** Backs away from the player, or round to one side if there is no room behind. */
   function retreat(e, speed) {
     const n = nav(), away = Math.atan2(e.pos.x - target.x, e.pos.z - target.z);
     e.want.set(0, 0, 0);
-    for (const turn of [0, 0.7 * e.side, -0.7 * e.side, 1.4 * e.side, -1.4 * e.side]) {
+    // Straight back if there is room, else ever further to one side; in a corner it takes the narrowest way it can stand in.
+    for (const room of [ROOM, GIRTH, 0.9]) for (const turn of [0, 0.7 * e.side, -0.7 * e.side, 1.4 * e.side, -1.4 * e.side]) {
       const x = Math.sin(away + turn), z = Math.cos(away + turn);
-      if (n?.clearance && Math.min(n.clearance(e.pos.x + x * 1.4, e.pos.z + z * 1.4), n.clearance(e.pos.x + x * 2.8, e.pos.z + z * 2.8)) < e.radius) continue;
+      if (n?.clearance && Math.min(n.clearance(e.pos.x + x * 1.4, e.pos.z + z * 1.4), n.clearance(e.pos.x + x * 2.8, e.pos.z + z * 2.8)) < room) continue;
       e.want.set(x * speed, 0, z * speed);
       return;
     }
@@ -636,7 +639,9 @@ export function createBrain(ctx, api, slag, ground) {
       if (a.k > 0.58 && !a.fired) {
         a.fired = 1;
         _a.set(e.pos.x + Math.sin(e.yaw) * 2.6, 0, e.pos.z + Math.cos(e.yaw) * 2.6); _a.y = ground(_a.x, _a.z);
-        kick(e, 8, -9); S.vfx.explosion?.(_a, { radius: 4.6, kind: 'debris' }); S.vfx.spawn?.({ kind: 'gantry', pos: _a, dir: _b.set(0, 0, 1), from: { y: _a.y + 0.4 } });
+        kick(e, 8, -9);
+        if (S.vfx.stamp) S.vfx.stamp(_a, { radius: 3.5, strength: 1 });
+        else { S.vfx.explosion?.(_a, { radius: 4.6, kind: 'debris' }); S.vfx.spawn?.({ kind: 'gantry', pos: _a, dir: _b.set(0, 0, 1), from: { y: _a.y + 0.4 } }); }
         S.audio.play?.('saint_slam', { pos: _a }); S.render.addShake?.(0.7 / (1 + d * 0.06), 0.8);
         const r = flat(_a, target);
         if (r < 4.4 && Math.abs(target.y - _a.y) < 1) S.player.damage?.(38 * e.damageScale * (1 - r * 0.12), e.pos.clone());
@@ -649,7 +654,7 @@ export function createBrain(ctx, api, slag, ground) {
       const n = 3, next = 0.49 + a.fired * 0.035;
       if (a.fired < n && a.k > next) {
         const i = a.fired++;
-        e.point('crucible', 0, 0.4, 0.3, _a);
+        e.point('crucible', 0, LIP[1] + 0.3, 0.4, _a);
         _b.copy(target).addScaledVector(targetVel, 0.7); // From far off it throws beside her first, and nearer to her as it comes on.
         const wide = (i ? 0.6 : 0) + clamp((d - FAR) / 5), off = rng() * 6.283; _b.x += Math.sin(off) * wide * (2.6 + rng()); _b.z += Math.cos(off) * wide * (2.6 + rng()); _b.y = ground(_b.x, _b.z);
         slag.lob(_a, _b, 1.25 + i * 0.12, { r: 0.24, dmg: 17 * e.damageScale, pool: 1.25, blast: 1.7 });
@@ -659,12 +664,13 @@ export function createBrain(ctx, api, slag, ground) {
     }
     // ---- between attacks it comes on ----
     survey(e, dt);
-    if (e.cores > e.backed) { e.backed = e.cores; e.away = 2.4; e.plan = null; }
+    if (e.cores > e.backed) { e.backed = e.cores; e.away = SCRAMBLE.time; e.fled = 0; e.plan = null; }
     const near = s.speed * (1 + rage * 0.2), run = clamp((Math.max(d, ahead(e)) - 11) / 7), pace = near + (STRIDE - near) * run, stop = e.plan === 'close' || d < REACH || e.blind > 1 ? CLOSE : HOLD;
-    e.rush = 1.5 * run;
+    const fleeing = (e.away -= dt) > 0;
+    e.rush = fleeing ? SCRAMBLE.push : 1.5 * run;
     // The first time it looms over her it lets her take it in.
     if (!e.arrived && d < FAR) { e.arrived = true; e.cool = Math.max(e.cool, 3.6); }
-    if ((e.away -= dt) > 0 && d < FAR) retreat(e, pace);
+    if (fleeing) { retreat(e, SCRAMBLE.speed); if ((e.fled += Math.hypot(e.vel.x, e.vel.z) * dt) > SCRAMBLE.far) e.away = 0; }
     else if (e.spot) go(e, e.spot, pace);
     else {
       e.going = d > stop + (e.going ? 0 : 1.2);

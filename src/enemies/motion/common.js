@@ -64,7 +64,7 @@ export function plantAll(e, homes, ground) {
 /**
  * Procedural gait. Each foot has an offset in the cycle; it lifts when its turn comes and it has fallen behind,
  * swings to where the body will be, and is fixed to the ground until next time.
- * o: { homes, offsets, swing: fraction of the cycle in the air, lift, hz, slack, scale }
+ * o: { homes, offsets, swing: fraction of the cycle in the air, lift, hz, slack, scale, late: metres behind at which a foot steps out of turn }
  * Calls onStep(e, i) as each foot lands. choose(i, x, z, time) may name a better spot { x, y, z, over } as a foot lifts and again halfway;
  * setting e.holds[i].again makes a planted foot step at once. within(i, hold) may draw the spot in while the foot comes down on it.
  */
@@ -85,7 +85,7 @@ export function gait(e, dt, o, ground, onStep) {
     const p = (e.phase + o.offsets[i]) % 1;
     if (f[k + 6] < 0) {
       const err = Math.hypot(x - f[k], z - f[k + 2]);
-      if ((p < o.swing && err > o.slack) || err > o.slack * 4 + 0.3 || hold?.again) { if (hold) hold.again = false; f[k + 3] = f[k]; f[k + 4] = f[k + 1]; f[k + 5] = f[k + 2]; f[k + 6] = 0; if (hold) aim(i, rawX, rawZ, 1); }
+      if ((p < o.swing && err > o.slack) || err > (o.late ?? o.slack * 4 + 0.3) || hold?.again) { if (hold) hold.again = false; f[k + 3] = f[k]; f[k + 4] = f[k + 1]; f[k + 5] = f[k + 2]; f[k + 6] = 0; if (hold) aim(i, rawX, rawZ, 1); }
       continue;
     }
     const before = f[k + 6];

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 
 const MAX = 160;
 /** Half width and half length of the patch, and how far forward of the foot joint it lies. */
-const SOLE = { shard: [0.12, 0.13, 0], potter: [0.17, 0.25, 0.05], bellows: [0.3, 0.4, 0.06], saint: [0.3, 0.3, 0] };
+const SOLE = { shard: [0.12, 0.13, 0], potter: [0.17, 0.25, 0.05], bellows: [0.3, 0.4, 0.06], saint: [0.5, 0.5, 0] };
 
 export function createContact(ground) {
   const material = new THREE.ShaderMaterial({

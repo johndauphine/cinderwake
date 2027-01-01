@@ -36,7 +36,7 @@ export async function create(ctx) {
     fortSpots: FORTS.map((f) => ({ pos: new THREE.Vector3(f.x, heightAt(f.x, f.z), f.z), yaw: f.yaw })),
     playerStart: { pos: new THREE.Vector3(PLAYER_START.x, 0, PLAYER_START.z), yaw: PLAYER_START.yaw },
     /** Continuous effect sources for vfx and audio: { kind: 'steam' | 'spray' | 'ember', pos, dir, radius, rate }. */
-    emitters: fx.emitters, lights: [...fx.lights, ...glows], lighthouse: sea.lighthouse, stats: kit.stats,
+    emitters: fx.emitters, lights: [...fx.lights, ...glows], lighthouse: sea.lighthouse, swell: sea.swell, beamAt: sea.beamAt, stats: kit.stats,
     /** Height of surviving roof sheeting over a point, or null: keeps rain off sheltered ground. */
     roofAt(x, z) {
       for (const s of out.sheets) if (Math.abs(s.x - x) < 2 && Math.abs(s.z - z) < 0.95) return s.y;

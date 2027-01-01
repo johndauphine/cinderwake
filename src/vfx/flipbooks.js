@@ -16,12 +16,15 @@ const MIPS = 6;
 /** Picks the eight planes of one frame out of a clip sheet. */
 const GATHER = /* glsl */`precision highp float; in vec2 vUv;
 layout(location = 0) out vec4 oA; layout(location = 1) out vec4 oB;
-uniform sampler2D uSheet; uniform float uFrame, uFrames, uSize;
+uniform sampler2D uSheet; uniform float uFrame, uFrames, uSize, uTile;
+vec2 uv; float frame;
 float plane(float row){
-  vec2 q = clamp(vUv, vec2(0.5 / uSize), vec2(1.0 - 0.5 / uSize));
-  return texture(uSheet, vec2((uFrame + q.x) / uFrames, (row + q.y) / 8.0)).r;   // planes are stored bottom row first
+  vec2 q = clamp(uv, vec2(0.5 / uSize), vec2(1.0 - 0.5 / uSize));
+  return texture(uSheet, vec2((frame + q.x) / uFrames, (row + q.y) / 8.0)).r;   // planes are stored bottom row first
 }
 void main(){
+  // A layer holds one frame, or two by two small ones.
+  vec2 cell = floor(vUv * uTile); uv = fract(vUv * uTile); frame = min(uFrame + cell.x + cell.y * uTile, uFrames - 1.0);
   oA = vec4(plane(0.0), plane(1.0), plane(2.0), plane(3.0)); oB = vec4(plane(4.0), plane(5.0), plane(6.0), plane(7.0));
   oB.zw = max(oB.zw - 0.012, 0.0) / 0.988;                       // lossy storage leaves a faint veil over empty space
   // Empty texels still take part in filtering: give them a middling light instead of black, or edges turn dark.
@@ -79,11 +82,18 @@ export async function loadClips(clips) {
   return { info, motion: new Int8Array(motion), images };
 }
 
-/** Screen motion per layer, two signed bytes, already in the order of `clips`. */
+/** Screen motion per layer, two signed bytes, in the order of `clips`. Small frames lie two by two, as their pictures do. */
 export function motionTexture({ info, motion }, clips) {
-  const n = info.small, layers = clips.reduce((a, [, f]) => a + f, 0), data = new Int8Array(n * n * 2 * layers);
-  let at = 0;
-  for (const [name, frames] of clips) { const from = info.clips[name].motion, len = n * n * 2 * frames; data.set(motion.subarray(from, from + len), at); at += len; }
+  const n = 48, held = ([, f, tile = 1]) => Math.ceil(f / (tile * tile)), layers = clips.reduce((a, c) => a + held(c), 0), data = new Int8Array(n * n * 2 * layers);
+  let base = 0;
+  for (const c of clips) {
+    const [name, frames, tile = 1] = c, s = n / tile; let from = info.clips[name].motion;
+    for (let f = 0; f < frames; f++) {
+      const q = f % (tile * tile), to = ((base + Math.floor(f / (tile * tile))) * n + Math.floor(q / tile) * s) * n + (q % tile) * s;
+      for (let y = 0; y < s; y++, from += s * 2) data.set(motion.subarray(from, from + s * 2), (to + y * n) * 2);
+    }
+    base += held(c);
+  }
   const t = new THREE.DataArrayTexture(data, n, n, layers);
   Object.assign(t, { format: THREE.RGFormat, type: THREE.ByteType, internalFormat: 'RG8_SNORM', minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, unpackAlignment: 1, needsUpdate: true });
   return t;
@@ -104,7 +114,7 @@ export class LayerPacker {
       this.array = new THREE.WebGLArrayRenderTarget(this.size, this.size, layers, mip);
       for (const t of this.array.textures) t.mipmapsAutoUpdate = false;
     }
-    this.gather = pass(GATHER, { uSheet: { value: null }, uFrame: { value: 0 }, uFrames: { value: 1 }, uSize: { value: 1 } });
+    this.gather = pass(GATHER, { uSheet: { value: null }, uFrame: { value: 0 }, uFrames: { value: 1 }, uSize: { value: 1 }, uTile: { value: 1 } });
   }
 
   /** Its own shaders, for compiling ahead of the first draw. */
@@ -128,11 +138,11 @@ export class LayerPacker {
     }
   }
 
-  addClip(image, frames, base) {
+  addClip(image, frames, base, tile = 1) {
     const t = new THREE.Texture(image), u = this.gather.uniforms;
     Object.assign(t, { flipY: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, colorSpace: THREE.NoColorSpace, needsUpdate: true });
-    u.uSheet.value = t; u.uFrames.value = frames; u.uSize.value = image.height / 8;
-    for (let f = 0; f < frames; f++) { u.uFrame.value = f; this.add(this.gather, base + f); }
+    u.uSheet.value = t; u.uFrames.value = frames; u.uSize.value = image.height / 8; u.uTile.value = tile;
+    for (let f = 0, layer = base; f < frames; f += tile * tile) { u.uFrame.value = f; this.add(this.gather, layer++); }
     t.dispose(); image.close();
   }
 

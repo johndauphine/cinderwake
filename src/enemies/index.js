@@ -16,7 +16,7 @@
  *
  * Events out: hit, kill { enemy, type, pos, part, weak, execution, weapon, source }, boss:core { broken, total }.
  */
-import { LIP } from './models/saint.js';
+import { LIP, WINDOW } from './models/saint.js';
 import * as THREE from 'three';
 import { SPECIES } from './species.js';
 import { createSurfaces } from './surface.js';
@@ -27,7 +27,7 @@ import { createBrain } from './brain.js';
 import { createSlag } from './slag.js';
 import { loadCapture, bake } from './motion/clips.js';
 import { loadReactions } from './motion/reactions.js';
-import { FOOT } from './motion/common.js';
+import { FOOT, kick } from './motion/common.js';
 import { FALL } from './motion/creatures.js';
 import { createFooting } from './footing.js';
 import { createContact } from './contact.js';
@@ -79,7 +79,7 @@ export async function create(ctx) {
     },
     get puppets() { return list.filter((e) => e.puppet); },
     harm: null, update, lateUpdate,
-    dispose() { clear(); for (const c of Object.values(crowds)) ctx.scene.remove(c.group); ctx.scene.remove(slag.mesh, contact.mesh); },
+    dispose() { clear(); unsweep(); for (const c of Object.values(crowds)) ctx.scene.remove(c.group); ctx.scene.remove(slag.mesh, contact.mesh); },
   };
   const harm = (api.harm = createHarm(ctx, api, ground)), brain = createBrain(ctx, api, slag, ground);
 
@@ -95,8 +95,8 @@ export async function create(ctx) {
     if (e.type === 'saint') {
       // Felt from about 15 m, and more with every step nearer.
       const close = Math.max(0, 1 - Math.sqrt(far) / 18), pace = Math.min(1, Math.hypot(e.vel.x, e.vel.z) / 5);
-      S.audio.play?.('saint_slam', { pos: _foot.clone(), gain: 0.35 + 0.15 * pace }); if (close) S.render.addShake?.(0.04 + 0.12 * close, 0.28); e.springs[17] -= 1.2;
-      S.vfx.footstep?.(_foot, { strength: 2.2 + pace, dry: true }); S.vfx.footstep?.(_foot, { strength: 1.8 });
+      S.audio.play?.('saint_slam', { pos: _foot.clone(), gain: 0.35 + 0.15 * pace }); if (close) S.render.addShake?.(0.04 + 0.12 * close, 0.28); kick(e, 8, -1.2); kick(e, 24, -0.55 - 0.35 * pace);
+      if (S.vfx.stamp) S.vfx.stamp(_foot, { radius: 0.5, strength: 0.5 + 0.25 * pace }); else { S.vfx.footstep?.(_foot, { strength: 2.2 + pace, dry: true }); S.vfx.footstep?.(_foot, { strength: 1.8 }); }
       if (live(S.physics)) S.physics.explode?.(_foot, 1.3, 90);
       return;
     }
@@ -237,7 +237,7 @@ export async function create(ctx) {
     FALL.windows.forEach((t, i) => {
       if (!at(t)) return;
       const a = (i * Math.PI * 2) / 3;
-      e.point(`pit${i}`, Math.sin(a) * 0.75, 0.375, Math.cos(a) * 0.75, _p); _p.y = Math.max(_p.y, ground(_p.x, _p.z) + 0.3);
+      e.point(`pit${i}`, Math.sin(a) * WINDOW[0], WINDOW[1], Math.cos(a) * WINDOW[0], _p); _p.y = Math.max(_p.y, ground(_p.x, _p.z) + 0.3);
       e.flare = 1;
       S.vfx.coreBurst?.(_p, { scale: 1.3 }); S.vfx.shatter?.({ pos: _p, count: 20, scale: 1.6, power: 6 }); S.render.addShake?.(0.45, 0.5);
       S.audio.play?.('ceramic_shatter_m', { pos: _p.clone(), gain: 1, rate: 0.9 - i * 0.07 });
@@ -245,6 +245,7 @@ export async function create(ctx) {
     });
     if (at(FALL.last)) { e.flare = 1; e.bonePos('body', _p); S.vfx.coreBurst?.(_p, { scale: 2.6 }); S.render.addShake?.(1, 1.1); for (const p of e.plates) harm.shed(e, p, null, 8); }
   }
+  const unsweep = ctx.events.on('wave:start', () => { for (const e of wrecks) if (e.type === 'saint') e.swept = true; });
   const _p = new THREE.Vector3(), _foot = new THREE.Vector3(), _ahead = new THREE.Vector3();
 
   await warm();

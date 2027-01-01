@@ -2,7 +2,7 @@
 import { buckle, clamp, damp, ease, gait, jolted, mix, notch, pulse, spring, wrap, FOOT, LEAP, TAU } from './common.js';
 import { DIM as SH, rig as shardRig } from '../models/shard.js';
 import { DIM as LA, rig as lanternRig } from '../models/lantern.js';
-import { DIM as SA, LEGS, rig as saintRig } from '../models/saint.js';
+import { DIM as SA, LEAN, LEGS, rig as saintRig } from '../models/saint.js';
 
 const facing = (e, height, limit, range) => {
   const dx = e.look.x - e.pos.x, dy = e.look.y - (e.pos.y + height), dz = e.look.z - e.pos.z, d = Math.hypot(dx, dz);
@@ -145,13 +145,16 @@ function topple(e, k) {
   // It lurches towards whichever corner has just gone, and the legs still standing catch it.
   ruin.leanX = x * 0.1 * (1 - over); ruin.leanZ = z * 0.1 * (1 - over);
   ruin.over = over; ruin.flop = ease((k - FALL.down + 0.07) / 0.11); ruin.spill = pulse(k, FALL.spill - 0.06, FALL.spill + 0.05, FALL.dry, FALL.dry + 0.12);
-  ruin.tip = mean * 0.12 * (1 - over) + over * 1.28 - rock * 0.07; ruin.y = mix(SA.stand - mean * 0.95, 1.02, over) + Math.max(0, rock) * 0.07; ruin.slide = over * 1.15;
+  ruin.tip = mean * 0.12 * (1 - over) + over * 1.28 - rock * 0.07; ruin.y = mix(SA.stand - mean * 0.85, 1.4, over) + Math.max(0, rock) * 0.07; ruin.slide = over * 1.15;
   return ruin;
 }
 
 const SPAN = (SA.upper + SA.lower) * 0.975; // how far from its hip a foot may be
 const SAINT_HOMES = LEGS.map((a) => [Math.sin(a) * SA.reach, Math.cos(a) * SA.reach * 1.06]);
-const saintGait = { homes: SAINT_HOMES, offsets: [0, 0.34, 0.67, 0.5, 0.84, 0.17], swing: 0.3, lift: 0.62, hz: 0.42, slack: 0.22 };
+/** Three legs at a time, the hindmost first: two heavy beats to a cycle, each of them rolled from back to front. */
+const saintGait = { homes: SAINT_HOMES, offsets: [0, 0.56, 0.12, 0.5, 0.06, 0.62], swing: 0.34, lift: 0.62, hz: 0.42, slack: 0.22 };
+/** Share of the cycle before it lifts over which a leg takes up load. */
+const PRELOAD = 0.16;
 
 export function saint(e, dt, env) {
   const p = e.pose, id = saintRig.id, act = e.act, k = act.k;
@@ -159,8 +162,10 @@ export function saint(e, dt, env) {
   const speed = Math.hypot(e.vel.x, e.vel.z);
   // At a run the steps grow longer and higher, hardly quicker, and the body sinks to give the legs their reach.
   const run = e.run = damp(e.run || 0, clamp((speed - 2.4) / 2.8), 3, dt);
-  saintGait.hz = clamp(speed / 1.9 + Math.abs(e.turn) * 0.35, 0.3, 0.85) + 0.22 * run; saintGait.swing = 0.3 + 0.09 * run; saintGait.lift = 0.62 + 0.3 * run;
+  const hurry = e.hurry = damp(e.hurry || 0, e.away > 0 ? 1 : 0, 6, dt); // scrambling back: short steps, one on top of the other
+  saintGait.hz = clamp(speed / 1.9 + Math.abs(e.turn) * 0.35, 0.3, 0.85) + 0.22 * run + 0.55 * hurry; saintGait.swing = 0.34 + 0.05 * run; saintGait.lift = 0.62 + 0.3 * run;
   const stance = (1 - saintGait.swing) / saintGait.hz;
+  saintGait.late = 0.9 + speed * stance; // a full stride is no reason to hurry
   saintGait.choose = (i, x, z, T, out) => env.footing.choose(e, i, x, z, e.pos.x + e.vel.x * T, e.pos.z + e.vel.z * T, e.vel.x * stance, e.vel.z * stance, e.yaw + LEGS[i], SA, out);
   // The body may have turned or slowed since the spot was chosen: the foot comes down where the leg can still stand.
   saintGait.within = (i, h) => {
@@ -181,31 +186,45 @@ export function saint(e, dt, env) {
     if (up < 2 && F[o + 6] < 0 && e.time > h.rest && env.footing.blocked(w[n], w[n + 1], w[n + 2], F[o], F[o + 1], F[o + 2])) { h.again = true; h.rest = e.time + 1; }
   }
   if (!down) gait(e, dt, saintGait, env.ground, env.step);
-  // Pour: lift, tilt, hold the stream, settle. Stamp: front pair up, long hang, down together. Lob: crouch, sink the bowl, fling.
+  // Pour: lift, tilt, hold the stream, settle. Lob: crouch, sink the bowl, fling.
   const pour = act.name === 'pour' ? pulse(k, 0, 0.24, 0.8, 1) : 0, tip = act.name === 'pour' ? pulse(k, 0.22, 0.36, 0.78, 0.9) : 0;
-  const rise = act.name === 'stamp' ? pulse(k, 0, 0.42, 0.52, 0.6) : 0, land = act.name === 'stamp' ? pulse(k, 0.53, 0.6, 0.72, 1) : 0;
   const load = act.name === 'lob' ? pulse(k, 0, 0.15, 0.44, 0.5) : 0, fling = act.name === 'lob' ? pulse(k, 0.45, 0.52, 0.6, 0.9) : 0;
+  // Stamp: it gathers, rears back on its hind legs with the front pair high, hangs, and comes down with all its weight. The
+  // drop gathers speed and is stopped dead by the ground, so none of it goes through a spring.
+  const stamp = act.name === 'stamp', gather = stamp ? pulse(k, 0, 0.08, 0.1, 0.24) : 0, drop = stamp ? clamp((k - 0.52) / 0.06) ** 2 : 0, rise = stamp ? ease((k - 0.1) / 0.3) * (1 - drop) : 0;
+  const since = Math.max(0, k - 0.58) * act.dur, land = stamp ? drop * (1 - ease((k - 0.7) / 0.3)) : 0, ring = stamp && since ? Math.sin(since * 30) * Math.exp(-since * 8) : 0;
   const stun = act.name === 'stagger' ? pulse(k, 0, 0.1, 0.82, 1) : 0;
+  // Weight: the side whose legs are off the ground sags and the body swings over the ones that stand. A leg about to lift is
+  // pressed down first, and every landing drives the whole body into its knees (index.js kicks spring 24).
+  let sagX = 0, sagZ = 0, press = 0;
+  if (!down) for (let i = 0; i < 6; i++) {
+    const t = e.feet[i * FOOT + 6], soon = e.pace * clamp(((e.phase + saintGait.offsets[i]) % 1 - 1 + PRELOAD) / PRELOAD), w = t >= 0 ? Math.sin(Math.PI * Math.min(1, t)) : soon * 0.5;
+    sagX += Math.sin(LEGS[i]) * w; sagZ += Math.cos(LEGS[i]) * w; if (t < 0) press += soon;
+  }
+  // Within ten metres it straightens its legs and stands over her.
+  const loom = e.loom = damp(e.loom || 0, down || stun || e.away > 0 ? 0 : clamp((11 - Math.hypot(e.look.x - e.pos.x, e.look.z - e.pos.z)) / 2), 1.6, dt);
+  const heave = spring(e, 24, -0.06 * press, 1.5, 0.4, dt), sideways = spring(e, 25, sagX, 1.3, 0.4, dt), nod = spring(e, 26, sagZ, 1.3, 0.4, dt);
   const fx = spring(e, 5, 0, 1.2, 0.3, dt), fz = spring(e, 6, 0, 1.2, 0.3, dt), jolt = spring(e, 8, 0, 2.2, 0.26, dt);
-  const lean = spring(e, 0, clamp(e.accF * 0.03, -0.08, 0.08) + rise * -0.24 + land * 0.13 + pour * 0.09 + load * 0.15 - fling * 0.14 + stun * 0.2, 0.9, 0.5, dt), roll = spring(e, 1, clamp(e.accS * 0.03, -0.07, 0.07), 0.9, 0.45, dt);
+  const lean = spring(e, 0, clamp(e.accF * 0.04, -0.12, 0.12) + pour * 0.09 + load * 0.15 - fling * 0.14 + stun * 0.2, 0.9, 0.5, dt) - rise * 0.44 + gather * 0.1 + land * 0.2 + ring * 0.03 + nod * 0.045 - loom * 0.07;
+  const roll = spring(e, 1, clamp(e.accS * 0.04, -0.1, 0.1), 0.9, 0.45, dt) - sideways * 0.075;
   let mean = 0;
   for (let i = 0; i < 6; i++) mean += e.feet[i * FOOT + 1] / 6;
   e.level = damp(e.level ?? mean, Math.min(mean, e.pos.y + 0.6), 4, dt);
-  const sway = Math.sin(e.phase * TAU), y = e.level + e.rise + (down ? down.y : SA.stand - run * 0.28 + Math.sin(e.time * 0.8) * 0.035) + jolt * 0.07 + rise * 0.3 - land * 0.42 - spring(e, 23, load, 1.9, 0.6, dt) * 0.46 + fling * 0.16 - stun * 0.85, hit = jolted(e);
-  const lie = down ? down.tip : 0, sx = down ? down.slide * e.push.x : sway * 0.07 * e.pace, sz = down ? down.slide * e.push.z : 0, cb = Math.cos(e.yaw), sb = Math.sin(e.yaw);
-  p.root(id.body, e.pos.x + hit.x * 0.05 + sx * cb + sz * sb, y, e.pos.z + hit.z * 0.05 - sx * sb + sz * cb, e.yaw, lean + fx + hit.pitch * 0.025 + lie * e.push.z + (down ? down.leanZ : 0), roll + fz + hit.roll * 0.025 + sway * 0.025 * e.pace - lie * e.push.x - (down ? down.leanX : 0));
+  const y = e.level + e.rise + (down ? down.y : SA.stand + loom * 0.5 - run * 0.2 + Math.sin(e.time * 0.8) * 0.035) + jolt * 0.07 + heave + rise * 0.5 - gather * 0.24 - land * 0.6 + ring * 0.07 - spring(e, 23, load, 1.9, 0.6, dt) * 0.46 + fling * 0.16 - stun * 0.85, hit = jolted(e);
+  const lie = down ? down.tip : 0, sx = down ? down.slide * e.push.x : -sideways * 0.16, sz = down ? down.slide * e.push.z : -rise * 0.4 + land * 0.3 - nod * 0.08, cb = Math.cos(e.yaw), sb = Math.sin(e.yaw);
+  p.root(id.body, e.pos.x + hit.x * 0.05 + sx * cb + sz * sb, y, e.pos.z + hit.z * 0.05 - sx * sb + sz * cb, e.yaw, LEAN + lean + fx + hit.pitch * 0.025 + lie * e.push.z + (down ? down.leanZ : 0), roll + fz + hit.roll * 0.025 - lie * e.push.x - (down ? down.leanX : 0));
 
   const hy = spring(e, 9, notch(e.lookYaw, 0.2, 0.5) * 0.8, 1.7, 0.42, dt), hp = spring(e, 10, -e.lookPitch * 0.7 - lean * 0.6 + stun * 0.45, 1.7, 0.42, dt);
-  p.rot(id.hood, hp + 0.06, hy, Math.sin(e.time * 0.5) * 0.03);
+  p.rot(id.hood, hp + 0.06 - LEAN * 0.55, hy, Math.sin(e.time * 0.5) * 0.03);
   e.haloA = (e.haloA || 0) + dt * (0.12 + rise * 1.6 + pour * 0.9);
-  p.rot(id.halo, -0.16 + lean * -0.5, hy * 0.25, e.haloA);
-  const raise = spring(e, 13, 0.28 + pour * 0.35 - load * 0.66 + fling * 0.82 - stun * 0.45, 1.7, 0.5, dt);
+  p.rot(id.halo, -0.16 - (LEAN + lean) * 0.5, hy * 0.25, e.haloA);
+  const raise = spring(e, 13, 0.36 + pour * 0.35 - load * 0.66 + fling * 0.82 - stun * 0.45, 1.7, 0.5, dt);
   // On its back the bowl rolls off to one side and comes to rest on the ground; face down it is pushed up ahead.
   const flop = down ? down.flop : 0, spill = down ? down.spill : 0, side = e.seed > 0.5 ? 1 : -1;
   p.rot(id.yoke, -raise + spill * 0.4 - flop * Math.max(0, e.push.z) * 1.1, hy * 0.22 + side * flop * Math.max(0, -e.push.z) * 1.85, 0);
   // Slung on trunnions: stays level unless driven.
   const slosh = spring(e, 14, -e.accF * 0.03 - fx, 1.1, 0.14, dt);
-  p.rot(id.crucible, raise - lean + spill * 1.05 + slosh * 0.5 + spring(e, 15, tip * 1.28 + fling * 0.9 - load * 0.3, 1.8, 0.6, dt), 0, 0);
+  p.rot(id.crucible, raise - lean - LEAN + spill * 1.05 + slosh * 0.5 + spring(e, 15, tip * 1.28 + fling * 0.9 - load * 0.3, 1.8, 0.6, dt), 0, 0);
   p.strut(id.yokeRam, id.yokeRod);
 
   const c = Math.cos(e.yaw), s = Math.sin(e.yaw), f = e.feet;
@@ -234,7 +253,7 @@ export function saint(e, dt, env) {
     e.tread[i * 3] = x; e.tread[i * 3 + 1] = y2; e.tread[i * 3 + 2] = z;
     p.limb(id[`hip${i}`], id[`limb${i}`], SA.upper, SA.lower, x, y2, z, px, py, pz);
     p.strut(id[`ram${i}`], id[`rod${i}`]);
-    p.rot(id[`tile${i}`], spring(e, 16 + i, (f[o + 6] >= 0 ? 0.16 : 0) + jolt * 0.12, 1.3, 0.16, dt) * Math.cos(a), 0, -e.springs[(16 + i) * 2] * Math.sin(a));
+    p.rot(id[`tile${i}`], spring(e, 16 + i, (f[o + 6] >= 0 ? 0.16 : 0) + jolt * 0.12, 1.3, 0.16, dt) * Math.cos(a) - LEAN, 0, -e.springs[(16 + i) * 2] * Math.sin(a));
   }
 }
 saint.homes = SAINT_HOMES;

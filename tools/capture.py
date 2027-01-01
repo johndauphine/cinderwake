@@ -44,7 +44,7 @@ def free_gb():
 
 class Lock:
     """Two capture slots, first come first served. A solo run takes both, so nothing else loads the GPU.
-    With less than 4 GB of memory free, captures run one at a time.
+    With less than 7 GB of memory free, captures run one at a time.
 
     Slots are byte locks, which the OS releases if this process dies. Each waiting run keeps a ticket file fresh, and
     only the oldest fresh ticket may take a slot. --priority tickets sort first.
@@ -77,7 +77,8 @@ class Lock:
         msvcrt.locking(self.f.fileno(), mode, 1)
 
     def _take(self):
-        short = free_gb() < 4   # one game in a browser needs about 2.6 GB
+        # One game in a browser needs about 2.6 GB, and one that has just started has not taken it yet: leave room for two.
+        short = free_gb() < 7
         for slot in self.SLOTS:
             try:
                 self._lock(slot, msvcrt.LK_NBLCK)

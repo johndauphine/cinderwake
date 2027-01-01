@@ -17,7 +17,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 export const TUNE = {
   walk: 3.4, aimWalk: 1.9, crouch: 1.9, tall: 1.9, short: 1.3, run: 6.2, cover: 2.1, accel: 34, brake: 26, runTurn: 2.7, gravity: 22,
-  roll: { time: 0.8, speed: 6.6 }, vault: { time: 0.84 }, melee: { time: 0.92, hit: 0.36, reach: 1.5, damage: 190 },
+  roll: { time: 0.8, speed: 7.2, feet: 0.67 }, vault: { time: 0.84 }, melee: { time: 0.92, hit: 0.36, reach: 1.5, damage: 190 },
   coverReach: 2.3, stand: 0.46, edge: 0.55, step: 0.62,
 };
 
@@ -219,12 +219,14 @@ export function createMover(ctx, anim) {
     return true;
   }
 
+  /** The captured roll has its feet down half way through and is slow to rise. Hers tumbles longer and comes up faster. */
+  const settled = (t) => (t < 0.64 ? t * 0.49 / 0.64 : 0.49 + (t - 0.64) * 0.51 / 0.36);
   function roll(x, z) {
     dir.set(x, 0, z).normalize();
     exit(true);
     m.stooped = body.height < TUNE.tall; m.crouch = false;
     m.state = 'roll'; m.t = 0; m.running = false;
-    anim.play('roll', { dur: TUNE.roll.time, blend: 0.1, gun: 'tuck' });
+    anim.play('roll', { dur: TUNE.roll.time, blend: 0.1, gun: 'tuck', warp: settled });
     S.audio?.play?.('roll', { pos: body.pos });
     return true;
   }
@@ -241,6 +243,27 @@ export function createMover(ctx, anim) {
     const ahead = push > 0.3 ? v.copy(wish).normalize() : v.copy(fwd), c = findCover(ahead.clone(), TUNE.coverReach + (m.running ? 0.8 : 0));
     if (c) { enter(c); return true; }
     return push > 0.3 ? roll(wish.x, wish.z) : roll(fwd.x, fwd.z);
+  }
+
+  /** Gamepad: what the press of A can do before it is known to be a tap or a hold. Taking cover and vaulting do not wait. */
+  function grab() {
+    const push = Math.hypot(wish.x, wish.z);
+    if (m.state === 'cover') {
+      const c = m.cover, into = -(wish.x * c.normal.x + wish.z * c.normal.z);
+      return !c.high && push > 0.3 && into > 0.45 * push && vault();
+    }
+    const ahead = push > 0.3 ? wish.clone().normalize() : fwd.clone(), c = findCover(ahead, TUNE.coverReach);
+    // Heading past the wall rather than at it, she may be about to run: only a tap takes that cover.
+    if (!c || -(ahead.x * c.normal.x + ahead.z * c.normal.z) < 0.5) return false;
+    enter(c);
+    return true;
+  }
+  /** Gamepad: running straight at cover slides into it. Running past it does not. */
+  function slam() {
+    const c = m.running && runT > 0.2 && findCover(wish.clone().normalize(), 1.5);
+    if (!c || -(wish.x * c.normal.x + wish.z * c.normal.z) < 0.7 * wish.length()) return false;
+    enter(c);
+    return true;
   }
 
   function strike() {
@@ -283,7 +306,7 @@ export function createMover(ctx, anim) {
 
   // ---------------------------------------------------------------- frame
 
-  /** i: { x, y, yaw, aim, fire, run, evade, melee, busy } for this frame. */
+  /** i: { x, y, yaw, aim, fire, run, evade, melee, busy } for this frame, and from a gamepad { grab, hold, spend() }. */
   const trace = new V();
   m.update = (dt, i) => {
     step(dt, i);
@@ -300,7 +323,9 @@ export function createMover(ctx, anim) {
     const push = wish.length(), can = m.state === 'free' || m.state === 'cover';
 
     if (can && i.melee && !i.busy) strike();
+    else if (can && i.grab && grab()) { buffered = 0; i.spend?.(); }
     else if (can && buffered > 0 && evade(i)) buffered = 0;
+    else if (i.hold && i.run && m.state === 'free' && slam()) i.spend?.();
 
     if (m.state === 'free') {
       if (i.crouch) m.crouch = !m.crouch;
@@ -355,12 +380,13 @@ export function createMover(ctx, anim) {
       m.aiming = i.aim;
       inCover(dt, i);
     } else if (m.state === 'roll') {
-      const k = m.t / TUNE.roll.time, s = TUNE.roll.speed * (k < 0.6 ? 1 : 1 - 0.55 * (k - 0.6) / 0.4) * m.slow;
+      // By `feet` both boots are down and she has come to rest. Pushed on, she goes into her stride as the first one touches.
+      const k = m.t / TUNE.roll.time, on = push > 0.3 && !i.aim && !i.fire, u = clamp((k - 0.53) / (TUNE.roll.feet - 0.53), 0, 1), s = TUNE.roll.speed * (on ? 1 - 0.3 * u : 1 - u * u * (3 - 2 * u)) * m.slow;
       vel.x = dir.x * s; vel.z = dir.z * s;
       // Out of a roll away from what she is looking at, she comes up already turning back to it.
       if (k > 0.58 && Math.cos(i.yaw - Math.atan2(dir.x, dir.z)) < -0.3) turn(i.yaw, 10, dt); else turn(Math.atan2(dir.x, dir.z), 22, dt);
       // Up on her feet again, she may bring the gun to bear before the tumble has quite run out.
-      if (k >= 1 || (k > 0.86 && (i.aim || i.fire))) { m.state = 'free'; anim.stop(0.2); }
+      if (k >= 1 || (k > 0.86 && (i.aim || i.fire)) || (k > TUNE.roll.feet && on)) { m.state = 'free'; anim.stop(0.2); }
     } else if (m.state === 'vault') {
       // Half linear, half eased: a push off the coping, not a slide over it.
       const k = Math.min(1, m.t / TUNE.vault.time), e = 0.5 * k + 0.5 * k * k * (3 - 2 * k), x = body.pos.x, z = body.pos.z;

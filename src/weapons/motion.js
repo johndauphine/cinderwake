@@ -1,21 +1,28 @@
-/** Moves the parts of a gun: louvres, pull-bar, hammers, slide, drum, needle, wedge, bolt and harpoon. No game rules here. */
+/** Moves the parts of a gun: louvres, pull-bar, hammers, slide, charges, drum, needle, wedge, springs, bolt and harpoon. No game rules here. */
 import * as THREE from 'three';
 import { bankOf } from './heat.js';
 
 const SWING = { tidebreaker: 1.15, hullgate: 1.25, deepline: 0.95 };
+/** Seconds after the pull at which the Hullgate throws out its two spent charges. */
+export const SHED = 0.335;
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
-/** Opens the vent louvres, 0..1. */
-export function poseVent(gun, open) {
-  const { parts, weapon, ventGrip } = gun.userData, swing = SWING[weapon];
-  if (!swing) return;
+function swingLouvres({ parts, weapon }, open) {
+  const swing = SWING[weapon];
   // Hatches on the Hullgate hinge at the outside and lift; the others hang from the top and swing out.
   const sign = weapon === 'hullgate' ? -1 : 1;
   for (let i = 0; i < 4 && parts[`louvreL${i}`]; i++) {
     parts[`louvreL${i}`].rotation.z = sign * swing * open;
     parts[`louvreR${i}`].rotation.z = -sign * swing * open;
   }
+}
+
+/** Opens the vent louvres, 0..1. */
+export function poseVent(gun, open) {
+  const { parts, weapon, ventGrip } = gun.userData;
+  if (!SWING[weapon]) return;
+  swingLouvres(gun.userData, open);
   // The pull-bar is hauled back to throw the louvres open, and takes the hand's node with it.
   parts.ventBar.position.z = parts.ventBar.userData.rest.z - 0.045 * open;
   ventGrip.position.z = ventGrip.userData.rest.z - 0.045 * open;
@@ -37,9 +44,15 @@ export function poseWedge(gun, k) {
 /** Rate at which a shot throws the gun back, per second: near its peak within two frames. */
 const SNAP = 90;
 
+/**
+ * The Hullgate's breech, in seconds after the pull: back from `open`, home at `shut`. These are the moments at which its
+ * recorded shot has the two strokes, so a change here needs the same change in audio/recorded.js.
+ */
+const BREECH = { open: 0.3, shut: 0.47 };
+
 export function createMotion() {
-  const goal = { back: 0, rise: 0, roll: 0 }, kick = { back: 0, rise: 0, roll: 0 };
-  const st = { shot: 9, drum: 0, drumTo: 0, needle: 0, strike: 9, bores: [9, 9], spool: 0, wheel: 0, open: 0 };
+  const goal = { back: 0, rise: 0, roll: 0 }, quick = { back: 0, rise: 0, roll: 0 }, kick = { back: 0, rise: 0, roll: 0 };
+  const st = { climb: 0, shot: 9, drum: 0, drumTo: 0, needle: 0, strike: 9, bores: [9, 9], spool: 0, wheel: 0, open: 0 };
   return {
     /** Live jump of the gun: metres back along its barrel, radians of muzzle rise and of roll (+ tips its top to the left). */
     kick,
@@ -47,14 +60,18 @@ export function createMotion() {
       // Lost while the snap is still arriving, so a spec's numbers are the peaks actually reached.
       const reach = (k.settle / SNAP) ** (k.settle / (SNAP - k.settle));
       goal.back += k.back / reach; goal.rise += k.rise / reach; goal.roll += (k.roll / reach) * (bore ? -1 : 1);
+      // In a long burst she loses ground to the muzzle, less with every shot, until she holds it at `climb`.
+      if (k.climb) st.climb += (k.climb - st.climb) * 0.15;
     },
     settle(dt, rate) {
       const a = 1 - Math.exp(-SNAP * dt), b = Math.exp(-rate * dt);
-      for (const n in kick) { kick[n] += (goal[n] - kick[n]) * a; goal[n] *= b; }
+      for (const n in quick) { quick[n] += (goal[n] - quick[n]) * a; goal[n] *= b; }
+      if (st.shot > 0.14) st.climb *= Math.exp(-6 * dt);
+      kick.back = quick.back; kick.rise = quick.rise + st.climb; kick.roll = quick.roll;
     },
-    fired(bore = 0) { st.shot = 0; st.drumTo += (Math.PI * 2) / 20; st.bores[bore] = 0; },
+    fired(bore = 0) { if (bore === 0) st.shot = 0; st.drumTo += (Math.PI * 2) / 20; st.bores[bore] = 0; },
     strike() { st.strike = 0; },
-    reset() { st.shot = st.strike = 9; st.bores.fill(9); for (const n in kick) kick[n] = goal[n] = 0; },
+    reset() { st.shot = st.strike = 9; st.climb = 0; st.bores.fill(9); for (const n in kick) kick[n] = quick[n] = goal[n] = 0; },
     /** heat 0..1, venting true while the louvres are held open, trigger 0..1. */
     update(gun, dt, heat, venting, trigger, interval) {
       const { parts, weapon } = gun.userData;
@@ -66,9 +83,14 @@ export function createMotion() {
 
       if (parts.trigger) parts.trigger.rotation.x = 0.32 * trigger;
       if (weapon === 'tidebreaker') {
-        // Out fast on gas, back slower on the spring.
-        const h = st.shot, k = h < 0.02 ? h / 0.02 : 1 - smooth(0.02, 0.085, h);
-        parts.hammer.position.z = parts.hammer.userData.rest.z - 0.03 * k;
+        // Out fast on gas, back slower on the spring, which bunches up as the hammer comes.
+        const h = st.shot, k = h < 0.02 ? h / 0.02 : 1 - smooth(0.03, 0.092, h);
+        parts.hammer.position.z = parts.hammer.userData.rest.z - 0.046 * k;
+        parts.recoilSpring.scale.z = 1 - 0.34 * k;
+        // The butt plate stays nearer to the shoulder than the gun does, and its coils take up the difference.
+        const give = Math.min(0.018, Math.max(0, quick.back) * 0.5);
+        parts.buttPlate.position.z = parts.buttPlate.userData.rest.z + give;
+        parts.buttSpring.scale.z = 1 - give / 0.027;
         st.drum += (st.drumTo - st.drum) * Math.min(1, dt * 40);
         parts.drum.rotation.x = st.drum;
         const jitter = heat > 0.75 ? Math.sin(st.shot * 90 + heat * 40) * 0.03 * (heat - 0.75) * 4 : 0;
@@ -79,12 +101,22 @@ export function createMotion() {
       } else if (weapon === 'hullgate') {
         ['hammerL', 'hammerR'].forEach((n, i) => {
           const h = st.bores[i];
-          parts[n].rotation.x = h < 0.018 ? 0.75 * (h / 0.018) : 0.75 - 0.95 * smooth(0.22, 0.5, h);
+          // The slide cocks them both on its way back.
+          parts[n].rotation.x = h < 0.018 ? 0.75 * (h / 0.018) : 0.75 - 0.95 * smooth(BREECH.open, BREECH.open + 0.05, st.shot);
         });
-        // Back in two frames, held a moment, then home on its spring.
-        const b = Math.min(st.bores[0], st.bores[1]);
-        parts.slide.position.z = parts.slide.userData.rest.z - 0.036 * (b < 0.024 ? b / 0.024 : 1 - smooth(0.05, 0.24, b));
-        const turn = smooth(0.18, 0.6, st.shot) * (Math.PI * 2) / 5;
+        // It starts back with each bore and is caught again; then it runs the whole way, stands open and slams home.
+        const b = Math.min(st.bores[0], st.bores[1]), { open, shut } = BREECH, t = st.shot;
+        const wide = smooth(open - 0.02, open + 0.045, t) * (1 - smooth(shut - 0.045, shut, t));
+        parts.slide.position.z = parts.slide.userData.rest.z - 0.014 * (b < 0.024 ? b / 0.024 : 1 - smooth(0.04, 0.14, b)) - 0.058 * wide;
+        // The spent pair lifts and is thrown out (index.js drops the real casings then); a fresh pair rises in its place.
+        const gone = t > SHED && t < SHED + 0.05;
+        parts.charges.scale.setScalar(gone ? 0.0001 : 1);
+        parts.charges.position.y = parts.charges.userData.rest.y + (t <= SHED ? 0.012 * smooth(open, SHED, t) : -0.012 * (1 - smooth(SHED + 0.05, shut - 0.03, t)));
+        // The hatches jump with the gas that follows the charges out.
+        swingLouvres(gun.userData, Math.max(st.open, 0.34 * smooth(open, open + 0.04, t) * (1 - smooth(shut - 0.03, shut + 0.07, t))));
+        if (t >= open && t - dt < open) { goal.back += 0.012; goal.rise += 0.02; }
+        if (t >= shut && t - dt < shut) { goal.back -= 0.016; goal.rise -= 0.026; }
+        const turn = smooth(open, shut, t) * (Math.PI * 2) / 5;
         parts.wheel.rotation.x = -turn - st.open * 1.8;
       } else if (weapon === 'deepline') {
         const u = clamp01(st.shot / interval), b = parts.bolt, hp = parts.harpoon;

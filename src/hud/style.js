@@ -1,6 +1,6 @@
 /**
- * Interface style. In play: scribed instrument faces, thin ceramic linework on smoked glass, brass for value, ember only
- * for heat and danger. In menus: one riveted plate (`plate`), one mark for the chosen item (`.f.cur`, shared with the buy
+ * Interface style. In play: scribed instrument faces, thin ceramic linework on smoked glass. Red (--foe) is for enemies
+ * and damage only, pale (--ally) for gates and places, brass for money and whatever is chosen, ember for the gun's heat. In menus: one riveted plate (`plate`), one mark for the chosen item (`.f.cur`, shared with the buy
  * list) and one strip of button prompts (`legend`).
  *
  * All sizes are in em; index.js sets the root size from the window, 16 px at 1920x1080. No text is smaller than 1.375em,
@@ -10,9 +10,10 @@ const BRUSHED = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
 const RIVETS = 'radial-gradient(circle .36em at 50% 50%,#a9b2ac 0,#6d7a7b 34%,#2c3639 72%,#0b1012 88%,transparent 100%)';
 
 export const CSS = `
-.cw{--ink:#e9e5d6;--dim:#bfc5bc;--brass:#e0b566;--ember:#ff8436;--hot:#ffc36b;--foe:#ff7a45;--ally:#e8bf72;--dark:rgba(6,10,12,.92);--glass:rgba(11,16,18,.7);
+.cw{--ink:#e9e5d6;--dim:#bfc5bc;--brass:#e0b566;--tint:224,181,102;--ember:#ff8436;--hot:#ffc36b;--foe:#ff4b4b;--ally:#f1eee2;--dark:rgba(6,10,12,.92);--glass:rgba(11,16,18,.7);
 position:absolute;inset:0;overflow:hidden;color:var(--ink);font-family:"Bahnschrift","DIN Alternate","Roboto Condensed","Segoe UI",sans-serif;font-stretch:87%;line-height:1.25;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums}
-.cw-safe .cw{--foe:#ffd23f;--ally:#6db7ff}
+/* Colour-safe setting: danger yellow, and blue instead of brass, which would look like it. */
+.cw-safe .cw{--foe:#ffd23f;--brass:#7fbcff;--tint:127,188,255}
 .cw *{box-sizing:border-box}
 .cw .g{width:1.5em;height:1.5em;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;display:block;flex:none}
 .cw .g .s{fill:currentColor;stroke:none;fill-rule:evenodd}
@@ -32,7 +33,7 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 
 /* The one mark for whatever is chosen, in every menu and in the buy list. */
 .f,.opt{position:relative}
-.f.cur,.opt.cur{background:linear-gradient(90deg,rgba(255,132,54,.44),rgba(255,132,54,.12))!important;box-shadow:inset .34em 0 0 var(--ember),inset 0 0 0 .09em rgba(255,150,80,.75);color:#fff!important}
+.f.cur,.opt.cur{background:linear-gradient(90deg,rgba(var(--tint),.4),rgba(var(--tint),.1))!important;box-shadow:inset .34em 0 0 var(--brass),inset 0 0 0 .09em rgba(var(--tint),.75);color:#fff!important}
 
 .key{display:inline-grid;place-content:center;min-width:1.6em;height:1.5em;padding:0 .4em;border-radius:.2em;background:linear-gradient(#e9e5d6,#bdb9a9);color:#161d20;box-shadow:0 .12em 0 #6e6b5f;font-weight:600;line-height:1;margin-right:.45em;text-shadow:none;font-style:normal;vertical-align:middle}
 .key.pad{border-radius:1em}
@@ -69,15 +70,15 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .hp{position:absolute;left:0;bottom:0;width:9em;height:7.6em}
 .hp .back{left:.35em;top:.35em;width:8.3em;height:8.3em}
 .hp canvas{position:absolute;left:0;top:0}
-.hp .num{position:absolute;left:0;right:0;top:5.35em;text-align:center}
-.hp .num b{font-size:1.6em;font-weight:600}
-.hp{transform-origin:0 112%}
-.hp.low{animation:cwbeat .9s ease-out infinite}
-/* Aiming brings her into this corner. A full suit has nothing to say, so the dial leaves; otherwise it draws in, and its number keeps its size. */
-.hp{transition:scale .16s,opacity .16s}.aim .hp{scale:.72}.aim .hp .num b{font-size:2.2em}.aim .hp .num{top:4.9em}.aim .hp.full{opacity:0}
-.hp.low .back{background:rgba(96,20,4,.8);box-shadow:0 0 0 .16em var(--ember)}
-.hp.low .num b{font-size:2em;color:#fff}
-@keyframes cwbeat{0%{transform:scale(1.2)}55%,100%{transform:scale(1.08)}}
+.hp .back{background:rgba(9,13,15,.8)}
+.hp .suit{position:absolute;left:3.2em;top:1.95em}.hp .suit .g{width:2.6em;height:2.6em;color:#b6d8c2}
+.hp .num{position:absolute;left:0;right:0;top:4.35em;text-align:center}
+.hp .num b{font-size:2.3em;font-weight:600}
+/* In danger the whole dial turns red and glows in time with a pulse, without a change of size. */
+.hp.low .back{background:rgba(112,8,16,.92);box-shadow:0 0 0 .16em var(--foe)}
+.hp.low .back::after{content:"";position:absolute;inset:-.9em;border-radius:50%;border:.7em solid var(--foe);opacity:.25;animation:cwbeat .9s ease-out infinite}
+.hp.low .suit .g,.hp.low .num b{color:#fff}
+@keyframes cwbeat{0%{opacity:.75}70%,100%{opacity:.1}}
 
 .arms{position:absolute;right:8.2em;bottom:0;display:flex;align-items:flex-end;gap:1.5em;padding:.5em .5em .3em 3em;background:linear-gradient(270deg,var(--glass) 60%,transparent)}
 .arms{transition:opacity .15s}
@@ -90,15 +91,15 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .rack div{display:flex;align-items:center;gap:.5em;padding:.25em .6em;font-size:1.4em;color:var(--dim);background:rgba(11,16,18,.78)}
 .rack .key{margin:0}.rack i:not(.key){width:1.6em}
 .rack .g{width:1.9em;height:1.5em;stroke-width:1.1}.rack b{font-weight:600}
-.rack .on{color:#fff;background:linear-gradient(90deg,rgba(255,132,54,.5),rgba(60,30,16,.85));box-shadow:inset .24em 0 0 var(--ember)}
+.rack .on{color:#fff;background:linear-gradient(90deg,rgba(var(--tint),.46),rgba(50,38,18,.85));box-shadow:inset .24em 0 0 var(--brass)}
 
 .top{position:absolute;left:50%;top:0;transform:translateX(-50%);text-align:center}
-.clock{display:flex;flex-direction:column;align-items:center;opacity:0}
+.clock{display:flex;flex-direction:column;align-items:center;opacity:0;transition:opacity .25s}
 .clock .face{position:relative;width:5.6em;height:5.6em;z-index:1}
 .clock .face canvas{position:absolute;inset:0}
 .clock .n{position:absolute;inset:0;display:grid;place-content:center;font-size:2.2em;font-weight:600}
 .clock .t{margin-top:-1.1em;padding:1.35em 4em .6em;white-space:nowrap;background:linear-gradient(90deg,transparent,rgba(11,16,18,.8) 16%,rgba(11,16,18,.8) 84%,transparent)}
-.clock .t b{display:block;font-size:1.8em;font-weight:600;color:var(--hot);line-height:1.2}
+.clock .t b{display:block;font-size:1.8em;font-weight:600;line-height:1.2}
 .clock .t span{display:block;font-size:1.4em}
 .clock .t .go{margin-top:.4em}.clock .key{height:1.3em}
 .clock.free .face{display:none}.clock.free .t{margin-top:0;padding-top:.5em}
@@ -106,7 +107,7 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .boss{position:absolute;left:50%;top:-.4em;width:44em;margin-left:-22em;padding:.5em 1em .2em;opacity:0;background:rgba(9,13,15,.8)}
 .boss .name{font-size:1.5em;font-weight:600;margin-bottom:.25em}
 .boss .bar{position:relative;height:.75em;background:rgba(10,14,16,.8);box-shadow:0 0 0 .08em rgba(233,229,214,.6)}
-.boss .bar i{position:absolute;inset:.14em;background:linear-gradient(90deg,#c9471a,#ff8436);transform-origin:0 50%}
+.boss .bar i{position:absolute;inset:.14em;background:linear-gradient(90deg,#b3161f,var(--foe));transform-origin:0 50%}
 .boss .bar i.lag{background:var(--ink);opacity:.55}
 .boss .under{display:flex;justify-content:center;align-items:center;gap:1.2em;margin:.35em auto 0;width:max-content;padding:.4em 1em}
 .boss .what{font-size:1.4em;font-weight:600}.boss .call .what{display:none}
@@ -130,7 +131,7 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .ret .hullgate path:not(.d){vector-effect:non-scaling-stroke}.ret .hullgate .u{stroke-width:.375em}.ret .hullgate .o{stroke-width:.1625em}
 .ret .d{fill:#fff;stroke:rgba(6,9,10,.92);stroke-width:1.8;paint-order:stroke}
 .ret .hit .o{stroke:#fff;stroke-width:4}.ret .weak .o{stroke:var(--hot);stroke-width:4}
-.ret .kill .o{fill:var(--foe);stroke:#fff1de;stroke-width:1.2}.ret .kill .u{fill:rgba(6,9,10,.95);stroke:rgba(6,9,10,.95);stroke-width:6;stroke-linejoin:round}
+.ret .kill .o{fill:#fff;stroke:none}.ret .kill .u{fill:rgba(6,9,10,.95);stroke:rgba(6,9,10,.95);stroke-width:6;stroke-linejoin:round}
 .heat{position:absolute;left:-5em;top:-5em;opacity:0}
 .hot{position:absolute;left:0;top:10.4em;transform:translateX(-50%);display:flex;align-items:center;padding:.2em .7em .25em;white-space:nowrap;background:#a8310a;box-shadow:0 0 0 .1em #ffc36b;color:#fff;opacity:0}
 .hot b{font-size:1.7em;font-weight:600}.hot .key{font-size:1.45em;margin:0 .4em}.hot.venting .key,.hot.venting .key+b{display:none}
@@ -148,22 +149,24 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .dmg{position:absolute;left:0;top:0;opacity:0}
 .dmg svg{position:absolute;left:-15em;top:-15em;width:30em;height:30em;overflow:visible}
 .dmg path{fill:var(--foe)}
-.dmg .u{fill:var(--dark);stroke:var(--dark);stroke-width:5;stroke-linejoin:round}
-.dmg .c{fill:none;stroke:#fff1de;stroke-width:1.5}
+.dmg .u{fill:var(--dark);stroke:var(--dark);stroke-width:4;stroke-linejoin:round}
+.dmg .c{fill:none;stroke:#fff1de;stroke-width:1.1}
 
-.rim{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse 66% 66% at 50% 50%,transparent 56%,rgba(150,32,6,.5) 82%,rgba(64,10,2,.96) 100%);box-shadow:inset 0 0 5em 1em rgba(120,22,4,.75)}
-.hurt{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse 72% 72% at 50% 50%,transparent 52%,rgba(120,26,6,.5) 84%,rgba(52,9,2,.86) 100%)}
+.rim{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse 72% 72% at 50% 50%,transparent 64%,rgba(150,12,20,.4) 78%,rgba(70,4,10,.9) 98%);box-shadow:inset 0 0 2.4em .5em rgba(120,8,16,.75)}
+.hurt{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse 72% 72% at 50% 50%,transparent 62%,rgba(126,10,16,.45) 84%,rgba(52,3,7,.86) 100%)}
 .cold{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse 62% 62% at 50% 46%,transparent 30%,rgba(9,15,18,.72) 78%,rgba(6,9,11,.95) 100%)}
 
-.banner{position:absolute;left:50%;top:27%;width:60em;margin-left:-30em;padding:1.1em 0 1.3em;text-align:center;opacity:0;background:linear-gradient(90deg,transparent,rgba(9,13,15,.66) 26%,rgba(9,13,15,.66) 74%,transparent)}
-.banner h2{margin:0;font-size:4.1em;font-weight:600;letter-spacing:.015em;line-height:1.05}
-.banner p{margin:.4em auto 0;font-size:1.55em;color:var(--ink);max-width:34em}
+/* It takes the header's place at the top, and the clock and task come up after it. */
+.banner{position:absolute;left:50%;top:1.6em;width:52em;margin-left:-26em;padding:.6em 0 .8em;text-align:center;opacity:0;background:linear-gradient(90deg,transparent,rgba(9,13,15,.78) 20%,rgba(9,13,15,.78) 80%,transparent)}
+.banner h2{margin:0;font-size:3em;font-weight:600;letter-spacing:.015em;line-height:1.05}
+.banner p{margin:.2em auto 0;font-size:1.45em;color:var(--ink);max-width:31em;line-height:1.2;text-wrap:balance}
+.banner p:empty{display:none}
 .arrive{position:absolute;left:max(6vw,calc(50% - 50em));bottom:11em;padding:1.5em 7em 1.5em 2.2em;opacity:0;background:linear-gradient(90deg,rgba(9,13,15,.84) 55%,transparent);box-shadow:inset .5em 0 0 var(--ember)}
 .arrive h2{margin:0;font-size:5.6em;font-weight:600;line-height:1;letter-spacing:.005em}
 .arrive i{display:block;width:30em;height:.16em;margin:1em 0 .8em;background:linear-gradient(90deg,var(--ember),var(--hot) 45%,transparent)}
 .arrive p{margin:0;font-size:1.7em}.arrive .from{color:var(--hot)}.arrive .from:empty{display:none}.arrive span{display:block;margin-top:.9em;font-size:1.4em;color:var(--dim)}
 .arrival .cw-safearea>*:not(.boss),.arrival .centre,.arrival .prompt,.arrival .tip,.arrival .mk,.arrival .banner,.arrival .hurt,.arrival .rim{visibility:hidden}
-.banner i{display:block;width:21em;height:.1em;margin:.75em auto 0;background:linear-gradient(90deg,transparent,var(--brass) 20%,var(--brass) 80%,transparent)}
+.banner i{display:block;width:21em;height:.1em;margin:.4em auto 0;background:linear-gradient(90deg,transparent,var(--ink) 20%,var(--ink) 80%,transparent)}
 
 .prompt{position:absolute!important;left:min(50% + 24em,100% - 36.5em);bottom:7.5em;width:26em;padding:1.9em 1.2em 1.9em!important;opacity:0;text-shadow:none}
 .prompt .hd{display:flex;justify-content:space-between;align-items:baseline;font-size:1.5em;font-weight:600}
@@ -173,36 +176,41 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .opt .stamp{font-size:.82em}
 .opt b{font-weight:600}
 .opt .cost{margin-left:auto;font-weight:600;color:var(--brass);white-space:nowrap}
-.opt.poor .cost{color:#ff6b45}
+.opt.poor .cost{color:var(--dim)}
 .opt.none{color:#8b9490}.opt.none .stamp{color:#0e0e0e;background:linear-gradient(155deg,#828282 0,#5a5a5a 42%,#343434 100%);box-shadow:inset 0 0 0 .1em rgba(22,22,22,.65),inset 0 .14em 0 rgba(149,149,149,.6)}.opt.none .stamp .g{filter:drop-shadow(0 .05em 0 rgba(147,147,147,.65))}
 .opt.none.cur{color:#c4cac4!important;background:rgba(233,229,214,.09)!important;box-shadow:inset .34em 0 0 #7d8783,inset 0 0 0 .09em rgba(233,229,214,.3)}
 .prompt .info{margin:.45em 0 0;font-size:1.4em;line-height:1.2;min-height:2.4em}
-.prompt .info span{display:block}.prompt .info.poor>span:first-child{color:#ffb090}
+.prompt .info span{display:block}.prompt .info.poor>span:first-child{color:#fff}
 .prompt .info .gain{display:grid;grid-template-columns:1fr 3.4em 4.4em;color:var(--dim)}.prompt .gain i,.prompt .gain em{font-style:normal;text-align:right}
 .prompt .gain em{color:#fff;font-weight:600}.prompt .gain em::before{content:"►";font-size:.6em;color:var(--brass);margin-right:.7em;vertical-align:.15em}
 .prompt .keys{display:flex;gap:1em;margin-top:.45em;font-size:1.4em;min-height:1.5em}
-.prompt .hold{position:absolute;left:1.2em;right:1.2em;bottom:1.58em;height:.26em;background:var(--ember);transform:scaleX(0);transform-origin:0 50%}
-.prompt.brief{left:calc(50% + 4.5em);bottom:13em;width:auto;min-width:25em;padding:.7em 1.1em .8em!important;background:rgba(11,16,18,.82);box-shadow:inset .24em 0 0 var(--brass);clip-path:none}
+.prompt .hold{position:absolute;left:1.2em;right:1.2em;bottom:1.58em;height:.26em;background:var(--brass);transform:scaleX(0);transform-origin:0 50%}
+/* In a fight it is one line at the lower edge, where the hints are. */
+.prompt.brief{left:50%;bottom:2.1em;width:max-content;translate:-50% 0;display:flex;align-items:center;gap:1.2em;padding:.3em 1em .45em!important;background:rgba(11,16,18,.86);box-shadow:none;clip-path:none}
 .prompt.brief::before,.prompt.brief::after,.prompt.brief .hd,.prompt.brief .info{display:none}
-.prompt.brief .opts{margin-top:0}.prompt.brief .opt.cur{background:none!important;box-shadow:none}
+.prompt.brief .opts,.prompt.brief .keys{margin:0}.prompt.brief .opt.cur{background:none!important;box-shadow:none}
 .prompt.brief .hold{left:0;right:0;bottom:0}
 
-.tip{position:absolute;left:calc(50% + 4.5em);bottom:8.6em;width:27em;padding:.7em 1em .85em 1.2em;opacity:0;background:rgba(11,16,18,.86);box-shadow:inset .26em 0 0 var(--brass)}
-.tip .do{display:flex;flex-wrap:wrap;gap:.2em 1.1em}
-.tip b{font-size:1.6em;font-weight:600;line-height:1.35}.tip .key{font-size:.9em}
-.tip span{display:block;margin-top:.25em;font-size:1.4em}
-.tip.warn{background:rgba(74,16,4,.92);box-shadow:inset .26em 0 0 var(--hot)}
+/* At the lower edge between the suit dial and the gun. In a fight it is one line; between waves it has room for a sentence. */
+.tip{position:absolute;left:50%;bottom:2.1em;width:max-content;max-width:38em;padding:.5em 1.1em .6em;opacity:0;background:rgba(11,16,18,.86);box-shadow:inset 0 -.14em 0 var(--ink);translate:-50% 0;text-align:center}
+.tip .do{display:flex;justify-content:center;gap:.2em 1.3em}
+.tip b{font-size:1.5em;font-weight:600;line-height:1.35;white-space:nowrap}.tip .key{font-size:.9em}
+.tip span{display:block;margin-top:.2em;font-size:1.4em;text-wrap:balance}
+.tip.line{padding:.25em 1em .35em}.tip.line span{display:none}
+.tip.warn{background:rgba(112,8,16,.94);box-shadow:inset 0 -.14em 0 var(--foe)}
 
-.downed{position:absolute;left:50%;bottom:4.6em;width:40em;margin-left:-20em;padding:.9em 1.4em 1.2em;display:flex;align-items:center;gap:1.3em;opacity:0;background:rgba(9,13,15,.86);box-shadow:inset 0 0 0 .09em rgba(233,229,214,.28),inset .34em 0 0 var(--ember)}
+.downed{position:absolute;left:50%;bottom:4.6em;width:40em;margin-left:-20em;padding:.9em 1.4em 1.2em;display:flex;align-items:center;gap:1.3em;opacity:0;background:rgba(9,13,15,.86);box-shadow:inset 0 0 0 .09em rgba(233,229,214,.28),inset .34em 0 0 var(--foe)}
 .downed .sec{min-width:3.6em;text-align:center}
-.downed .sec b{display:block;font-size:3.5em;font-weight:600;line-height:1;color:var(--hot)}
+.downed .sec b{display:block;font-size:3.5em;font-weight:600;line-height:1;color:#fff}
 .downed .sec span{display:block;font-size:1.375em;color:var(--dim)}
 .downed .say b{display:block;font-size:2em;font-weight:600;line-height:1.15}
 .downed .say span{display:block;font-size:1.45em}
 .downed .bar{position:absolute;left:.34em;right:0;bottom:0;height:.32em;background:rgba(233,229,214,.2)}
-.downed .bar i{display:block;height:100%;background:var(--ember);transform-origin:0 50%}
+.downed .bar i{display:block;height:100%;background:var(--foe);transform-origin:0 50%}
 
 .mk{position:absolute;left:0;top:0;opacity:0;will-change:transform;transition:opacity .16s}
+/* One that was counted into another goes at once, or both would show for a moment. */
+.mk.off{transition:none}
 .mk .in{position:absolute;display:grid;justify-items:center;transform:translate(-50%,-50%)}
 .mk svg.sh{width:2.4em;height:2.4em;overflow:visible;display:block}
 .mk .sh path{stroke-width:2;fill:rgba(8,12,14,.8);stroke:var(--ally);stroke-linejoin:round}
@@ -270,8 +278,6 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 
 @media (max-height:820px){.ctl .bind{min-height:1.5em;padding:0 .5em}.panel{max-height:90vh}.scr h1{margin-bottom:.15em}.foot{margin-top:.4em}}
 
-@media (max-width:1420px){.tip{bottom:12.8em}}
-
 .cred{padding:.7em .6em;border-bottom:.06em solid rgba(233,229,214,.16)}
 .cred b{display:block;font-size:1.5em;font-weight:600}
 .cred span{display:block;color:var(--dim);font-size:1.375em}
@@ -309,6 +315,6 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .legend{position:absolute;z-index:1;left:0;right:0;bottom:0;height:4em;display:flex;justify-content:center;align-items:center;opacity:0;visibility:hidden;background:linear-gradient(0deg,rgba(6,10,12,.94),rgba(6,10,12,.72));box-shadow:0 -.08em 0 rgba(233,229,214,.22)}
 .legend span{font-size:1.4em;margin:0 1.1em;white-space:nowrap}
 .cw.menu .legend{opacity:1;visibility:visible}
-.cw-calm .hp.low{animation:none;transform:scale(1.08)}
+.cw-calm .hp.low .back::after{animation:none;opacity:.4}
 .cw-calm .boss .call .plates div:not(.broken){animation-duration:1.6s}
 `;

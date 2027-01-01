@@ -3,9 +3,16 @@
 An original third-person cover shooter with a wave-survival horde mode, built with Three.js. Armoured salvage divers
 hold a drowned geothermal foundry against the Kilnborn, ceramic war machines with molten cores.
 
-**Status: early development.** The systems are being built and are not yet joined into a finished game.
+**[Play it in your browser](https://johndauphine.github.io/cinderwake/)**. Nothing to install.
 
-## Run it
+- You need a desktop or laptop computer with a graphics card, and a current version of Chrome or Edge.
+- The first visit downloads about 150 MB, so give it a moment. Later visits start faster.
+- Click "Hold the foundry" to start. Play with a mouse and keyboard or an Xbox controller; with a controller, make that
+  first click with the mouse, or the browser keeps the sound off. All the buttons are listed under Controls.
+
+**Status: playable, still in development.**
+
+## Run it on your own computer
 
 Needs Python 3 and a desktop browser with WebGL2. There is no build step. Three.js loads from a CDN, so you need to be
 online.

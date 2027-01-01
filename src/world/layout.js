@@ -255,6 +255,8 @@ export function buildColliders() {
 
   // Jambs of the foundry doors stand proud of the south wall.
   for (const s of [-1, 1]) box(s * 4.15 - 0.17, s * 4.15 + 0.17, 0, 6.8, Z - 0.34, Z, 'metal');
+  // Shots meet the leaves, their bands, the lintel and the board over it where they are drawn. Nobody is held off by these.
+  for (const [hw, y0, y1, front] of [[3.99, 0, 6.4, 0.1], ...[0.25, 2.1, 4.2, 6.2].map((y) => [3.97, y - 0.13, y + 0.13, 0.17]), [4.45, 6.45, 6.87, 0.39], [4.1, 6.95, 7.65, 0.15]]) box(-hw, hw, y0, y1, Z - front, Z, 'metal', { solid: false });
 
   // Risers, closed back to the wall so nothing lodges behind them.
   for (const { wall, x, y, z, top, r } of RISERS) {

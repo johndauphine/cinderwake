@@ -12,7 +12,7 @@ import { el, setTransform, setOpacity, setClass, play } from './dom.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 /** Middle radius and half depth of a damage arc with its pointer, in em at size 1. */
-const ARC_MID = 13.6, ARC_HALF = 2;
+const ARC_MID = 15.7, ARC_HALF = 1.4;
 const RAD = Math.PI / 180;
 function svg(parent, cls = '') {
   const s = document.createElementNS(NS, 'svg');
@@ -83,9 +83,9 @@ export function createReticle(centre) {
 
   const arcs = Array.from({ length: 6 }, () => {
     const h = el('div', 'dmg', centre);
-    // Ember on a dark backing with a pale line along its spine, so it reads over fire, fog and shadow.
-    const d = 'M-34 -100.500Q0 -113 34 -100.500L26 -93.500Q0 -102.500 -26 -93.500zM-11 -111L0 -125L11 -111L0 -108z';
-    h.innerHTML = `<svg viewBox="-120 -120 240 240"><path class="u" d="${d}"/><path d="${d}"/><path class="c" d="M-26 -98.500Q0 -107.500 26 -98.500"/></svg>`;
+    // Red on a dark backing with a pale line along its spine, so it reads over fire, fog and shadow.
+    const d = 'M-36 -116Q0 -128 36 -116L29.500 -110.500Q0 -120.500 -29.500 -110.500zM-8.500 -125L0 -136L8.500 -125L0 -122.500z';
+    h.innerHTML = `<svg viewBox="-120 -120 240 240"><path class="u" d="${d}"/><path d="${d}"/><path class="c" d="M-29 -113.600Q0 -123.800 29 -113.600"/></svg>`;
     return { h, life: 0, yaw: 0, size: 1, turn: 0 };
   });
   let spread = 0, last = '';

@@ -2,7 +2,8 @@
  * Hullgate: a twin-bore scatter gun built from a dockyard line-thrower.
  *
  * Two side-by-side bores sit in one forged gate block. External hammers fall one after the other, a screw-lock wheel
- * on the right seals the breech, and a slide on top jumps back with each charge. A corrugated copper saddle over the bores
+ * on the right seals the breech, and after each pull a slide on top runs back, throws out both spent charges and closes on
+ * two new ones. A corrugated copper saddle over the bores
  * takes the heat; its two clamshell louvres lift like bilge hatches to vent. Charred timber where hands go, because iron
  * gets too hot and rubber would not survive this gun.
  */
@@ -20,6 +21,7 @@ export function hullgate(kit) {
   kit.bone('trigger', [0, 0.05, 0.05]);
   kit.bone('wheel', [-0.045, 0.098, 0.05]);
   kit.bone('slide', [0, 0.15, 0.06]);
+  kit.bone('charges', [0, 0.1555, 0.098]);
   kit.bone('louvreL0', [0.052, 0.147, 0.31]);
   kit.bone('louvreR0', [-0.052, 0.147, 0.31]);
 
@@ -81,6 +83,9 @@ export function hullgate(kit) {
   K(plate([[-0.034, 0.15, 0.002], [0.034, 0.15, 0.002], [0.034, 0.1625, 0.005], [0.024, 0.169, 0.005], [-0.024, 0.169, 0.005], [-0.034, 0.1625, 0.005]], 0.112, { plane: 'front', bevel: 0.0028, bevelSegs: 2 }), 'blackIron', { at: [0, 0, 0.073], bone: 'slide', tone: 0.8 });
   for (let i = 0; i < 8; i++) K(plate(rect(-0.0024, -0.0026, 0.0024, 0.0026, 0.001), 0.04, { bevel: 0.001, lo: true }), 'brass', { at: [0, 0.1695, 0.034 + i * 0.0102], bone: 'slide', tone: 0.4 });
   for (const s of [-1, 1]) K(turn([[-0.052, 0], [-0.052, 0.0038], [0.018, 0.0038], [0.018, 0]], { segs: 16, round: 0.0006 }), 'brass', { at: [s * 0.0225, 0.1585, 0], tone: 0.85, wear: 0.8 });
+  // Under the slide: a dark port with two charges in it, seen only while the breech stands open.
+  K(plate(rect(0.064, -0.031, 0.1275, 0.031, 0.004), 0.002, { plane: 'top', bevel: 0.0005, lo: true }), 'blackIron', { at: [0, 0.1562, 0], tone: 0.02, micro: true });
+  for (const s of [-1, 1]) K(turn([[-0.026, 0], [-0.026, 0.0118], [-0.0225, 0.0118], [-0.0215, 0.0106], [0.025, 0.0106], [0.025, 0]], { segs: 16 }), 'brass', { at: [s * 0.0145, 0.1555, 0.098], bone: 'charges', tone: 0.75, micro: true });
 
   // Breech wheel on the right, with a screw spindle.
   K(turn([[0, 0.0178], [0.004, 0.0178], [0.006, 0.0135], [0.013, 0.0135], [0.0145, 0.0095], [0.024, 0.0095]], { segs: 32 }), 'brass', { at: [-0.0365, 0.098, 0.05], dir: [-1, 0, 0] });
@@ -163,7 +168,7 @@ export function hullgate(kit) {
   kit.node('butt', [0, 0.073, -0.34]);
   kit.node('cheek', [0, 0.133, -0.24]);
   kit.ventBar([0.083, 0.128, 0.31], [0.94, 0.34, 0], 0.018);
-  kit.node('eject', [-0.045, 0.14, 0.1]);
+  kit.node('eject', [0, 0.176, 0.098]);
   kit.node('sight', [0, 0.17, -0.02]);
   kit.node('vent', [0, 0.155, 0.31]);
 }

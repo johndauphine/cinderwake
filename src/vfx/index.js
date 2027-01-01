@@ -5,7 +5,9 @@
  *             explosion(p, {radius, kind: 'debris' | 'heat'}), shatter({pos, dir, count, scale, power, color, heat}), decal(p, n, kind, size, life),
  *             ember({pos, count, speed, spread}). impact takes the weapon as a fifth argument: each gun leaves its own mark.
  * Also:       coreBurst(p, {scale}), slag(p, n, size), melee({pos, dir}), ventCold({pos, dir}), footstep(p, {dry, strength}),
+ *             stamp(p, {radius, strength}) for a great weight coming down; over 1 m it also cracks the paving,
  *             spawn({kind, pos, dir, from}), light(p, color, peak, range, hold, decay)
+ * puddleAt(p): above 0 where the floor shows standing water. impact and footstep ask it themselves.
  * Asked by damage: slagAt(p) is true where a floor pool is drawn and still glows; a gout's emitter.jet.touches(p, r) where its fire is drawn.
  * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, flask (glow, sparks, smoke and light of a thrown ember flask), lob (a light that flies with a thrown clot), pour (slag from a lip: dir = heading, level 0..1 = how open), steam, vent (dir = aim, level = heat left), slag, embers, fire, drip, spray, haze:
  *             move pos/dir, toggle `on`, scale `level`, call release(). veil() for the Lantern: pos, radius, strength, hit(p).
@@ -31,8 +33,12 @@ import { SlagPools } from './slagpool.js';
 import { PourPool } from './pour.js';
 import { EmitterPool } from './emitters.js';
 import { createEffects } from './effects.js';
+import { readPuddles } from './puddles.js';
 import { Gates } from './gates.js';
 import { GATES, WALL, onWall } from '../world/layout.js';
+
+/** Middle of the gap in the sea wall. */
+const WALL_MIST = new THREE.Vector3(2, 1.5, -25);
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _size = new THREE.Vector2();
 const NONE = Object.freeze({});
@@ -63,7 +69,8 @@ export async function create(ctx) {
     return high ? Math.max(near, high.dist) : max;
   });
   const ribbons = new RibbonPool(core, atlas, group), surges = new SurgePool(core, atlas, group), slag = new SlagPools(core, atlas, group), pours = new PourPool(core, atlas, group, floorAt);
-  const fx = createEffects({ camera: ctx.camera, jets, ribbons, surges, slag, pours, core, debris, decals, lights, rng, floorAt, scale });
+  const noise = ctx.systems.materials?.noise?.value, puddleAt = noise ? readPuddles(ctx.renderer, noise) : () => 0;
+  const fx = createEffects({ camera: ctx.camera, jets, ribbons, surges, slag, pours, core, debris, decals, lights, rng, floorAt, puddleAt, swell: (x, z, s) => ctx.systems.world?.swell?.(x, z, s), scale });
   const emitters = new EmitterPool(fx.STREAMS, lights, scale);
 
   // Nearby permanent lights also colour the smoke. The list refreshes slowly; choosing the nearest is per frame.
@@ -107,6 +114,10 @@ export async function create(ctx) {
       u.uSunDir.value.setFromMatrixPosition(sun.matrixWorld).sub(_v.setFromMatrixPosition(sun.target.matrixWorld)).normalize();
       u.uSunCol.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
     }
+    // How fully the lighthouse looks at the sea wall, which is where the mist stands.
+    const world = ctx.systems.world, beam = world?.beamAt?.(WALL_MIST.x, WALL_MIST.z) ?? 0;
+    if (beam > 0) u.uBeamDir.value.subVectors(world.lighthouse, WALL_MIST).normalize();
+    u.uBeamCol.value.set(1.0, 0.78, 0.50).multiplyScalar(1.3 * beam);
   }
 
   let flushed = -1;
@@ -141,11 +152,11 @@ export async function create(ctx) {
     decal(p, n, kind = 'stone', size = 0.18, life = 30) { decals.add(p.x, p.y, p.z, n.x, n.y, n.z, kind, size, life, 1, Math.max(0.1, size * 0.08)); },
     coreBurst: fx.coreBurst,
     slag(p, n, size = 0.4, life = 7) { fx.slagMark(p.x, p.y, p.z, n.x, n.y, n.z, size, life); },
-    slagAt: fx.slagAt,
+    slagAt: fx.slagAt, puddleAt,
     melee: fx.melee,
     ventCold: fx.ventCold,
     shimmer,
-    footstep: fx.footstep,
+    footstep: fx.footstep, stamp: fx.stamp,
     spawn: fx.spawn,
     light(p, color, peak, range = 8, hold = 0.03, decay = 0.1) { lights.flash(p.x, p.y, p.z, color, peak, range, hold, decay); },
     emitter(kind, o = NONE) { return emitters.acquire(kind, o); },

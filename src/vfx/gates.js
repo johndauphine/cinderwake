@@ -25,8 +25,9 @@ void waterLight(vec3 p, vec3 normal, out vec3 amb, out vec3 key){
 export const WATER_SHADE = (b) => /* glsl */`
 /** What lies behind, bent by the surface: last frame at half size, which is blurred enough to hide that it is a frame old. */
 vec3 behind(vec2 bend){
-  ${b.on ? 'if (cwOn > 0.5) { vec2 uv = clamp(gl_FragCoord.xy * cwRes.zw + bend, vec2(0.004), vec2(0.996)); return min(textureLod(cwPrev, uv, 1.0).rgb, vec3(4.0)); }' : ''}
-  return vec3(0.02, 0.03, 0.03);
+  vec3 seen = vec3(0.02, 0.03, 0.03);
+  ${b.on ? 'if (cwOn > 0.5) { vec2 uv = clamp(gl_FragCoord.xy * cwRes.zw + bend, vec2(0.004), vec2(0.996)); seen = min(textureLod(cwPrev, uv, 1.0).rgb, vec3(4.0)); }' : ''}
+  return seen;
 }
 vec3 waterShade(vec3 amb, vec3 key, float slope, float lift, float clear){
   vec3 sun = mix(vec3(dot(key, vec3(0.3, 0.55, 0.15))), key, 0.55), sky = mix(vec3(dot(amb, vec3(0.3, 0.55, 0.15))), amb, 0.5);

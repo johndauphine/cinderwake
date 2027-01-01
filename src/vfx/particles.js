@@ -4,12 +4,13 @@
  * smoke, fire, sparks and water share ONE premultiplied draw call and still layer correctly.
  *
  * Gas plays flipbooks from the fluid solver. Between two frames each is pushed along its own baked motion and the pair is
- * blended, so sixteen frames play smoothly over seconds. Loose gas is also torn by one noise field in world space, so
- * neighbouring sprites share holes and edges and look like one cloud.
+ * blended. Loose gas (smoke, dust, steam) stores how thick it is, not how opaque: as it spreads, thickness is taken away,
+ * so its thin parts open first and the folds come out. One noise field in world space bends and tears all of it, so
+ * neighbouring sprites share holes and edges and look like one cloud that never stands still.
  */
 import * as THREE from 'three';
 import { RAMP, sceneBridge } from './glsl.js';
-import { SPRITE, CLIP_LAYERS } from './atlas.js';
+import { SPRITE, CLIP_LAYERS, GAS } from './atlas.js';
 
 const STRIDE = 36;
 const BINS = 1024;
@@ -18,16 +19,13 @@ export const MAX_GLOWS = 10;
 /** Billboard modes. AXIS and PLANE treat velocity as a direction and do not move. For FACE, `stretch` is pull along motion. */
 export const FACE = 0, STREAK = 1, AXIS = 2, PLANE = 3;
 
-/** How a sprite layer is torn. x = strength, y = where the round window starts (over 1 = none, for rooted jets). */
+/** How strongly a sprite layer is torn. */
 const within = (s) => `(l >= ${s.base}.0 && l < ${s.base + s.count}.0)`;
-const GAS = /* glsl */`
-vec2 gasKind(float l){
-  if ${within(SPRITE.puff)} return vec2(0.45, 2.0);
-  if ${within(SPRITE.dust)} return vec2(0.40, 2.0);
-  if ${within(SPRITE.wisp)} return vec2(0.70, 0.40);
-  if ${within(SPRITE.column)} return vec2(0.38, 2.0);
-  if (${within(SPRITE.blast)} || ${within(SPRITE.blastB)}) return vec2(0.30, 2.0);
-  return vec2(0.0, 2.0);
+const TEAR = /* glsl */`
+float tearing(float l){
+  if ${within(GAS)} return 1.0;
+  if (${within(SPRITE.blast)} || ${within(SPRITE.blastB)}) return 0.30;
+  return 0.0;
 }`;
 /** Full scale of the baked motion for the clip a layer belongs to; 0 for sprites without motion. */
 const REACH = (reach) => /* glsl */`
@@ -41,24 +39,24 @@ vec3 calm(vec3 c, float keep){ return mix(vec3(dot(c, vec3(0.30, 0.55, 0.15))), 
 
 const vert = (bridge, reach) => /* glsl */`
 ${bridge.vertex}
-${GAS}
+${TEAR}
 ${REACH(reach)}
 attribute vec4 iPos, iVel, iSize, iPhys, iCol, iFrame, iMisc, iFade, iExt;
 uniform float uTime;
-uniform vec3 uSunDir, uSunCol, uSky, uGround;
+uniform vec3 uSunDir, uSunCol, uSky, uGround, uBeamDir, uBeamCol;
 uniform vec4 uGlowPos[${MAX_GLOWS}];
 uniform vec3 uGlowCol[${MAX_GLOWS}];
 uniform vec2 uRes;
 varying vec2 vUv;
 flat varying vec3 vL0, vL1, vL2, vL3, vL4, vL5;
-flat varying vec4 vFrame;   // layer a, layer b, mix, heat
+flat varying vec4 vFrame;   // layer a, layer b (loose gas: plus a quarter per tile), mix, heat
 flat varying vec4 vTint;    // rgb, coverage
 flat varying vec3 vFx;      // emission gain, erosion, soft distance
 flat varying vec4 vFog;
-flat varying vec4 vTear;    // strength, window start, reach of the baked motion, how far the fire has cooled
+flat varying vec3 vTear;    // strength, reach of the baked motion, how far the fire has cooled
 varying vec3 vGas;
 varying float vViewZ, vRise;
-flat varying vec3 vCard;   // seed, 1 when it stands on its lower edge, 1 when large enough to blind the camera
+flat varying vec4 vCard;   // seed, 1 when it stands on its lower edge, 1 when large enough to blind the camera, age 0..1 of loose gas (else -1)
 
 vec3 drift(vec3 p){
   return vec3(sin(p.y * 1.7 + 0.6) + cos(p.z * 1.3), sin(p.z * 1.9 + 2.1) + cos(p.x * 1.5), sin(p.x * 1.6 + 4.2) + cos(p.y * 1.2)) * 0.5
@@ -98,6 +96,9 @@ void main(){
   float mode = iMisc.y;
   float grow = iSize.z > 0.0 ? (1.0 - exp(-iSize.z * u)) / (1.0 - exp(-iSize.z)) : u;
   float size = mix(iSize.x, iSize.y, grow) * 0.5;
+  // Loose gas that drifts freely goes on spreading while it dissolves.
+  bool loose = iFrame.x >= ${GAS.base}.0 && iFrame.x < ${GAS.base + GAS.count}.0;
+  if (loose && iMisc.y < 0.5) size *= 1.0 + 0.35 * smoothstep(0.45, 1.0, u);
   vec2 c = position.xy * 2.0;
 
   vec3 centre, dir = vec3(0.0, 1.0, 0.0); float halfLen = size;
@@ -147,27 +148,30 @@ void main(){
 
   float n = iFrame.y, cyc = iFrame.z, f;
   if (cyc > 0.0) f = pow(u, cyc) * (n - 1.0); else f = fract(iExt.w * 7.31 - u * cyc) * n;
-  float f0 = floor(f);
-  vFrame = vec4(iFrame.x + f0, iFrame.x + (cyc > 0.0 ? min(f0 + 1.0, n - 1.0) : mod(f0 + 1.0, n)), n > 1.5 ? fract(f) : 0.0,
-                iMisc.x * exp(-iExt.y * u));
+  float f0 = floor(f), f1 = cyc > 0.0 ? min(f0 + 1.0, n - 1.0) : mod(f0 + 1.0, n), base = floor(iFrame.x);
+  if (loose) { float skip = round((iFrame.x - base) * 256.0); f0 = (f0 + skip) * 0.25; f1 = (f1 + skip) * 0.25; }   // the start frame travels in the fraction
+  vFrame = vec4(base + f0, base + f1, n > 1.5 ? fract(f) : 0.0, iMisc.x * exp(-iExt.y * u));
 
   float in1 = iFade.x > 0.0 ? smoothstep(0.0, iFade.x, u) : 1.0, out1 = pow(max(1.0 - u, 0.0), iFade.y), fade = in1 * out1, wear = iFade.w * u;
   bool gassy = iFade.w > 0.0 && iCol.a > 0.0;
   float glowFade = fade;
   // Smoke does not turn to glass: it holds for the first third, then its thin parts go first and the thick ones last, with
   // only a short fade at the very end.
-  // Wisps and pale vapour have no firm edge to lose, so they mostly fade.
-  vec2 gas = gasKind(iFrame.x);
-  float firm = (gas.y < 1.0 ? 0.25 : 1.0) * smoothstep(0.75, 0.30, iCol.g);
+  // Pale vapour has no firm edge to lose, so it mostly fades.
+  float firm = smoothstep(0.75, 0.30, iCol.g);
   if (gassy) { wear = 1.0 - (1.0 - wear) * mix(1.0, smoothstep(0.0, 0.70, 1.0 - u), 0.80 * firm); fade = in1 * mix(out1, 1.0, 0.65 * firm) * smoothstep(0.0, 0.25, 1.0 - u); }
+  // Loose gas is never faded as a picture. It loses thickness, and only the last of it is taken away evenly.
+  if (loose) { wear = iFade.w * u; fade = in1 * smoothstep(0.0, 0.45, 1.0 - u); glowFade = fade; }
   // Large soft sprites thin out as they reach the lens; it looks right and saves fill.
   float lens = (mode < 0.5 ? smoothstep(0.12, 0.35 + size * 1.1, dist) : 1.0) * endOn;
   fade *= lens; glowFade *= lens;
-  vTint = vec4(iCol.rgb, iCol.a * fade * dim);
-  vFx = vec3(iExt.z * glowFade * dim, wear, iFade.z);
-  vTear = vec4(gas.x * mix(0.3, 1.0, smoothstep(0.0, 0.6, u)), gas.y, n > 1.5 ? reachOf(iFrame.x) : 0.0, 1.0 - exp(-iExt.y * u));
+  vTint = vec4(iCol.rgb, (loose ? 1.0 : iCol.a) * fade * dim);
+  // For loose gas the second value is how much of its thickness is left.
+  vFx = vec3(iExt.z * glowFade * dim, loose ? iCol.a * out1 : wear, iFade.z);
+  vTear = vec3(loose ? min(iFade.w * 3.0, 1.2) * smoothstep(0.0, 0.7, u) : tearing(iFrame.x) * mix(0.3, 1.0, smoothstep(0.0, 0.6, u)), n > 1.5 ? reachOf(base) : 0.0, 1.0 - exp(-iExt.y * u));
   // Octave steps of the size, so everything thrown by one burst is torn by the same field.
   vGas = wp * 0.62 / exp2(floor(log2(max(iSize.y, 0.05)) + 0.5)) - vec3(0.0, uTime * 0.10, 0.0);
+  if (loose) vGas -= vec3(0.10, 0.22, 0.06) * uTime;
 
   // Five taps spread through the puff give a soft shadow edge instead of a switch. Gas also scatters forward: it glows
   // when the sun stands behind it.
@@ -178,7 +182,7 @@ void main(){
     if (gassy) shade *= 0.9 + 0.7 * pow(max(-dot(toCam, uSunDir), 0.0), 5.0);
   }
   // Loose gas with a known floor thins out toward it, so no hard line shows where the card enters the ground.
-  vRise = gassy && abs(mode - 1.0) > 0.5 && iMisc.z > -999.0 ? (wp.y - iMisc.z) / min(size * 0.5, 0.6) + 0.1 : 1.0;
+  vRise = gassy && abs(mode - 1.0) > 0.5 && iMisc.z > -999.0 ? (wp.y - iMisc.z) / (loose ? min(size, 1.5) : min(size * 0.5, 0.6)) + 0.1 : 1.0;
   vFog = fogAt(centre);
 
   // Light gathered per sprite axis; the fragment shader weights it with the six baked responses.
@@ -191,23 +195,25 @@ void main(){
     L[i * 2] += sun * max(s, 0.0) + calm(mix(uGround, uSky, 0.5 + 0.5 * y), 0.3) * fill;
     L[i * 2 + 1] += sun * max(-s, 0.0) + calm(mix(uGround, uSky, 0.5 - 0.5 * y), 0.3) * fill;
   }
-  // The wide cards of resting mist stay faint beside a blast: the haze already glows there, and a lit card shows its round edge.
-  float take = iFrame.x >= ${SPRITE.wisp.base}.0 && iFrame.x < ${SPRITE.wisp.base + SPRITE.wisp.count}.0 ? 1.0 - 0.9 * smoothstep(3.2, 4.0, size) : 1.0;
   for (int j = 0; j < ${MAX_GLOWS}; j++) {
     if (uGlowPos[j].w <= 0.0) continue;
     vec3 d = uGlowPos[j].xyz - centre; float q = dot(d, d), r = uGlowPos[j].w;
     float w = max(1.0 - q / (r * r), 0.0);
-    vec3 col = uGlowCol[j] * take * w * w / (q + 0.25 + size * size * 0.5); d /= sqrt(q + 1e-4);
+    vec3 col = uGlowCol[j] * w * w / (q + 0.25 + size * size * 0.5); d /= sqrt(q + 1e-4);
     // Shoulder: a blast must light its own smoke without bleaching it. Furnace light warms smoke; it must not dye it.
-    if (gassy) col = calm(col, 0.45);
+    if (gassy) col = calm(col, loose ? 0.62 : 0.45);
     col /= 1.0 + max(col.r, col.g) * (gassy ? 0.60 : 0.28);
-    float wrap = gassy ? 0.05 : 0.12;
+    float wrap = gassy && !loose ? 0.05 : 0.12;
     for (int i = 0; i < 3; i++) { float s = dot(ax[i], d); L[i * 2] += col * (max(s, 0.0) + wrap); L[i * 2 + 1] += col * (max(-s, 0.0) + wrap); }
   }
+  // The lighthouse, when it swings over the yard: nothing but mist and smoke is pale enough to show it.
+  if (loose) for (int i = 0; i < 3; i++) { float s = dot(ax[i], uBeamDir); L[i * 2] += uBeamCol * (max(s, 0.0) + 0.15); L[i * 2 + 1] += uBeamCol * (max(-s, 0.0) + 0.15); }
+  // Thick gas stands in its own shade: whatever faces down is darker, whichever light it is.
+  if (loose) for (int i = 0; i < 3; i++) { L[i * 2] *= 1.0 + 0.5 * ax[i].y; L[i * 2 + 1] *= 1.0 - 0.5 * ax[i].y; }
   vL0 = L[0]; vL1 = L[1]; vL2 = L[2]; vL3 = L[3]; vL4 = L[4]; vL5 = L[5];
 
-  vUv = c * 0.5 + 0.5; vCard = vec3(iExt.w, mode > 1.5 && mode < 2.5 && (iMisc.z > -999.0 || iFrame.x >= ${SPRITE.blastB.base + SPRITE.blastB.count}.0) ? 1.0 : 0.0,   // a blast with no floor is in the air
-    mode > 0.5 && mode < 1.5 ? 0.0 : smoothstep(0.30, 0.70, max(size, halfLen * 0.7)));
+  vUv = c * 0.5 + 0.5; vCard = vec4(iExt.w, mode > 1.5 && mode < 2.5 && (iMisc.z > -999.0 || iFrame.x >= ${SPRITE.blastB.base + SPRITE.blastB.count}.0) ? 1.0 : 0.0,   // a blast with no floor is in the air
+    mode > 0.5 && mode < 1.5 ? 0.0 : smoothstep(0.30, 0.70, max(size, halfLen * 0.7)), loose ? u : -1.0);
   vec4 mv = viewMatrix * vec4(wp, 1.0);
   vViewZ = mv.z;
   gl_Position = projectionMatrix * mv;
@@ -224,10 +230,10 @@ flat varying vec3 vL0, vL1, vL2, vL3, vL4, vL5;
 flat varying vec4 vFrame, vTint;
 flat varying vec3 vFx;
 flat varying vec4 vFog;
-flat varying vec4 vTear;
+flat varying vec3 vTear;
 varying vec3 vGas;
 varying float vViewZ, vRise;
-flat varying vec3 vCard;   // seed, 1 when it stands on its lower edge, 1 when large enough to blind the camera
+flat varying vec4 vCard;   // seed, 1 when it stands on its lower edge, 1 when large enough to blind the camera, age of loose gas
 /**
  * The big blast clips draw every billow as a ball with its own hot shell and dark outline. While such a blast still burns,
  * its fire is therefore carved anew: the clip only says where the mass is (a coarse mip), and rolling noise, drawn
@@ -235,23 +241,59 @@ flat varying vec3 vCard;   // seed, 1 when it stands on its lower edge, 1 when l
  */
 float folds(out vec2 bend, out float away){
   vec2 q = vUv - vec2(0.5, 0.06); away = length(q);
-  float turn = atan(q.x, q.y + 0.02), run = vTear.w * 0.45;
+  float turn = atan(q.x, q.y + 0.02), run = vTear.z * 0.45;
   vec2 roll = q * (1.0 - run * 0.5);
   vec4 s = texture(uNoise, vec3(roll * 0.80, vCard.x * 5.0 - run * 0.4)), m = texture(uNoise, vec3(roll * 2.1 + (s.gb - 0.5) * 0.45, vCard.x * 5.0 + 0.61 - run * 0.7));
   vec4 t = texture(uNoise, vec3(turn * 0.55 + (s.g - 0.5) * 0.9, away * 0.85 - run + (m.b - 0.5) * 0.25, vCard.x * 5.0 + 0.37));
   bend = (s.gb - 0.5) * 0.15 + (m.gb - 0.5) * 0.07;
   return s.r * 0.36 + m.r * 0.38 + t.r * 0.26;
 }
+/** Where a frame of loose gas lies: layer in z, its quarter of the picture in xy. The inset keeps neighbours out of the small mips. */
+vec3 tile(vec2 uv, float at){
+  float l = floor(at), q = floor((at - l) * 4.0 + 0.5);
+  return vec3((clamp(uv, 0.012, 0.988) + vec2(mod(q, 2.0), floor(q * 0.5))) * 0.5, l);
+}
+/** Smoke, dust and steam: two frames pushed along their motion, then thinned and torn by thickness. */
+void looseGas(){
+  vec4 n = texture(uNoise, vGas);
+  // The gas is stirred on top of what was baked, more as it ages, so no two cards and no two moments match.
+  vec2 uv = vUv + (n.gb - 0.5) * (0.15 + 0.09 * smoothstep(0.0, 0.5, vCard.w)) * mix(1.0, smoothstep(0.0, 0.25, vUv.y), vCard.y);
+  vec2 push = texture(uM, tile(uv, vFrame.x)).rg * vTear.y;
+  vec3 t0 = tile(uv - push * vFrame.z, vFrame.x), t1 = tile(uv + push * (1.0 - vFrame.z), vFrame.y);
+  vec2 dx = dFdx(vUv) * 0.5, dy = dFdy(vUv) * 0.5;
+  vec4 b = mix(textureGrad(uB, t0, dx, dy), textureGrad(uB, t1, dx, dy), vFrame.z);
+  float rim = min(min(vUv.x, 1.0 - vUv.x), min(1.0 - vUv.y, vUv.y + vCard.y)), edge = smoothstep(0.0, 0.08 + 0.10 * n.b, rim);
+  float deep = -log(1.0 - min(b.a, 0.985)) * ${(1 / 0.35).toFixed(3)} * edge, keep = n.r * 0.55 + n.b * 0.45;
+  // Thickness is scaled down with age, then cut into where the noise says so: holes grow from the thin parts inwards.
+  float cut = vTear.x * (0.25 + 1.3 * smoothstep(0.62, 0.36, keep)); deep *= vFx.y * mix(1.0, 0.25 + 1.5 * smoothstep(0.30, 0.70, keep), min(vTear.x * 1.6, 1.0));
+  // Young gas tears with an edge. Old or thin gas would leave hard flakes that way, so there the cut eases in and the rest dissolves.
+  deep = mix(max(deep - cut, 0.0), deep * deep / (deep + cut + 1e-4), max(smoothstep(0.25, 0.65, vCard.w), smoothstep(0.35, 0.12, vFx.y)));
+  float cover = 1.0 - exp(-deep), hot = b.b * edge * step(0.02, vFrame.w);
+  if (hot > 0.0) { hot *= mix(1.0, smoothstep(0.66, 0.40, keep), vTear.z); cover = max(cover, 0.92 * smoothstep(0.06, 0.45, hot)); }
+  float soft = softness(vViewZ, vFx.z) * smoothstep(0.0, 1.0, vRise) * mix(1.0, smoothstep(0.8, 2.5, -vViewZ) * aimed(), vCard.z);
+  float alpha = cover * vTint.a * soft;
+  if (alpha + hot * soft < 0.003) discard;
+  vec4 a = mix(textureGrad(uA, t0, dx, dy), textureGrad(uA, t1, dx, dy), vFrame.z);
+  vec3 lit = vL0 * a.r + vL1 * a.g + vL2 * a.b + vL3 * a.a + vL4 * b.r + vL5 * b.g;
+  vec3 col = lit * (0.78 + 0.44 * n.g) * mix(1.15, 0.58, smoothstep(0.5, 5.0, deep)) * vTint.rgb * alpha + heatColor(hot * vFrame.w) * vFx.x * soft;
+  gl_FragColor = vec4(col * vFog.a + vFog.rgb * alpha, alpha);
+}
 void main(){
+  if (vCard.w >= 0.0) {
+    looseGas();
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
   vec2 uv0 = vUv, uv1 = vUv, bend; float fold = 0.5, away = 0.0;
   // The carving fades out with the fire, and the smoke that is left costs nothing extra.
-  float young = vFrame.x < ${SPRITE.blastB.base + SPRITE.blastB.count}.0 ? 1.0 - smoothstep(0.45, 0.88, vTear.w) : 0.0; bool blaze = young > 0.0;
+  float young = vFrame.x < ${SPRITE.blastB.base + SPRITE.blastB.count}.0 ? 1.0 - smoothstep(0.45, 0.88, vTear.z) : 0.0; bool blaze = young > 0.0;
   float coarse = blaze ? log2(float(textureSize(uB, 0).x)) - 4.4 : 0.0;
   // Most of a blast's card is empty while the fire is small: nothing to carve there.
   if (blaze) { vec2 near = textureLod(uB, vec3(vUv, vFrame.x), coarse + 0.6).ba; if (near.x + near.y < 0.02) discard; }
   if (blaze) { fold = mix(0.5, folds(bend, away), young); bend *= young; uv0 += bend; uv1 += bend; }
-  if (vTear.z > 0.0) {
-    vec2 push = texture(uM, vec3(uv0, vFrame.x)).rg * vTear.z;
+  if (vTear.y > 0.0) {
+    vec2 push = texture(uM, vec3(uv0, vFrame.x)).rg * vTear.y;
     uv0 -= push * vFrame.z; uv1 += push * (1.0 - vFrame.z);
   }
   vec4 a = texture(uA, vec3(uv0, vFrame.x)), b = texture(uB, vec3(uv0, vFrame.x));
@@ -261,7 +303,7 @@ void main(){
   }
   if (blaze) {
     vec2 mass = textureLod(uB, vec3(uv0, vFrame.x), coarse).ba;
-    float body = smoothstep(0.02, 0.66, mass.x + (fold - 0.5) * 1.3), soot = smoothstep(0.52, 0.38, fold) * smoothstep(0.02, 0.30, vTear.w);
+    float body = smoothstep(0.02, 0.66, mass.x + (fold - 0.5) * 1.3), soot = smoothstep(0.52, 0.38, fold) * smoothstep(0.02, 0.30, vTear.z);
     // White-hot only low in the middle; orange over most of the body, red at its thin outer folds.
     float fire = body * mix(0.22, 0.96, smoothstep(0.40, 0.66, fold)) * (1.02 - 0.72 * smoothstep(0.08, 0.58, away)) * (1.0 - 0.85 * soot);
     b.b = mix(b.b * mix(0.55, 1.0, fold), fire, young);
@@ -280,16 +322,9 @@ void main(){
   cover = max(cover, 0.92 * smoothstep(0.06, 0.45, hot));   // burning gas hides what is behind it, soot or not
   if (vTear.x > 0.0 && cover + hot > 0.004) {
     float left = 1.0 - vTear.x * smoothstep(0.66, 0.34, n.r * 0.55 + n.b * 0.45);
-    // A ragged window: neither the ball nor the card it is drawn on may show its edge.
-    if (vTear.y < 1.0) left *= smoothstep(1.02, vTear.y, length(vUv * 2.0 - 1.0) + (n.b - 0.5) * 0.8);
     cover = clamp(cover - (1.0 - left) * mix(1.0, 0.55, cover), 0.0, 1.0) * mix(left, 1.0, 0.3);
-    // Fire goes out in pockets, so soot opens up inside it while the rest still burns. Loose billows have no fire of their
-    // own: it shows from within, through the gaps that neighbours share, and the gaps close as the gas cools.
-    if (vFrame.x >= ${SPRITE.puff.base}.0 && vFrame.x < ${SPRITE.puff.base + SPRITE.puff.count}.0) {
-      float gap = 1.0 - (n.r * 0.55 + n.b * 0.45), shut = mix(0.30, 0.64, vTear.w);
-      hot = smoothstep(0.30, 0.95, b.a) * smoothstep(shut, shut + 0.26, gap) * mix(0.45, 1.35, smoothstep(0.34, 0.66, n.g)) * step(0.05, vFrame.w);
-      cover = max(cover, 0.92 * smoothstep(0.06, 0.45, hot));
-    } else hot *= mix(left, 1.0, 0.25) * (1.0 - smoothstep(0.25, 0.85, vTear.w) * smoothstep(0.60, 0.40, n.g * 0.6 + n.r * 0.4));
+    // Fire goes out in pockets, so soot opens up inside it while the rest still burns.
+    hot *= mix(left, 1.0, 0.25) * (1.0 - smoothstep(0.25, 0.85, vTear.z) * smoothstep(0.60, 0.40, n.g * 0.6 + n.r * 0.4));
     tone = (0.70 + 0.62 * n.g) * mix(1.10, 0.68, smoothstep(0.25, 1.0, cover));   // bright rims, dark heart
   }
   float soft = softness(vViewZ, vFx.z) * smoothstep(0.0, 1.0, blaze ? vRise + (fold - 0.5) * 1.6 : vRise) * mix(1.0, smoothstep(0.8, 2.5, -vViewZ), vCard.z);
@@ -306,7 +341,7 @@ void main(){
 const DEFAULTS = {
   x: 0, y: 0, z: 0, delay: 0, vx: 0, vy: 0, vz: 0, life: 1,
   s0: 0.1, s1: 0.1, grow: 0, rot: 0, drag: 0, grav: 0, turb: 0, bounce: 0,
-  r: 1, g: 1, b: 1, op: 1, sprite: SPRITE.puff, first: 0, variant: -1, cycles: 1, stretch: 1,
+  r: 1, g: 1, b: 1, op: 1, sprite: SPRITE.roll, first: 0, variant: -1, cycles: 1, stretch: 1,
   phase: -1, heat: 0, mode: FACE, floor: -1000, sun: 1, fin: 0, fout: 1, soft: 0.3, erode: 0, spin: 0, cool: 0, gain: 1,
 };
 const KEYS = Object.keys(DEFAULTS);
@@ -341,6 +376,7 @@ export class ParticleCore {
       uA: { value: atlas.a }, uB: { value: atlas.b }, uM: { value: atlas.motion }, uNoise: { value: atlas.noise }, uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.4, 0.5, 0.6).normalize() }, uSunCol: { value: new THREE.Color(1, 0.82, 0.66) },
       uSky: { value: new THREE.Color(0.20, 0.29, 0.33) }, uGround: { value: new THREE.Color(0.055, 0.06, 0.06) },
+      uBeamDir: { value: new THREE.Vector3(0, 0.2, -1).normalize() }, uBeamCol: { value: new THREE.Vector3() },
       uRes: { value: new THREE.Vector2(1920, 1080) }, uClear: { value: 0 },
       uGlowPos: { value: Array.from({ length: MAX_GLOWS }, () => new THREE.Vector4()) },
       uGlowCol: { value: Array.from({ length: MAX_GLOWS }, () => new THREE.Vector3()) },
@@ -372,9 +408,9 @@ export class ParticleCore {
     const P = this.P, i = this.free[--this.freeCount], d = this.src, sp = P.sprite;
     this.live[this.count++] = i;
     let o = i * STRIDE;
-    let base = sp.base, n = sp.count;
+    let base = sp.base, n = sp.frames;
     // Flat shapes with several layers are variants, not frames.
-    if (P.variant >= 0) { base += P.variant % n; n = 1; } else { base += P.first; n -= P.first; }
+    if (P.variant >= 0) { base += P.variant % n; n = 1; } else { base += base >= GAS.base && base < GAS.base + GAS.count ? P.first / 256 : P.first; n -= P.first; }
     d[o++] = P.x; d[o++] = P.y; d[o++] = P.z; d[o++] = this.now + P.delay;
     d[o++] = P.vx; d[o++] = P.vy; d[o++] = P.vz; d[o++] = P.life;
     d[o++] = P.s0; d[o++] = P.s1; d[o++] = P.grow; d[o++] = P.rot;

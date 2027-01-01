@@ -533,6 +533,7 @@ export class Kit {
     const U = g.attributes.uv;
     for (let i = 0; i < U.count; i++) U.setXY(i, U.getX(i) + tone * 3.7, U.getY(i) + tone * 1.9);
     g.userData.bone = this.bones.findIndex((b) => b.name === (o.bone || 'body'));
+    g.userData.squeezed = !!o.squeezed;
     if (g.userData.bone < 0) throw new Error(`unknown bone ${o.bone}`);
     if (!this.buckets.has(mat)) this.buckets.set(mat, []);
     this.buckets.get(mat).push(g);
@@ -568,16 +569,16 @@ export class Kit {
       all.push(...list);
     });
     const g = join(all), n = g.attributes.position.count;
-    const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4), moves = new Uint16Array(n * 4);
     let o = 0;
-    for (const part of all) for (let i = 0; i < part.attributes.position.count; i++, o++) { si[o * 4] = part.userData.bone; sw[o * 4] = 1; }
+    for (const part of all) for (let i = 0; i < part.attributes.position.count; i++, o++) { si[o * 4] = part.userData.bone; sw[o * 4] = 1; moves[o * 4] = part.userData.squeezed ? 0 : part.userData.bone; }
     g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
     g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
     groups.forEach((q) => g.addGroup(...q));
     g.computeBoundingBox();
     g.computeBoundingSphere();
     const density = coarse ? null : voxelDensity(g);
-    cullHidden(g);
+    cullHidden(g, moves);
     coarse = false;
     return { geometry: g, mats, bones: this.bones, nodes: this.nodes, density, tris: g.index.count / 3 };
   }
@@ -586,11 +587,11 @@ export class Kit {
 /**
  * Drops triangles that no outside view can reach: buried ends, the insides of stacked plates, backs of seated parts.
  * Views the still parts from all round into small depth buffers. Moving parts never hide anything and are always kept,
- * so opening a louvre cannot reveal a hole.
+ * so opening a louvre cannot reveal a hole. Parts marked `squeezed` only ever close up on what is next to them, so they count as still.
  */
-function cullHidden(g) {
+function cullHidden(g, moves) {
   const P = g.attributes.position.array, I = g.index.array, tris = I.length / 3, verts = P.length / 3;
-  const seen = stored(findSeen, [P, g.attributes.skinIndex.array, I], Math.ceil(tris / 8));
+  const seen = stored(findSeen, [P, moves, I], Math.ceil(tris / 8));
 
   // Rebuild the index and drop the vertices nothing uses any more.
   const map = new Int32Array(verts).fill(-1), order = [], out = [], groups = g.groups.map((q) => ({ ...q }));

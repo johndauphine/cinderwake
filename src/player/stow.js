@@ -8,22 +8,27 @@ import * as THREE from 'three';
 import { ease } from './solve.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion;
+const mix = (a, b, t) => a + (b - a) * t;
 /**
- * Where the pistol grip hangs, from the chest joint. `lean` swings the muzzle out from her legs, `back` away from them,
- * `turn` is the way the sights face: 0 forward. With a gun in her hands her chest is turned to the right, and from over her
- * right shoulder anything as far back as the pack would hide the fins. So on that side it lies flat behind her arm.
- * `roll` moves it clear of her shoulder while she is balled up. `drop` is for each gun's own length. `out` is where a gun waits while the other is still in its place.
+ * Where the pistol grip hangs, from the chest joint: one on each side of the pack and against it, muzzle down, sights to the
+ * rear. `lean` swings the muzzle out from her legs, `back` away from them, `turn` is the way the sights face: 0 forward.
+ * While she is balled up `roll` moves the grip and `balled` takes the place of back, turn and lean. `drop` is for each gun's
+ * own length and keeps the butt below her collar. `out` is where a gun waits while the other is still in its place.
  */
 export const PLACE = {
-  L: { at: [0.22, 0.03, -0.42], lean: 0.14, back: 0.06, turn: 0.3, roll: [0.115, -0.4, -0.2] },
-  R: { at: [-0.305, -0.01, -0.27], lean: -0.14, back: 0.14, turn: 4.71, roll: [-0.18, 0.1, -0.2] },
-  drop: { tidebreaker: 0.05, hullgate: 0.06, deepline: 0.06 },
-  // On the left each gun rests against the steel straps of the pack, and they are not equally thick.
-  rest: { tidebreaker: 0.035, hullgate: -0.04, deepline: 0 },
+  L: { at: [0.225, 0.03, -0.3], lean: 0.02, back: 0.01, turn: Math.PI, roll: [0.06, -0.35, -0.22], balled: [0.01, Math.PI, 0.02] },
+  R: { at: [-0.255, -0.01, -0.25], lean: -0.03, back: 0.02, turn: Math.PI, roll: [-0.23, 0.24, -0.22], balled: [0.14, 4.71, -0.14] },
+  drop: { tidebreaker: -0.1, hullgate: -0.1, deepline: -0.02 },
   // How far each gives way to her right leg when she folds it under her, as a share of the whole distance.
   give: { tidebreaker: 0, hullgate: 0.9, deepline: 0.65 },
   out: [0.1, 0, -0.17],
+  // While she aims they are drawn down, so that no stock stands between the lens and her shoulder.
+  aim: { L: [0.02, -0.08, 0], R: [0, -0.1, 0] },
+  // Crouched or folded behind cover, her hips and pouches come out past the pack: the muzzles swing out and back.
+  fold: [0.13, 0.06],
 };
+/** How a hung gun moves: its swing back and outward, and its slide along its own length, each as frequency, damping and limits. Inward it strikes the pack and bounces. */
+const SWING = { back: [3.1, 0.16, -0.012, 0.1], out: [2.7, 0.15, -0.012, 0.08], slide: [6.5, 0.2, -0.012, 0.018] };
 /** Boxes round the guns, butt to muzzle, as [low, high] corners. */
 const SIZE = { tidebreaker: [[-0.06, -0.09, -0.4], [0.1, 0.23, 0.7]], hullgate: [[-0.08, -0.09, -0.34], [0.09, 0.18, 0.58]], deepline: [[-0.1, -0.1, -0.41], [0.1, 0.25, 1.03]] };
 const IDS = Object.keys(SIZE), USUAL = { deepline: 'L', hullgate: 'R' };
@@ -32,7 +37,8 @@ export function createStow(rig) {
   const bay = new THREE.Group(), nodes = Object.fromEntries(IDS.map((id) => [id, new THREE.Object3D()]));
   bay.name = 'stow'; rig.bones.chest.add(bay, ...Object.values(nodes));
   const sides = {}, out = Object.fromEntries(IDS.map((id) => [id, 0]));
-  let hand = null;
+  const sway = Object.fromEntries(IDS.map((id) => [id, { at: new V(), vel: new V(), acc: new V(), back: [0, 0], out: [0, 0], slide: [0, 0], fresh: true }]));
+  let hand = null, quiet = 1;
   const e = new THREE.Euler(0, 0, 0, 'ZXY'), down = new Q().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)), world = new Q(), chestQ = new Q(), turn = new Q(), scale = new V();
   const p = new V(), a = new V(), b = new V(), c = new V(), dir = new V(), to = new V();
 
@@ -61,6 +67,29 @@ export function createStow(rig) {
     return Math.min(0.6, most) * PLACE.give[id];
   }
 
+  /** Swings a gun about its grip after the ride her back gives it. `place` is a point halfway down it, in the chest's space. */
+  function ride(id, s, place, dt) {
+    const w = sway[id];
+    rig.bones.chest.localToWorld(a.copy(place));
+    b.copy(a).sub(w.at).divideScalar(Math.max(dt, 1e-3));
+    if (w.fresh || b.length() > 30) { w.fresh = false; w.acc.set(0, 0, 0); b.set(0, 0, 0); for (const k in SWING) w[k][0] = w[k][1] = 0; } else {
+      c.copy(b).sub(w.vel).divideScalar(Math.max(dt, 1e-3)).clampLength(0, 60);
+      w.acc.lerp(c, ease(28, dt));
+    }
+    w.at.copy(a); w.vel.copy(b);
+    c.copy(w.acc).applyQuaternion(turn.copy(chestQ).invert());
+    const pull = { back: c.z * 1.7, out: -s * c.x * 1.7, slide: -c.y };
+    const n = Math.ceil(dt / 0.008), h = dt / n;
+    for (const k in SWING) {
+      const [freq, damp, low, high] = SWING[k], f = freq * Math.PI * 2, x = w[k];
+      for (let i = 0; i < n; i++) {
+        x[1] += (pull[k] - f * f * x[0] - 2 * damp * f * x[1]) * h; x[0] += x[1] * h;
+        if (x[0] < low) { x[0] = low; if (x[1] < 0) x[1] *= -0.35; } else if (x[0] > high) { x[0] = high; if (x[1] > 0) x[1] *= -0.2; }
+      }
+    }
+    return w;
+  }
+
   return {
     bay, spots: nodes,
     side: (id) => sides[id],
@@ -74,12 +103,15 @@ export function createStow(rig) {
     trade(from, id) { if (from !== id) { sides[from] = sides[id]; out[from] = 1; } },
     /**
      * After the pose: finds each place on the chest, keeps both ends of its gun off the floor and hangs the gun there. `held`
-     * is the gun in her hand or null, `busy` true during a swap, `fade` 1 when she is solid, `roll` 1 when she is balled up.
+     * is the gun in her hand or null, `busy` true during a swap, `fade` 1 when she is solid, `roll` 1 when she is balled up,
+     * `aim` 1 when the gun is at her shoulder, `fold` 1 when she is down behind low cover.
      */
-    settle(dt, guns, held, busy, floor, fade = 1, roll = 0) {
+    settle(dt, guns, held, busy, floor, fade = 1, roll = 0, aim = 0, fold = 0) {
       // Guns can change hands without a swap, as at the start of a run.
       if (!busy && held && held !== hand) { if (sides[held]) { sides[hand] = sides[held]; out[hand] = 0; } hand = held; }
       if (busy && held) hand = held;
+      // A hand on them holds them still, and so does her own weight in a roll.
+      quiet += ((busy || roll > 0.05 ? 0 : 1) - quiet) * ease(12, dt);
       rig.bones.chest.getWorldQuaternion(chestQ);
       // Her elbow, drawn back, pushes the gun behind it out of its way.
       const elbow = Math.max(0, PLACE.R.at[2] + 0.2 - rig.bones.chest.worldToLocal(rig.bones.lowerArmR.getWorldPosition(a)).z);
@@ -89,9 +121,10 @@ export function createStow(rig) {
         // It slides home as soon as the other is out of the way.
         const waiting = busy && IDS.some((o) => o !== id && o !== held && sides[o] === side && out[o] < 0.5);
         if (id !== held && !waiting) out[id] += (0 - out[id]) * ease(13, dt);
-        const s = side === 'L' ? 1 : -1, k = PLACE[side], n = nodes[id];
-        n.position.set(k.at[0] + (s > 0 ? PLACE.rest[id] : 0) + k.roll[0] * roll + s * PLACE.out[0] * out[id], k.at[1] + k.roll[1] * roll + PLACE.drop[id] + PLACE.out[1] * out[id], k.at[2] - (s < 0 ? elbow * (1 - roll) : 0) + k.roll[2] * roll + PLACE.out[2] * out[id]);
-        n.quaternion.setFromEuler(e.set(k.back + (s < 0 ? shove(id) * (1 - roll) : 0), k.turn, k.lean)).multiply(down);
+        const s = side === 'L' ? 1 : -1, k = PLACE[side], n = nodes[id], low = PLACE.aim[side];
+        const r = ride(id, s, to.set(k.at[0], k.at[1] - 0.45, k.at[2]), dt), slide = r.slide[0] * quiet;
+        n.position.set(k.at[0] + k.roll[0] * roll + s * PLACE.out[0] * out[id] + low[0] * aim, k.at[1] + slide + low[1] * aim + k.roll[1] * roll + PLACE.drop[id] + PLACE.out[1] * out[id], k.at[2] - (s < 0 ? elbow * (1 - roll) : 0) + k.roll[2] * roll + PLACE.out[2] * out[id] + low[2] * aim);
+        n.quaternion.setFromEuler(e.set(mix(k.back, k.balled[0], roll) + PLACE.fold[1] * fold * (1 - roll) + r.back[0] * quiet + (s < 0 ? shove(id) * (1 - roll) : 0), mix(k.turn, k.balled[1], roll), mix(k.lean, k.balled[2], roll) + s * (PLACE.fold[0] * fold * (1 - roll) + r.out[0] * quiet))).multiply(down);
         n.updateMatrixWorld(true);
         // Lying, rolling or folded behind cover: whichever end would go through the floor is lifted to it.
         n.matrixWorld.decompose(p, world, scale);

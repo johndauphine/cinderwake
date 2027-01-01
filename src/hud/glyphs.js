@@ -28,6 +28,8 @@ const G = {
   // interface
   // Ember flask: a squat iron canister with a slotted window, a strap lever and a ring to pull.
   flask: ['M9.300 3.400a2 2 0 1 1-.01 0M15.200 6.900l3.700 1.400v3', 'M9.200 5.700h6v2.600h-6zM6.700 9.100h10.600l1.700 2.300v7.300l-2.100 3.100H7.100L5 18.700v-7.300zM8.200 12.600v5.800h1.700v-5.800zM11.150 12.600v5.800h1.700v-5.800zM14.100 12.600v5.800h1.700v-5.800z'],
+  // The suit: a diver's helmet with its window.
+  suit: ['', 'M12 2.300c-5.100 0-8.200 3.700-8.200 8.500v5.700l2.400 1.600v3h11.600v-3l2.400-1.600v-5.700c0-4.800-3.100-8.500-8.200-8.500zM7.300 9.600h9.400v4.900H7.300z'],
   // weapons, side view
   tidebreaker: 'M1 10h4l1-2h9v2h7v2h-7l-1 2h-3l-1 5H7l1-5H6l-1 2H1z',
   hullgate: 'M1 10h5l1-2h7v1h9v2h-9v1h9v2H13l-1 1H9l-1 4H5l1-5H1z',
