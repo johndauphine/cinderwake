@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Sculpt, bakeAO } from './kit.js';
 import { Crowd } from './crowd.js';
 import { Being } from './being.js';
+import { fitHull } from './hull.js';
 
 const LODS = [0.6, 0.38, 0.22];
 
@@ -29,8 +30,10 @@ export async function fire(ctx, surfaces, species, env) {
     model.reset(new THREE.Vector3(), 0, {}, () => 0.5, flat.ground);
     for (let i = 0; i < 40; i++) model.animate(1 / 30, flat);
     const rest = matrices(model.pose);
-    const lods = [spec.detail || LODS[0], LODS[1], LODS[2]].map((d, i) => { const s = new Sculpt(d); spec.sculpt(s); const g = s.build(); bakeAO(g, rest, i ? 56 : 84); return g; });
+    const lods = [spec.detail || LODS[0], LODS[1], LODS[2]].map((d, i) => { const s = new Sculpt(d, i === 0); spec.sculpt(s); const g = s.build(); bakeAO(g, rest, i ? 56 : 84); return g; });
     plateBoxes(lods[2], spec.rig);
+    const extra = (spec.extra || []).map(([bone, part, c, h]) => ({ bone: spec.rig.id[bone], part, center: new THREE.Vector3(...c), half: new THREE.Vector3(...h) }));
+    spec.volumes = [...extra, ...fitHull(lods[1], spec)];
     out[type] = new Crowd(ctx, surfaces, lods, spec.rig.bones.length, spec.max);
     ctx.scene.add(out[type].group);
     ms[type] = Math.round(performance.now() - t0);

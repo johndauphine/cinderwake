@@ -3,7 +3,8 @@
  * aim, weapon handling, attacks, flinches and staggers are layered on top. Joints lag and overshoot like machinery.
  */
 import { BONES, sampler } from './clips.js';
-import { clamp, ease, gait, mix, notch, pulse, spring, wrap, FOOT } from './common.js';
+import { reaction, sway as carried } from './reactions.js';
+import { buckle, clamp, ease, gait, mix, notch, pulse, spring, wrap, FOOT } from './common.js';
 
 const GAITS = ['stroll', 'walk', 'walkfast', 'run', 'sprint'];
 const out = { root: null, back: false };
@@ -22,13 +23,14 @@ function carriage(e, dt, clips, o) {
   let i = 0;
   while (i < GAITS.length - 2 && clips[GAITS[i + 1]].speed * sc < speed) i++;
   const a = clips[GAITS[i]], b = clips[GAITS[i + 1]], t = clamp((speed - a.speed * sc) / ((b.speed - a.speed) * sc));
-  const pace = mix(a.speed, b.speed, t) * sc, dur = mix(a.dur, b.dur, t) * o.cadence;
+  // No two walk at quite the same beat, so a group never falls into step.
+  const beat = o.cadence * (0.92 + 0.16 * e.seed), pace = mix(a.speed, b.speed, t) * sc, dur = mix(a.dur, b.dur, t) * beat;
   // Stride length absorbs part of any mismatch, cadence the rest.
   const want = speed / Math.max(0.2, pace), k = clamp(Math.sqrt(want), 0.55, 1.35);
   e.phase = (e.phase + ((e.backwards ? -1 : 1) * dt * move * (want / k)) / dur + 1) % 1;
   e.idleT += dt / clips.idle.dur * o.idleRate;
   const S = sampler.begin().add(clips.idle, e.idleT, 1 - move).add(a, e.phase, move * (1 - t)).add(b, e.phase, move * t).end();
-  e.stride = k * o.cadence * move;
+  e.stride = k * beat * move;
   e.moving = move;
   return S;
 }
@@ -81,8 +83,8 @@ function legs(e, dt, S, o, ground, onStep) {
   }
 }
 
-/** Blend a clip rotation (toned down) with an added Euler rotation, letting the joint lag behind. */
-function joint(p, i, S, b, amount, x, y, z, k) {
+/** Blend a clip rotation (toned down) with an added Euler rotation and, from R, bone n of a reaction; the joint lags behind. */
+function joint(p, i, S, b, amount, x, y, z, k, R = null, n = 0) {
   const o = i * 4, L = p.lq, t = q0;
   if (S) {
     const a = b * 4;
@@ -93,6 +95,10 @@ function joint(p, i, S, b, amount, x, y, z, k) {
   const ax = q1[0], ay = q1[1], az = q1[2], aw = q1[3];
   let rx = ax * t[3] + aw * t[0] + ay * t[2] - az * t[1], ry = ay * t[3] + aw * t[1] + az * t[0] - ax * t[2];
   let rz = az * t[3] + aw * t[2] + ax * t[1] - ay * t[0], rw = aw * t[3] - ax * t[0] - ay * t[1] - az * t[2];
+  if (R) {
+    const m = n * 4, bx = R.q[m], by = R.q[m + 1], bz = R.q[m + 2], bw = R.q[m + 3], cx = rx, cy = ry, cz = rz;
+    rx = bw * cx + bx * rw + by * cz - bz * cy; ry = bw * cy - bx * cz + by * rw + bz * cx; rz = bw * cz + bx * cy - by * cx + bz * rw; rw = bw * rw - bx * cx - by * cy - bz * cz;
+  }
   if (rx * L[o] + ry * L[o + 1] + rz * L[o + 2] + rw * L[o + 3] < 0) { rx = -rx; ry = -ry; rz = -rz; rw = -rw; }
   rx = mix(L[o], rx, k); ry = mix(L[o + 1], ry, k); rz = mix(L[o + 2], rz, k); rw = mix(L[o + 3], rw, k);
   const l = 1 / Math.hypot(rx, ry, rz, rw);
@@ -107,12 +113,18 @@ function regard(e, height, limit) {
   e.lookPitch = clamp(Math.atan2(dy, Math.max(0.5, d)), -0.7, 0.8);
 }
 
+/** Bones a reaction moves, in the order it lists them. */
+const R_SPINE = 1, R_CHEST = 2, R_NECK = 3, R_HEAD = 4;
+
 export function createHumanoid(rig, o) {
   o.id = rig.id;
   return { o, carriage: (e, dt, clips) => carriage(e, dt, clips, o), legs: (e, dt, S, ground, onStep) => legs(e, dt, S, o, ground, onStep) };
 }
 
 // ---- Potter -----------------------------------------------------------------------------------------------------
+
+/** How far the Potter stoops, in radians, shared between spine and chest. */
+const HUNCH = 0.42;
 
 export function potter(body) {
   const { id, dim: D } = body.o;
@@ -121,32 +133,37 @@ export function potter(body) {
     const p = e.pose, act = e.act, S = body.carriage(e, dt, env.clips.potter), root = S ? S.root : null;
     regard(e, 1.45, 1.15);
     const run = clamp((Math.hypot(e.vel.x, e.vel.z) - 2.4) / 1.2), stun = act.name === 'stagger' ? pulse(act.k, 0, 0.12, 0.78, 1) : 0;
-    const aim = clamp(spring(e, 11, e.aimW * (1 - stun), 2.6, 0.8, dt), 0, 1.06), low = spring(e, 12, e.crouchW, 1.9, 0.72, dt);
+    const aim = clamp(spring(e, 11, e.dead ? 0 : e.aimW * (1 - stun), 2.6, 0.8, dt), 0, 1.06), low = spring(e, 12, e.crouchW, 1.9, 0.72, dt);
     const ay = notch(spring(e, 2, e.lookYaw, 3.2, 0.58, dt), 0.12, 0.35 * (1 - e.moving)), ap = spring(e, 3, e.lookPitch * aim, 3.2, 0.62, dt);
-    const recoil = spring(e, 4, 0, 7, 0.45, dt), fx = spring(e, 5, 0, 3.1, 0.34, dt), fz = spring(e, 6, 0, 3.1, 0.34, dt), fy = spring(e, 7, 0, 2.7, 0.34, dt);
+    const recoil = spring(e, 4, 0, 6, 0.4, dt), jolt = spring(e, 8, 0, 3.4, 0.32, dt), fx = spring(e, 5, 0, 3.1, 0.34, dt), fz = spring(e, 6, 0, 3.1, 0.34, dt), fy = spring(e, 7, 0, 2.7, 0.34, dt);
     const lean = spring(e, 0, clamp(e.accF * 0.03, -0.16, 0.2), 2.2, 0.5, dt), roll = spring(e, 1, clamp(e.accS * 0.03, -0.14, 0.14), 2.2, 0.5, dt);
-    const blade = aim * (1 - run) * 0.5;
+    const blade = aim * (1 - run) * 0.5, R = reaction(e), die = buckle(e), limp = e.dead ? ease(act.k / 0.4) : 0;
+    // Which foot leads, -1..1. Hips follow it, chest and rifle answer the other way.
+    const f = e.feet, lead = spring(e, 15, clamp(((f[0] - f[FOOT]) * Math.sin(e.yaw) + (f[2] - f[FOOT + 2]) * Math.cos(e.yaw)) / 0.62, -1, 1) * e.moving, 4, 0.55, dt);
 
     const stand = root ? root[0] : D.stand - 0.02 + Math.sin(e.phase * Math.PI * 4) * 0.018 * e.moving;
-    const sag = low * 0.34 + stun * 0.16;
-    p.root(id.hips, e.pos.x, e.pos.y + e.rise + stand - 0.012 - sag, e.pos.z, e.yaw - blade * 0.45 + (root ? root[2] * 0.7 : 0),
-      (root ? root[1] * 0.55 : 0) + low * 0.2 + lean + stun * 0.25, (root ? root[3] : 0) + roll);
+    const sag = 0.045 + low * 0.34 + stun * (R ? 0.04 : 0.16) + die.sag * 0.4 + die.tip * 0.36 - jolt * 0.05 + Math.abs(lead) * 0.018;
+    const tx = die.tip * die.x * 0.5, tz = die.tip * die.z * 0.5, c0 = Math.cos(e.yaw), s0 = Math.sin(e.yaw);
+    p.root(id.hips, e.pos.x + tx * c0 + tz * s0, e.pos.y + e.rise + stand - 0.012 - sag, e.pos.z - tx * s0 + tz * c0, e.yaw - blade * 0.45 + (root ? root[2] * 0.7 : 0) - lead * 0.12,
+      (root ? root[1] * 0.55 : 0) + low * 0.2 + lean + stun * 0.25 + die.tip * die.z * 1.35 + die.sag * 0.12, (root ? root[3] : 0) + roll - die.tip * die.x * 1.35 + die.wobble * 0.12);
+    carried(e, id.hips, R, D.thigh + D.shin);
     body.legs(e, dt, S, env.ground, env.step);
 
     const k = 1 - Math.exp(-22 * dt), away = stun * Math.sin(e.time * 7 + e.seed) * 0.12;
-    joint(p, id.spine, S, B.spine, 0.5, lean + ap * -0.2 + low * 0.14 + fx * 0.6 + stun * 0.35, ay * 0.3 - blade * 0.3 + fy * 0.5, fz * 0.6 + away, k);
-    joint(p, id.chest, S, B.chest, 0.45, ap * -0.5 + low * 0.1 + fx * 0.7 + stun * 0.3 - recoil * 0.05, ay * 0.55 - blade * 0.75 + fy * 0.7, fz * 0.7, k);
+    const loose = 0.85 - aim * 0.35, turn = lead * (0.13 - aim * 0.05);
+    joint(p, id.spine, S, B.spine, loose, HUNCH * 0.45 + lean + ap * -0.2 + low * 0.14 + fx * 0.6 + stun * 0.35 + limp * 0.3 - jolt * 0.05, ay * 0.3 - blade * 0.3 + fy * 0.5 + turn, fz * 0.6 + away + lead * 0.035 + die.wobble * 0.2, k, R, R_SPINE);
+    joint(p, id.chest, S, B.chest, loose, HUNCH * 0.55 + ap * -0.5 + low * 0.1 + fx * 0.7 + stun * 0.3 - recoil * 0.2 + limp * 0.4 - jolt * 0.07, ay * 0.55 - blade * 0.75 + fy * 0.7 + turn * 1.3 - recoil * 0.12, fz * 0.7 - lead * 0.05 + 0.09 * (1 - low), k, R, R_CHEST);
     const hy = spring(e, 9, clamp(e.lookYaw - ay * 0.85, -0.9, 0.9) + blade * 1.4, 4.2, 0.42, dt), hp = spring(e, 10, -e.lookPitch * 0.7 - stun * 0.5, 4.2, 0.42, dt);
-    joint(p, id.neck, S, B.neck, 0.3, hp * 0.4 - low * 0.12, hy * 0.45, fz * -0.5, k);
-    joint(p, id.head, S, B.head, 0.25, hp * 0.6 - low * 0.12 + fx * 0.5, hy * 0.55, 0.05 + Math.sin(e.time * 0.7 + e.seed * 9) * 0.03 + aim * 0.1 + fz * 0.8, k);
+    joint(p, id.neck, S, B.neck, 0.3, HUNCH * -0.4 + hp * 0.4 - low * 0.12, hy * 0.45, fz * -0.5, k, R, R_NECK);
+    joint(p, id.head, S, B.head, 0.25, HUNCH * -0.5 + hp * 0.6 - low * 0.12 + fx * 0.5 + limp * 0.55 + recoil * 0.12, hy * 0.55 - turn * 1.6, 0.05 + Math.sin(e.time * 0.7 + e.seed * 9) * 0.03 + aim * 0.1 + fz * 0.8, k, R, R_HEAD);
 
-    // The lance: a point and direction in the chest's frame, blended between carry, run and aim.
+    // The rifle: a point and direction in the chest's frame, blended between carry, run and aim.
     const swing = S ? Math.sin(e.phase * Math.PI * 2) * run : 0, idle = Math.sin(e.time * 1.1 + e.seed * 5) * 0.008;
     const w = clamp(aim), r = run * (1 - w), c = 1 - w - r;
-    const gx = -0.14 * w - 0.11 * r - 0.13 * c, gy = 0.2 * w + 0.03 * r + 0.0 * c + idle, gz = 0.24 * w + 0.25 * r + 0.27 * c - recoil * 0.07;
-    let v = p.point(id.chest, gx + swing * 0.02, gy - stun * 0.12, gz); g[0] = v[0]; g[1] = v[1]; g[2] = v[2];
-    v = p.dir(id.chest, 0.62 * r + 0.5 * c, 0.5 * r - 0.46 * c - stun * 0.5, 0.55 * r + 0.72 * c); a[0] = v[0]; a[1] = v[1]; a[2] = v[2];
-    const yaw = e.yaw + ay, cp = Math.cos(ap + recoil * 0.1), sp = Math.sin(ap + recoil * 0.1);
+    const gx = -0.14 * w - 0.11 * r - 0.13 * c, gy = 0.27 * w + 0.1 * r + 0.08 * c + idle, gz = 0.24 * w + 0.25 * r + 0.27 * c - recoil * 0.17;
+    let v = p.point(id.chest, gx + swing * 0.02 - lead * 0.022 * c, gy - stun * 0.12 - limp * 0.16 + jolt * 0.03, gz); g[0] = v[0]; g[1] = v[1]; g[2] = v[2];
+    v = p.dir(id.chest, 0.62 * r + 0.5 * c + lead * 0.07 * c, 0.62 * r - 0.16 * c - stun * 0.5 - limp * 0.7 + jolt * 0.06, 0.55 * r + 0.72 * c); a[0] = v[0]; a[1] = v[1]; a[2] = v[2];
+    const yaw = e.yaw + ay, cp = Math.cos(ap + recoil * 0.28), sp = Math.sin(ap + recoil * 0.28);
     a[0] = a[0] * (1 - w) + Math.sin(yaw) * cp * w; a[1] = a[1] * (1 - w) + sp * w; a[2] = a[2] * (1 - w) + Math.cos(yaw) * cp * w;
     const l = 1 / Math.hypot(a[0], a[1], a[2]); a[0] *= l; a[1] *= l; a[2] *= l;
     v = p.dir(id.chest, 0.1 * (1 - w), 1, 0.12 * (1 - w)); up[0] = v[0] * (1 - w * 0.7); up[1] = mix(v[1], 1, w * 0.7); up[2] = v[2] * (1 - w * 0.7);
@@ -161,13 +178,13 @@ export function potter(body) {
     grip(p, 'L', 0.0, 0.075, 0.27 - stun * 0.03, 1);
 
     const kl = knee(p, 'L', e), kr = knee(p, 'R', e), sway = spring(e, 13, lean * -1.5 + fx, 2.4, 0.3, dt);
-    p.rot(id.skirtL, -Math.max(0, kl) * 0.62 + sway * 0.4, 0, Math.max(0, -kl) * 0.1);
-    p.rot(id.skirtR, -Math.max(0, kr) * 0.62 + sway * 0.4, 0, -Math.max(0, -kr) * 0.1);
-    p.rot(id.skirtB, Math.max(0, -Math.min(kl, kr)) * 0.45 + sway * 0.3, 0, 0);
-    p.rot(id.dish, sway * 0.3, 0, spring(e, 14, roll * 1.4 + fz, 3.4, 0.25, dt) * 0.5);
+    p.rot(id.tassetL, -Math.max(0, kl) * 0.62 + sway * 0.4, 0, Math.max(0, -kl) * 0.1);
+    p.rot(id.tassetR, -Math.max(0, kr) * 0.62 + sway * 0.4, 0, -Math.max(0, -kr) * 0.1);
+    p.rot(id.tail, Math.max(0, -Math.min(kl, kr)) * 0.45 + sway * 0.3, 0, 0);
+    p.rot(id.pauldron, sway * 0.3, 0, spring(e, 14, roll * 1.4 + fz, 3.4, 0.25, dt) * 0.5);
   };
 
-  /** Puts a hand on the lance at a point in the gun's frame, palm towards it. */
+  /** Puts a hand on the rifle at a point in the gun's frame, palm towards it. */
   function grip(p, side, x, y, z, sign) {
     let v = p.point(id.gun, x, y, z); const hx = v[0], hy = v[1], hz = v[2];
     v = p.dir(id.gun, -0.35 * sign, -0.8, side === 'R' ? 0.75 : 0.35); const dx = v[0], dy = v[1], dz = v[2];
@@ -200,31 +217,35 @@ export function bellows(body) {
     const ay = spring(e, 2, e.lookYaw, 1.9, 0.55, dt), ap = spring(e, 3, e.lookPitch, 1.9, 0.6, dt);
     const fx = spring(e, 5, 0, 2.0, 0.32, dt), fz = spring(e, 6, 0, 2.0, 0.32, dt), fy = spring(e, 7, 0, 1.8, 0.32, dt);
     const lean = spring(e, 0, clamp(e.accF * 0.03, -0.1, 0.14), 1.5, 0.45, dt), roll = spring(e, 1, clamp(e.accS * 0.03, -0.1, 0.1), 1.5, 0.45, dt);
-    const jolt = spring(e, 8, 0, 3.4, 0.28, dt);
+    const jolt = spring(e, 8, 0, 3.4, 0.28, dt), R = reaction(e), die = buckle(e), tx = die.tip * die.x * 0.7, tz = die.tip * die.z * 0.7, c0 = Math.cos(e.yaw), s0 = Math.sin(e.yaw);
 
-    const stand = (root ? root[0] : D.stand - 0.03) - 0.03 + jolt * 0.05 - drop * 0.2 - rear * -0.02 - stun * 0.2 - blow * 0.05;
-    p.root(id.hips, e.pos.x, e.pos.y + e.rise + stand, e.pos.z, e.yaw + (root ? root[2] * 0.5 : 0),
-      (root ? root[1] * 0.4 : 0) + lean + drop * 0.25 - inhale * 0.06 + stun * 0.2, (root ? root[3] * 1.5 : 0) + roll);
+    const stand = (root ? root[0] : D.stand - 0.03) - 0.03 + jolt * 0.05 - drop * 0.2 - rear * -0.02 - stun * 0.2 - blow * 0.05 - die.sag * 0.42 - die.tip * 0.22;
+    p.root(id.hips, e.pos.x + tx * c0 + tz * s0, e.pos.y + e.rise + stand, e.pos.z - tx * s0 + tz * c0, e.yaw + (root ? root[2] * 0.5 : 0),
+      (root ? root[1] * 0.4 : 0) + lean + drop * 0.25 - inhale * 0.06 + stun * 0.2 + die.tip * die.z * 1.2 + die.sag * 0.1, (root ? root[3] * 1.5 : 0) + roll - die.tip * die.x * 1.2 + die.wobble * 0.09);
+    carried(e, id.hips, R, D.thigh + D.shin);
     body.legs(e, dt, S, env.ground, env.step);
 
     const q = 1 - Math.exp(-13 * dt), shiver = blow * Math.sin(e.time * 61) * 0.007;
-    joint(p, id.spine, S, B.spine, 0.45, 0.06 + lean + fx * 0.6 - inhale * 0.16 + drop * 0.3 - rear * 0.18 + stun * 0.3 + blow * 0.1, ay * 0.35 + fy * 0.6 + rear * 0.2, fz * 0.6 + shiver, q);
-    joint(p, id.chest, S, B.chest, 0.4, 0.04 + fx * 0.5 - inhale * 0.14 + drop * 0.4 - rear * 0.2 + stun * 0.25 + blow * 0.12, ay * 0.45 + fy * 0.5 + rear * 0.3 - drop * 0.25, fz * 0.5, q);
+    joint(p, id.spine, S, B.spine, 0.45, 0.06 + lean + fx * 0.6 - inhale * 0.16 + drop * 0.3 - rear * 0.18 + stun * 0.3 + blow * 0.1, ay * 0.35 + fy * 0.6 + rear * 0.2, fz * 0.6 + shiver, q, R, R_SPINE);
+    joint(p, id.chest, S, B.chest, 0.4, 0.04 + fx * 0.5 - inhale * 0.14 + drop * 0.4 - rear * 0.2 + stun * 0.25 + blow * 0.12 + die.sag * 0.3, ay * 0.45 + fy * 0.5 + rear * 0.3 - drop * 0.25, fz * 0.5, q, R, R_CHEST);
     const hy = spring(e, 9, clamp(e.lookYaw - ay * 0.8, -0.7, 0.7), 2.8, 0.4, dt), hp = spring(e, 10, -e.lookPitch + 0.1 - stun * 0.4, 2.8, 0.4, dt);
-    joint(p, id.neck, S, B.neck, 0.2, hp * 0.4, hy * 0.5, 0, q);
-    joint(p, id.head, S, B.head, 0.2, hp * 0.5 + fx * 0.5, hy * 0.5, fz * 0.7 + Math.sin(e.time * 0.6 + e.seed * 7) * 0.02, q);
-    // The lid dances on the pressure underneath it.
+    joint(p, id.neck, S, B.neck, 0.2, hp * 0.4, hy * 0.5, 0, q, R, R_NECK);
+    joint(p, id.head, S, B.head, 0.2, hp * 0.5 + fx * 0.5, hy * 0.5, fz * 0.7 + Math.sin(e.time * 0.6 + e.seed * 7) * 0.02, q, R, R_HEAD);
+    // Pressure lifts the brow off the fire behind it and makes it chatter.
     const press = Math.max(inhale * ease(k / 0.12), blow * 0.6);
-    p.shift(id.lid, 0, Math.abs(Math.sin(e.time * 27)) * 0.035 * press + Math.max(0, jolt) * 0.03, 0);
-    p.rot(id.lid, Math.sin(e.time * 31) * 0.13 * press, 0, Math.sin(e.time * 23 + 1) * 0.12 * press + jolt * 0.1);
+    p.shift(id.brow, 0, press * 0.03 + Math.max(0, jolt) * 0.02, 0);
+    p.rot(id.brow, -press * 0.3 + Math.sin(e.time * 31) * 0.05 * press, 0, Math.sin(e.time * 23 + 1) * 0.04 * press);
 
     const breath = Math.sin(e.time * 1.25 + e.seed * 6) * 0.018, puff = spring(e, 15, inhale * 0.17 - blow * 0.04 + breath, 3.2, 0.42, dt);
     e.puff = puff;
-    p.shift(id.bowl, 0, 0, puff); p.scale[id.bowl] = 1 + Math.max(0, puff) * 0.35;
-    p.shift(id.hoop1, 0, 0, puff * 0.72); p.shift(id.hoop2, 0, 0, puff * 0.4); p.shift(id.hoop3, 0, 0, puff * 0.1);
-    for (const [n, m] of [['hoop1', 0.5], ['hoop2', 0.62], ['hoop3', 0.42]]) p.scale[id[n]] = 1 + Math.max(0, puff) * m;
+    // Drawing breath: the apron slides forward, the flanks open like gills and the bars rise.
+    const wide = Math.max(0, puff);
+    p.shift(id.apron, 0, puff * 0.12, puff * 0.6); p.rot(id.apron, -wide * 0.5, 0, 0);
+    p.shift(id.flankL, wide * 0.35, 0, 0); p.rot(id.flankL, 0, 0, wide * 1.5);
+    p.shift(id.flankR, -wide * 0.35, 0, 0); p.rot(id.flankR, 0, 0, -wide * 1.5);
+    p.shift(id.bars, 0, wide * 0.3, puff * 0.3);
 
-    // Horn arm: swings at the walk, then levels along the aim. Crusher: overhead and down.
+    // Burner arm: swings at the walk, then levels along the aim. Crusher: overhead and down.
     const level = spring(e, 11, gout && k < 0.93 ? 1 : 0, 2.3, 0.62, dt);
     arm(e, p, S, 'R', q, (sh) => {
       const yaw = e.yaw + ay, cp = Math.cos(ap - 0.06), w = clamp(level);

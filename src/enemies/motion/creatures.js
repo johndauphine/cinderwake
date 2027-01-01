@@ -1,5 +1,5 @@
 /** Procedural motion for the three Kilnborn with no human shape: Shard, Lantern and the Crucible Saint. */
-import { clamp, damp, ease, gait, mix, notch, pulse, spring, wrap, FOOT, TAU } from './common.js';
+import { buckle, clamp, damp, ease, gait, mix, notch, pulse, spring, wrap, FOOT, TAU } from './common.js';
 import { DIM as SH, rig as shardRig } from '../models/shard.js';
 import { DIM as LA, rig as lanternRig } from '../models/lantern.js';
 import { DIM as SA, LEGS, rig as saintRig } from '../models/saint.js';
@@ -31,9 +31,10 @@ export function shard(e, dt, env) {
   const stun = act.name === 'stagger' ? pulse(k, 0, 0.12, 0.75, 1) : 0;
   const swing = Math.sin(e.phase * TAU + 0.6) * gallop, fx = spring(e, 5, 0, 3.6, 0.3, dt), fz = spring(e, 6, 0, 3.6, 0.3, dt), fy = spring(e, 7, 0, 3.2, 0.3, dt);
   const roll = spring(e, 1, clamp(-e.turn * 0.12 + e.accS * 0.02, -0.4, 0.4), 2.6, 0.5, dt), coilS = spring(e, 0, coil, 4, 0.6, dt), rearS = spring(e, 13, rear - cut * 0.35, 3.4, 0.55, dt);
+  const die = buckle(e);
   const breathe = Math.sin(e.time * 2.1 + e.seed * 6) * 0.008 * (1 - gallop);
-  const pitch = 0.07 + swing * 0.17 - rearS * 0.62 + coilS * 0.14 - fly * 0.12 + fx * 0.6 + stun * 0.2;
-  p.root(id.body, e.pos.x, e.pos.y + e.rise + SH.stand + breathe + Math.cos(e.phase * TAU * (gallop > 0.5 ? 1 : 2)) * mix(0.012, 0.055, gallop) - coilS * 0.24 + rearS * 0.13 - stun * 0.2, e.pos.z, e.yaw + fy, pitch, roll + fz + stun * Math.sin(e.time * 9) * 0.1);
+  const pitch = 0.07 + swing * 0.17 - rearS * 0.62 + coilS * 0.14 - fly * 0.12 + fx * 0.6 + stun * 0.2 + die.sag * 0.42 - die.tip * 0.3;
+  p.root(id.body, e.pos.x, e.pos.y + e.rise + SH.stand + breathe + Math.cos(e.phase * TAU * (gallop > 0.5 ? 1 : 2)) * mix(0.012, 0.055, gallop) - coilS * 0.24 + rearS * 0.13 - stun * 0.2 - die.sag * 0.34 - die.tip * 0.28, e.pos.z, e.yaw + fy, pitch, roll + fz + stun * Math.sin(e.time * 9) * 0.1 - die.tip * (die.x < 0 ? -1 : 1) * 1.15 + die.wobble * 0.2);
   // The spine is a loose coupling: chest and rump flex against each other through the stride.
   const flex = swing * 0.24 + coilS * 0.3;
   p.rot(id.chest, -flex * 0.6 + rearS * -0.2, clamp(e.lookYaw * 0.3 + e.turn * 0.05, -0.4, 0.4), 0);
@@ -73,7 +74,7 @@ export function shard(e, dt, env) {
   }
   // Loose shells chatter.
   const rattle = spring(e, 14, swing * 0.1 + fx * 0.3, 5, 0.2, dt);
-  p.rot(id.ribs, rattle, 0, 0); p.rot(id.bowl, -rattle * 0.8, 0, 0);
+  p.rot(id.lames, rattle, 0, 0); p.rot(id.haunch, -rattle * 0.8, 0, 0);
 }
 shard.homes = SHARD_HOMES;
 
@@ -87,14 +88,16 @@ export function lantern(e, dt, env) {
   const px = spring(e, 0, clamp(fwd * 0.09 + e.accF * 0.02, -0.4, 0.4), 1.1, 0.4, dt), pz = spring(e, 1, clamp(-side * 0.09 - e.accS * 0.02, -0.4, 0.4), 1.1, 0.4, dt);
   const fx = spring(e, 5, 0, 1.6, 0.25, dt), fz = spring(e, 6, 0, 1.6, 0.25, dt), stun = act.name === 'stagger' ? pulse(act.k, 0, 0.15, 0.75, 1) : 0;
   const bob = Math.sin(e.time * 1.5 + e.seed * 6) * 0.075 + Math.sin(e.time * 2.63 + e.seed * 3) * 0.028;
-  const lift = spring(e, 8, -stun * 0.9, 0.9, 0.5, dt);
+  const lift = spring(e, 8, e.perch - stun * 0.9, 0.9, 0.5, dt);
   p.root(id.core, e.pos.x, e.pos.y + e.rise + LA.hover + bob + lift, e.pos.z, e.yaw, px + fx, pz + fz);
-  // Rings free-wheel; holding a veil brakes them into one plane with an audible sort of finality.
-  const hold = spring(e, 11, e.veil || 0, 1.5, 0.55, dt), spin = (1 - clamp(hold)) * (1 + stun * 3);
-  e.ringA += dt * 1.05 * spin; e.ringB += dt * 1.5 * spin; e.ringC += dt * 0.8 * spin;
-  const lock = (a) => mix(a, Math.round(a / Math.PI) * Math.PI, clamp(hold));
-  p.rot(id.ringA, lock(e.ringA), 0, 0); p.rot(id.ringB, 0, HALF_TURN, lock(e.ringB)); p.rot(id.ringC, lock(e.ringC) + 0.5 * (1 - clamp(hold)), 0, 0);
-  p.rot(id.jar, 0, e.time * 0.12, 0); p.rot(id.cowl, spring(e, 9, fx * -0.6, 2.4, 0.2, dt), 0, spring(e, 10, fz * -0.6, 2.4, 0.2, dt));
+  // Hoops free-wheel against each other; holding a veil brakes them into line and draws them up behind the prow.
+  const hold = spring(e, 11, e.veil || 0, 1.5, 0.55, dt), spin = (1 - clamp(hold)) * (1 + stun * 3), held = clamp(hold);
+  e.ringA += dt * 0.9 * spin; e.ringB += dt * 1.5 * spin;
+  const lock = (a) => mix(a, Math.round(a / (Math.PI * 2)) * Math.PI * 2, held), loose = 0.16 * (1 - held);
+  p.rot(id.ringA, Math.sin(e.time * 0.8 + e.seed * 5) * loose - fwd * 0.04, Math.cos(e.time * 0.6 + e.seed * 3) * loose, lock(e.ringA)); p.shift(id.ringA, 0, 0, held * 0.08);
+  p.rot(id.ringB, 0, 0, -lock(e.ringA) - lock(e.ringB));
+  p.rot(id.emitter, clamp(-e.lookPitch - px - fx, -0.7, 0.7), clamp(e.lookYaw, -0.5, 0.5), 0);
+  p.rot(id.crest, spring(e, 9, fx * -0.6 - fwd * 0.03, 2.4, 0.2, dt), 0, spring(e, 10, fz * -0.6, 2.4, 0.2, dt));
   // Tail: each link chases the one above.
   let ax = -px, az = -pz;
   for (let i = 0; i < 5; i++) {
@@ -104,7 +107,6 @@ export function lantern(e, dt, env) {
     ax = x + e.accF * 0.012; az = z - e.accS * 0.012;
   }
 }
-const HALF_TURN = Math.PI / 2;
 lantern.homes = [];
 
 // ---- Crucible Saint -----------------------------------------------------------------------------------------------
@@ -117,11 +119,19 @@ export function saint(e, dt, env) {
   facing(e, 3.6, 0.8, 0.6);
   const speed = Math.hypot(e.vel.x, e.vel.z);
   saintGait.hz = clamp(speed / 1.9 + Math.abs(e.turn) * 0.35, 0.3, 0.85);
-  saintGait.choose = (i, x, z, T, out) => env.foothold(e, i, x, z, e.pos.x + e.vel.x * T, e.pos.z + e.vel.z * T, e.yaw + LEGS[i], SA.hipR, out);
+  const stance = (1 - saintGait.swing) / saintGait.hz;
+  saintGait.choose = (i, x, z, T, out) => env.footing.choose(e, i, x, z, e.pos.x + e.vel.x * T, e.pos.z + e.vel.z * T, e.vel.x * stance, e.vel.z * stance, e.yaw + LEGS[i], SA, out);
   if (!e.holds) {
     // First pose: stand it on footholds rather than on the plan.
-    e.holds = LEGS.map(() => ({ x: 0, y: 0, z: 0, dx: 0, dz: 0, over: 0 }));
+    e.holds = LEGS.map(() => ({ x: 0, y: 0, z: 0, atX: 0, atZ: 0, dx: 0, dz: 0, over: 0, again: false, rest: 0 }));
     e.holds.forEach((h, i) => { const o = i * FOOT, x = e.feet[o], z = e.feet[o + 2]; saintGait.choose(i, x, z, 0, h); e.feet[o] = h.x; e.feet[o + 1] = h.y; e.feet[o + 2] = h.z; h.dx = h.x -= x; h.dz = h.z -= z; });
+  } else if (act.name !== 'stamp') {
+    // One planted leg a frame: if turning has dragged its shin into something, it steps again.
+    e.checked = ((e.checked || 0) + 1) % 6;
+    const h = e.holds[e.checked], o = e.checked * FOOT, w = p.wp, n = id[`limb${e.checked}`] * 3, F = e.feet;
+    let up = 0;
+    for (let i = 0; i < 6; i++) if (F[i * FOOT + 6] >= 0) up++;
+    if (up < 2 && F[o + 6] < 0 && e.time > h.rest && env.footing.blocked(w[n], w[n + 1], w[n + 2], F[o], F[o + 1], F[o + 2])) { h.again = true; h.rest = e.time + 1; }
   }
   gait(e, dt, saintGait, env.ground, env.step);
   // Pour: lift, tilt, hold the stream, settle. Stamp: front pair up, long hang, down together. Lob: scoop and fling.

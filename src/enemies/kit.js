@@ -1,8 +1,8 @@
 /**
- * Sculpting kit for the Kilnborn: thick thrown-pottery shells, turned metal, cast struts and cables.
+ * Sculpting kit for the Kilnborn: broken slabs of fired armour, turned metal, cast struts and cables.
  * Every primitive is written in the local space of the bone it belongs to, so a bone's world matrix is all the
  * vertex shader needs. Vertex data:
- *   aPaint  x edge wear, y ambient occlusion, z per-part seed, w inside face (raw clay lit by the core)
+ *   aPaint  x edge wear, y ambient occlusion, z per-part seed, w inside face (1), or up to 0.5 how hard escaping heat has scorched it
  *   aBone   bone index
  *   aMark   coordinates inside a maker's mark (0..1), or -9 where there is none
  */
@@ -17,19 +17,6 @@ export const mix = (a, b, t) => a + (b - a) * t;
 export const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
 const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
-/** One-dimensional value noise in -1..1. */
-export const noise1 = (x, seed = 0) => {
-  const i = Math.floor(x), f = x - i, t = f * f * (3 - 2 * f);
-  return mix(hash(i + seed * 57.3), hash(i + 1 + seed * 57.3), t) * 2 - 1;
-};
-const hash3 = (x, y, z) => { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); };
-export const noise3 = (x, y, z) => {
-  const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z);
-  const s = (t) => t * t * (3 - 2 * t), u = s(x - i), v = s(y - j), w = s(z - k);
-  const c = (a, b, d) => hash3(i + a, j + b, k + d);
-  return mix(mix(mix(c(0, 0, 0), c(1, 0, 0), u), mix(c(0, 1, 0), c(1, 1, 0), u), v),
-    mix(mix(c(0, 0, 1), c(1, 0, 1), u), mix(c(0, 1, 1), c(1, 1, 1), u), v), w) * 2 - 1;
-};
 /** Straight-segmented jagged line in -1..1: how fired clay breaks. */
 const jag1 = (x, seed) => {
   const i = Math.floor(x), f = x - i;
@@ -52,8 +39,9 @@ export function curve(pts) {
 }
 
 export class Sculpt {
-  constructor(detail = 1) {
-    this.detail = detail;
+  /** detail scales every segment count; fine keeps bevels, bolts and edge lines whatever the count. */
+  constructor(detail, fine) {
+    this.detail = detail; this.fine = fine;
     this.pos = []; this.nor = []; this.uv = []; this.paint = []; this.bone = []; this.mark = [];
     this.idx = MATS.map(() => []);
     this.m = new THREE.Matrix4();
@@ -120,6 +108,8 @@ export class Sculpt {
    *   lip: 1 rolled rim, 0 raw break; mark: { u, v, size } stamps a maker's mark of that size in metres
    *   focus: [u, half width, v, half height, loops] adds grid lines around an opening so its outline is smooth;
    *          a half width of 0 leaves u alone
+   *   gu, gv: explicit grid lines in 0..1 instead of an even spread
+   *   raw(u, v): 0..1, how far the nearest edge is broken clay rather than glazed rim
    */
   shell(surf, o = {}) {
     const { u0 = 0, u1 = 1, v0 = 0, v1 = 1, closed = false, t = 0.02, disp, cut, lip = 1, mark, wear = 1, flip = false } = o;
@@ -127,7 +117,7 @@ export class Sculpt {
     const spread = (count, ends, at, half, loops) => {
       // One extra loop just inside each free edge keeps rim wear narrow however coarse the grid is.
       const a = Array.from({ length: count + 1 }, (_, i) => i / count);
-      if (ends > 0 && ends < 0.7 / count && this.detail > 0.4) { a.splice(1, 0, ends); a.splice(a.length - 1, 0, 1 - ends); }
+      if (ends > 0 && ends < 0.7 / count && this.fine) { a.splice(1, 0, ends); a.splice(a.length - 1, 0, 1 - ends); }
       if (loops && half && this.detail > 0.3) {
         const m = this.segs(loops, 4), lo = at - half, hi = at + half, rest = a.filter((x) => x === 0 || x === 1 || x < lo - 0.2 * half || x > hi + 0.2 * half);
         for (let i = 0; i <= m; i++) rest.push(lo + ((hi - lo) * i) / m);
@@ -137,9 +127,9 @@ export class Sculpt {
     };
     const mid = typeof v0 === 'function' ? v0(u0) : v0, top = typeof v1 === 'function' ? v1(u0) : v1, uc = (u0 + u1) / 2, vc = (mid + top) / 2;
     const span = (a, b) => { let l = 0; for (let i = 0; i < 6; i++) { const p = V(...surf(a(i / 6), b(i / 6), [0, 0, 0])); l += p.distanceTo(V(...surf(a((i + 1) / 6), b((i + 1) / 6), [0, 0, 0]))); } return l || 1; };
-    const pu = spread(this.segs(o.nu || 24, closed ? 8 : 3), closed ? 0 : 0.007 / span((t2) => mix(u0, u1, t2), () => vc),
+    const pu = o.gu || spread(this.segs(o.nu || 24, closed ? 8 : 3), closed ? 0 : 0.007 / span((t2) => mix(u0, u1, t2), () => vc),
       ...(F ? [(F[0] - u0) / (u1 - u0), F[1] / (u1 - u0), F[4]] : []));
-    const pv = spread(this.segs(o.nv || 12, 3), 0.007 / span(() => uc, (t2) => mix(mid, top, t2)),
+    const pv = o.gv || spread(this.segs(o.nv || 12, 3), 0.007 / span(() => uc, (t2) => mix(mid, top, t2)),
       ...(F ? [(F[2] - mid) / (top - mid), F[3] / (top - mid), F[4]] : []));
     const nu = pu.length - 1, nv = pv.length - 1, W = nu + 1;
     const n = W * (nv + 1), us = new Float32Array(n), vs = new Float32Array(n), keep = new Uint8Array(n).fill(1);
@@ -212,7 +202,7 @@ export class Sculpt {
     const border = [...out.keys()], thick = (k) => (typeof t === 'function' ? t(us[k], vs[k]) : t);
     const E = new Float32Array(n), inside = new Float32Array(n);
     // Snapped edges are raw clay; thrown and cut ones keep their glaze and only wear thin.
-    const rawAt = (k) => (lip < 0.5 || (typeof v0 === 'function' && k < W) || (typeof v1 === 'function' && k >= n - W) ? 1 : 0.42);
+    const rawAt = (k) => (o.raw ? 0.14 + 0.86 * o.raw(us[k], vs[k]) : lip < 0.5 || (typeof v0 === 'function' && k < W) || (typeof v1 === 'function' && k >= n - W) ? 1 : 0.42);
     // Border points are hashed into cells the size of the wear band, so each vertex looks only at its neighbours.
     const reach = 0.0075, cell = 0.04, bins = new Map(), key = (x, y, z) => (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
     const bin = (p) => [Math.floor(p.x / cell), Math.floor(p.y / cell), Math.floor(p.z / cell)];
@@ -280,7 +270,7 @@ export class Sculpt {
         RP.push(V().copy(c).addScaledVector(N[k], Math.cos(a) * h).addScaledVector(out.get(k), Math.sin(a) * h * bulge));
         RN.push(nn);
         RU.push(UV[k * 2] + UV[k * 2 + 1], (r / (rows - 1)) * h * 3);
-        RE.push(wear * (raw ? 1 : 0.42)); RI.push(0);
+        RE.push(wear * rawAt(k)); RI.push(0);
       }
     }
     for (const [a, b] of edges.values()) {
@@ -319,16 +309,67 @@ export class Sculpt {
     return N;
   }
 
-  /** Thrown vessel wall: profile is a list of [radius, y]; u runs around, 0 = +Z. */
-  pot(profile, o = {}) {
-    const f = curve(profile), tmp = [], ox = o.oval || 1;
-    return this.shell((u, v, out) => {
-      f(v, tmp);
-      const a = u * TAU;
-      out[0] = Math.sin(a) * tmp[0] * ox; out[1] = tmp[1]; out[2] = Math.cos(a) * tmp[0];
-      if (o.warp) o.warp(out, u, v);
+  /**
+   * A slab of fired armour, folded along straight creases and broken at its edges.
+   * rows: control points [x, y, z], bottom row first, each row left to right as seen from outside.
+   *   soft   0 keeps the panels flat, 1 rounds them into one sweep
+   *   crown  how far the face swells, as a share of its shorter side
+   *   chip   metres that small breaks bite into every edge
+   *   snap   { l, r, b, t }: metres that a large break reaches into that side
+   *   pitch  size of a grid cell in metres before detail is applied
+   */
+  slab(rows, o = {}) {
+    const { soft = 0.9, crown = 0.05, chip = 0.006, snap = {}, pitch = 0.018, t = 0.016, seed = this.seed * 1.37, wear = 1 } = o;
+    const R = rows.length - 1, C = rows[0].length - 1, fine = this.fine;
+    const lines = rows.map((r) => curve(r)), column = curve(rows.map((r) => r.flat())), tmp = [], flat = [];
+    const place = (u, v, out) => {
+      u = clamp(u); v = clamp(v);
+      const y = v * R, j = Math.min(Math.floor(y), R - 1), b = y - j, x = u * C, i = Math.min(Math.floor(x), C - 1), a = x - i;
+      for (let k = 0; k < 3; k++) flat[k] = mix(mix(rows[j][i][k], rows[j][i + 1][k], a), mix(rows[j + 1][i][k], rows[j + 1][i + 1][k], a), b);
+      if (soft) {
+        column(v, tmp);
+        const l = Math.max(i - 1, 0) * 3, m = i * 3, n = (i + 1) * 3, q = Math.min(i + 2, C) * 3, a2 = a * a, a3 = a2 * a;
+        for (let k = 0; k < 3; k++) {
+          const m0 = (tmp[n + k] - tmp[l + k]) / 2, m1 = (tmp[q + k] - tmp[m + k]) / 2;
+          flat[k] = mix(flat[k], (2 * a3 - 3 * a2 + 1) * tmp[m + k] + (a3 - 2 * a2 + a) * m0 + (3 * a2 - 2 * a3) * tmp[n + k] + (a3 - a2) * m1, soft);
+        }
+      }
+      out[0] = flat[0]; out[1] = flat[1]; out[2] = flat[2];
       return out;
-    }, { closed: (o.u1 ?? 1) - (o.u0 ?? 0) > 0.999, ...o, disp: o.disp || throwing(o.rings ?? 9, o.amp ?? 0.0022, this.seed) });
+    };
+    const p = [0, 0, 0], q = [0, 0, 0];
+    const length = (along) => { let l = 0; for (let i = 0; i < 8; i++) { along(i / 8, p); along((i + 1) / 8, q); l += Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); } return l; };
+    const w = length((k, out) => place(k, 0.5, out)), h = length((k, out) => place(0.5, k, out));
+    // Breaks are straight runs between random points, so edges look struck, not wavy. Only the outer third moves.
+    const nick = (side, len) => (k) => Math.max(0, fracture(k * (len / 0.045), seed + side * 3.1) + 0.25);
+    const gash = (side, len) => (k) => (snap['lrbt'[side]] ? Math.max(0, fracture(k * (len / 0.16) + side, seed + side * 5.3) * 0.7 + 0.45) : 0);
+    const bite = (side, len, across) => (k) => (chip * nick(side, len)(k) + (snap['lrbt'[side]] || 0) * gash(side, len)(k)) / across;
+    const [bl, br, bb, bt] = [bite(0, h, w), bite(1, h, w), bite(2, w, h), bite(3, w, h)];
+    const pull = (k, lo, hi) => k + Math.min(lo, 0.3) * Math.max(0, 1 - k / 0.34) - Math.min(hi, 0.3) * Math.max(0, (k - 0.66) / 0.34);
+    const surf = (u, v, out) => place(pull(u, bl(v), br(v)), pull(v, bb(u), bt(u)), out);
+    // An extra line just inside each edge keeps wear narrow however coarse the rest is.
+    const grid = (panels, len) => {
+      const a = [0], e = Math.min(0.006 / len, 0.2 / panels), n = Math.max(fine ? 2 : 1, Math.round((len / panels / pitch) * this.detail));
+      for (let i = 0; i < panels; i++) {
+        const lo = i / panels, hi = (i + 1) / panels;
+        if (fine && i === 0) a.push(e);
+        for (let k = 1; k < n; k++) a.push(mix(lo, hi, k / n));
+        if (fine && i === panels - 1) a.push(1 - e);
+        a.push(hi);
+      }
+      return a.sort((x, y) => x - y).filter((x, i) => !i || x - a[i - 1] > 1e-4);
+    };
+    // Clay shows only where a piece really came away; every other edge is a thin glazed lip.
+    const torn = [h, h, w, w].map((len, i) => (q) => Math.max(smooth(0.3, 0.55, gash(i, len)(q)), 0.8 * smooth(0.75, 1, nick(i, len)(q))));
+    const raw = (u, v) => {
+      let s = 0, sum = 0;
+      [u * w, (1 - u) * w, v * h, (1 - v) * h].forEach((d, i) => { const near = 1 / (d + 0.004) ** 2; s += near * torn[i](i < 2 ? v : u); sum += near; });
+      return s / sum;
+    };
+    const thick = (u, v) => mix(t * mix(0.4, 1.2, raw(u, v)), t, smooth(0, 0.03, Math.min(u * w, (1 - u) * w, v * h, (1 - v) * h)));
+    const swell = crown * Math.min(w, h);
+    return this.shell(surf, { ...o, t: thick, wear, u0: 0, u1: 1, v0: 0, v1: 1, gu: grid(C, w), gv: grid(R, h), raw,
+      disp: (u, v) => swell * (1 - (2 * u - 1) ** 2) * (1 - (2 * v - 1) ** 2) });
   }
 
   /** Turned metal. Hard corners in the profile are bevelled so edges catch light. Points are [radius, y]. */
@@ -342,7 +383,7 @@ export class Sculpt {
       if (!b) { rows.push({ p, n: perp(dir(a, p)), e: 0 }); continue; }
       const d0 = dir(a, p), d1 = dir(p, b);
       const room = Math.min(a.distanceTo(p), p.distanceTo(b));
-      if (d0.dot(d1) > 0.88 || this.detail < 0.45 || room < bevel * 1.6) {
+      if (d0.dot(d1) > 0.88 || !this.fine || room < bevel * 1.6) {
         const nn = perp(d0).add(perp(d1)).normalize();
         rows.push({ p, n: nn, e: 0 });
         continue;
@@ -382,7 +423,7 @@ export class Sculpt {
 
   /** Hex-headed bolt standing on y = 0. */
   bolt(r = 0.012, h = r * 0.9) {
-    if (this.detail < 0.45) return this;
+    if (!this.fine) return this;
     const keep = this.detail; this.detail = 1;
     this.lathe([[r * 1.45, 0], [r * 1.45, h * 0.25], [r, h * 0.25], [r, h], [0, h * 1.08]], { segs: 6, bevel: r, wear: 0.8 });
     this.detail = keep;
@@ -439,17 +480,6 @@ export class Sculpt {
     return this.loft(s, { segs: o.sides || 8, steps: o.steps || 4, up: o.up || up, cap: o.cap ?? true, ...o });
   }
 
-  /** Stack of ribbed ceramic insulators along +Y, the Kilnborn's signature joint. */
-  insulators(n, r, pitch, o = {}) {
-    const core = r * (o.core || 0.55), p = [[0, 0], [core, 0]];
-    for (let i = 0; i < n; i++) {
-      const y = i * pitch, k = r * (1 - (o.taper || 0) * (i / n));
-      p.push([core, y + pitch * 0.1], [k * 0.9, y + pitch * 0.3], [k, y + pitch * 0.42], [k * 0.97, y + pitch * 0.58], [core * 1.12, y + pitch * 0.78]);
-    }
-    p.push([core, n * pitch], [0, n * pitch]);
-    return this.lathe(p, { segs: o.segs || 18, bevel: pitch * 0.06, wear: 0.35 });
-  }
-
   /** Hydraulic cylinder body from the origin along +Y. */
   cylinder(r, len, o = {}) {
     this.lathe([[0, 0], [r * 0.8, 0], [r * 0.8, len * 0.04], [r, len * 0.04], [r, len * 0.16], [r * 0.86, len * 0.18], [r * 0.86, len * 0.82],
@@ -476,14 +506,10 @@ export class Sculpt {
   }
 }
 
-/** Finger ridges and slight unevenness left by throwing on a wheel. */
-export function throwing(rings, amp, seed = 1) {
-  return (u, v, p) => Math.sin(v * rings * TAU + noise1(u * 3, seed) * 0.7) * amp * (0.6 + 0.4 * noise1(v * 5, seed + 3))
-    + noise3(p.x * 5 + seed, p.y * 5, p.z * 5) * amp * 1.8;
-}
+const SOLID = 1, HOT = 2;
 
 /**
- * Ambient occlusion from a voxel copy of the posed figure. bones: Matrix4[] for the rest pose.
+ * Ambient occlusion and scorching from a voxel copy of the posed figure. bones: Matrix4[] for the rest pose.
  * Cheap enough to run at load, and it is what seats the shells on the armature.
  */
 export function bakeAO(g, bones, res = 72) {
@@ -497,19 +523,31 @@ export function bakeAO(g, bones, res = 72) {
   const size = box.getSize(V()), cell = Math.max(size.x, size.y, size.z) / res;
   const nx = Math.ceil(size.x / cell) + 2, ny = Math.ceil(size.y / cell) + 2, nz = Math.ceil(size.z / cell) + 2;
   const grid = new Uint8Array(nx * ny * nz);
-  const put = (x, y, z) => {
-    grid[(Math.floor((x - box.min.x) / cell) + 1) + nx * ((Math.floor((y - box.min.y) / cell) + 1) + ny * (Math.floor((z - box.min.z) / cell) + 1))] = 1;
-  };
-  const index = g.index.array;
+  const at = (x, y, z) => (Math.floor((x - box.min.x) / cell) + 1) + nx * ((Math.floor((y - box.min.y) / cell) + 1) + ny * (Math.floor((z - box.min.z) / cell) + 1));
+  const put = (x, y, z, what) => { const c = at(x, y, z); if (grid[c] !== SOLID) grid[c] = what; };
+  const index = g.index.array, slag = g.groups.find((q) => q.materialIndex === MATS.indexOf('molten'));
   for (let i = 0; i < index.length; i += 3) {
+    const what = slag && i >= slag.start && i < slag.start + slag.count ? HOT : SOLID;
     const a = index[i] * 3, b = index[i + 1] * 3, c = index[i + 2] * 3;
     const e = Math.max(Math.abs(W[a] - W[b]) + Math.abs(W[a + 1] - W[b + 1]) + Math.abs(W[a + 2] - W[b + 2]),
       Math.abs(W[a] - W[c]) + Math.abs(W[a + 1] - W[c + 1]) + Math.abs(W[a + 2] - W[c + 2]));
     const s = Math.min(12, Math.ceil(e / cell) + 1);
     for (let p = 0; p <= s; p++) for (let q = 0; q <= s - p; q++) {
       const x = p / s, y = q / s, z = 1 - x - y;
-      put(W[a] * z + W[b] * x + W[c] * y, W[a + 1] * z + W[b + 1] * x + W[c + 1] * y, W[a + 2] * z + W[b + 2] * x + W[c + 2] * y);
+      put(W[a] * z + W[b] * x + W[c] * y, W[a + 1] * z + W[b + 1] * x + W[c + 1] * y, W[a + 2] * z + W[b + 2] * x + W[c + 2] * y, what);
     }
+  }
+  // Heat leaves the core through whatever gaps the armour has, rising more readily than it sinks.
+  const heat = new Float32Array(grid.length), ways = [[1, 0.84], [-1, 0.84], [nx, 0.92], [-nx, 0.68], [nx * ny, 0.84], [-nx * ny, 0.84]];
+  let front = [];
+  for (let c = 0; c < grid.length; c++) if (grid[c] === HOT) { heat[c] = 1; front.push(c); }
+  while (front.length) {
+    const next = [];
+    for (const c of front) for (const [step, keep] of ways) {
+      const o = c + step, t = heat[c] * keep;
+      if (t > 0.1 && grid[o] === 0 && t > heat[o] + 0.03) { heat[o] = t; next.push(o); }
+    }
+    front = next;
   }
   const dirs = [], count = 20;
   for (let i = 0; i < count; i++) {
@@ -534,5 +572,10 @@ export function bakeAO(g, bones, res = 72) {
       }
     }
     paint.setY(i, 1 - 0.92 * (hit / (sum || 1)));
+    if (paint.getW(i) >= 0.5) continue;
+    // The nearest cells may belong to the plate itself, so look a little further out as well.
+    let lick = 0;
+    for (const r of [1.2, 2, 2.8]) lick = Math.max(lick, heat[at(W[i * 3] + nxv * cell * r, W[i * 3 + 1] + nyv * cell * r, W[i * 3 + 2] + nzv * cell * r)] || 0);
+    paint.setW(i, 0.5 * lick);
   }
 }

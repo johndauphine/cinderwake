@@ -10,7 +10,7 @@
  *            harm   weapons look for this and then leave part multipliers to damage(); do not rename or remove it
  *
  * An enemy: { type, pos (feet), vel, yaw, hp, maxHp, dead, staggered, radius, height, guard (its Lantern) }.
- * `list` holds only the living. Wrecks cool, burn away and return to the pool by themselves.
+ * `list` holds only the living. Wrecks cool, sink and return to the pool by themselves.
  * hit.part: head chest core0..2 body back belly vent hips armL/R legL/R leg0..5 rump crucible tail.
  * Weapon 'splitter' or 'melee' on a staggered enemy is an execution.
  *
@@ -25,6 +25,7 @@ import { createHarm } from './harm.js';
 import { createBrain } from './brain.js';
 import { createSlag } from './slag.js';
 import { loadCapture, bake } from './motion/clips.js';
+import { loadReactions } from './motion/reactions.js';
 import { FOOT } from './motion/common.js';
 import { createFooting } from './footing.js';
 
@@ -44,7 +45,9 @@ export async function create(ctx) {
     clips.bellows = bake(src, SPECIES.bellows.DIM);
   } catch (e) { console.warn('enemies: no captured motion, using the procedural gait:', e.message); }
 
-  const env = { clips, ground, step: footfall, foothold: createFooting(ctx, ground) };
+  try { await loadReactions(); } catch (e) { console.warn('enemies: no recorded reactions, using springs alone:', e.message); }
+
+  const env = { clips, ground, step: footfall, footing: createFooting(ctx, ground) };
   const { crowds, ms } = await fire(ctx, surfaces, SPECIES, env);
   const list = [], wrecks = [], pools = Object.fromEntries(Object.keys(SPECIES).map((k) => [k, []]));
   const slag = createSlag(ctx, ground);
@@ -89,6 +92,7 @@ export async function create(ctx) {
     }
     const o = STEPS[e.type];
     if (e.type === 'bellows') e.springs[17] -= 1.4;
+    else if (e.type === 'potter') e.springs[17] -= 2 + 5 * e.pace;
     if (far > o.reach * o.reach || now - e.stepAt < o.pair) return;
     e.stepAt = now;
     if (e.type === 'bellows') { S.render.addShake?.(0.05 / (1 + far * 0.02), 0.16); S.vfx.footstep?.(_foot, { strength: 1.7 }); }
@@ -106,6 +110,8 @@ export async function create(ctx) {
     const e = pools[type].pop() || new Being(type, spec);
     e.slot = slot; e.puppet = !!o.puppet;
     e.goal ||= new THREE.Vector3(); e.lastSeen ||= new THREE.Vector3(); e.jump ||= new THREE.Vector3();
+    // Away from an entrance nobody has cleared the ground, so find some. The Saint is wider than any door and always needs it.
+    if (!e.puppet && (type === 'saint' || !(o.spawn || o).kind)) pos = brain.berth(pos, type === 'saint' ? 2.2 : spec.radius);
     const p = S.player?.pos, yaw = o.yaw ?? (p ? Math.atan2(p.x - pos.x, p.z - pos.z) : 0);
     e.reset(pos, yaw, o, rng, ground);
     e.pounce = 0; e.freeAt = 0; e.charge = 0; e.friend = null; e.veilFx = null; e.gout = null; e.pourFx = null; e.pickT = 0; e.coverT = 0; e.landed = false; e.stepAt = -1;
@@ -162,6 +168,7 @@ export async function create(ctx) {
       if (far && (ctx.time.frame + e.slot) & 1) continue;
       e.animate(e.lag, env); e.lag = 0;
     }
+    for (const e of wrecks) if (e.act.name === 'buckle' && !e.doll && e.act.k < 1) e.animate(dt, env);
     stats.think = t1 - t0; stats.pose = performance.now() - t1;
   }
 
@@ -187,9 +194,9 @@ export async function create(ctx) {
 
   /** The Saint is too big to ragdoll: its legs give way in turn, the bell cracks, and the core bursts last. */
   function collapse(e, dt) {
-    const k = e.act.name === 'fall' ? e.act.k : 1, was = e.collapse;
+    const k = e.act.k, was = e.collapse;
     e.collapse = k;
-    if (e.act.name === 'fall' || was < 1) {
+    if (was < 1) {
       e.vel.set(0, 0, 0);
       const drop = Math.min(1, Math.max(0, (k - 0.12) / 0.3));
       e.rise = -1.62 * drop * drop - 0.12 * Math.max(0, Math.sin((k - 0.42) * 22)) * Math.exp(-(k - 0.42) * 9) * (k > 0.42 ? 1 : 0);

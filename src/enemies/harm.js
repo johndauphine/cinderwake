@@ -1,13 +1,15 @@
 /** Taking damage: armour plates, weak points, flinches, staggers, executions, and what is left afterwards. */
 import * as THREE from 'three';
 import { kick } from './motion/common.js';
+import { react } from './motion/reactions.js';
 import { RAGDOLL, Drum } from './wrecks.js';
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion();
-const UP = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0), HUMAN = { potter: 1, bellows: 0.75 }; // playback rate of recorded reactions
 const LOOSE = 1, GONE = 2;          // plate states; 0 is attached
-const LINGER = 5, FADE = 1.7;       // seconds a wreck lies there, then how long it takes to burn away
-const GLAZE = /^(dish|jar|bowl|core[FLR]|greave[LR]|hoop\d|capL|padL|sleeveR)$/;
+const LINGER = 5.2, SINK = 2.2;     // seconds a wreck lies there cooling, then how long it takes to go under
+const BURIED = { shard: 0.7, potter: 0.8, bellows: 1.7, lantern: 0.9, saint: 3.6 }; // metres
+const GLAZE = /^(pauldron|tassetR|husk|core[FLR]|haunch|capL|cuisseL|greave[LR]|sleeveR)$/;
 
 /** Damage multiplier with the shell on, and once the core is bare. */
 const SHELL = { head: 1.5, vent: 2.4, belly: 0.5, back: 0.8, body: 1, tail: 0.6, crucible: 0.25 };
@@ -37,9 +39,9 @@ export function createHarm(ctx, api, ground) {
     const at = e.pose.point(p.i, box.center.x, box.center.y, box.center.z);
     _a.set(at[0], at[1], at[2]);
     const biggest = Math.max(box.half.x, box.half.y, box.half.z);
-    S.vfx.shatter?.({ pos: _a, dir, count: Math.round(7 + 9 * k), scale: 0.6 + biggest * 1.1, power, color: GLAZE.test(p.name) ? 'celadon' : 'white', heat: 0.8 });
+    S.vfx.shatter?.({ pos: _a, dir, count: Math.round(6 + 7 * k), scale: 0.9 + biggest * 2.2, power, color: GLAZE.test(p.name) ? 'celadon' : 'white', heat: 0.8 });
     e.pose.damage[p.i] = 0.8;
-    if (!live(S.physics) || !S.physics.addBody || rng() < 0.3) { p.state = GONE; return; }
+    if (!live(S.physics) || !S.physics.addBody || (!e.dead && rng() < 0.3)) { p.state = GONE; return; }
     p.node ||= new THREE.Object3D();
     p.state = LOOSE;
     _q.fromArray(e.pose.wq, p.i * 4);
@@ -59,14 +61,21 @@ export function createHarm(ctx, api, ground) {
     if (e.dead) return;
     e.begin('stagger', dur); e.staggered = true; e.poise = e.spec.poise;
     e.flare = 0.6; e.crouchW = 0; e.aimW = 0;
+    // The first steps of a collapse, held while it fights for balance, then recovered from.
+    if (HUMAN[e.type]) { react(e, 'death', e.push, e.type === 'bellows' ? 0.7 : 0.9, 0.62 / Math.max(0.9, dur * 0.72) * HUMAN[e.type], dur * 0.72); }
     api.release(e);
   }
 
   /** Shove the springs away from the blow, in the body's own frame. */
-  function flinch(e, dir, dmg, at) {
+  function flinch(e, dir, dmg, at, part) {
     const f = Math.min(1.6, dmg / (e.spec.poise * 0.9)), c = Math.cos(e.yaw), s = Math.sin(e.yaw);
-    const lx = dir.x * c - dir.z * s, lz = dir.x * s + dir.z * c, high = at ? THREE.MathUtils.clamp((at.y - e.pos.y) / e.spec.height, 0.2, 1) : 0.6;
-    kick(e, 5, lz * f * 5.5 * high); kick(e, 6, -lx * f * 5.5 * high);
+    const l = Math.hypot(dir.x, dir.z) || 1, lx = dir.x * c - dir.z * s, lz = dir.x * s + dir.z * c, high = at ? THREE.MathUtils.clamp((at.y - e.pos.y) / e.spec.height, 0.2, 1) : 0.6;
+    e.push.x = lx / l; e.push.z = lz / l;
+    // Recorded flinches for the two that have a body like ours; springs add the shove, and do all of it for the rest.
+    const r = e.react, human = HUMAN[e.type], fresh = human && !e.busy('stagger') && (!r.clip || r.t > 0.16);
+    if (fresh) react(e, part === 'head' ? 'head' : 'chest', e.push, Math.min(1.25, 0.35 + f), human, 0.22 / human);
+    const k = human ? 3.4 : 5.5;
+    kick(e, 5, lz * f * k * high); kick(e, 6, -lx * f * k * high);
     if (at) { const ox = at.x - e.pos.x, oz = at.z - e.pos.z; kick(e, 7, (oz * dir.x - ox * dir.z) * f * 11); }
     kick(e, 8, -f * 1.6);
   }
@@ -117,7 +126,7 @@ export function createHarm(ctx, api, ground) {
         else e.poise -= e.spec.poise * 0.35;
       }
     }
-    flinch(e, dir, dmg, point);
+    flinch(e, dir, dmg, point, part);
     events.emit('hit', { enemy: e, ...hit, damage: dmg, part, point, dir, weak, surface: weak && bare ? 'core' : 'ceramic' });
     if (e.hp <= 0) { die(e, { ...hit, part, point, dir, weak, execution }); return dmg; }
     if (e.type !== 'saint' || part.startsWith('core')) e.poise -= dmg;
@@ -134,7 +143,7 @@ export function createHarm(ctx, api, ground) {
       S.physics.unregisterHitVolumes?.(e);
       if (e.capsule) S.physics.removeCapsule?.(e.capsule);
     }
-    // Some shells burst with the core, the rest are carried down on the body and shaken off when it lands.
+    // Some shells burst with the core, the rest are carried down on the body and shaken off as large pieces when it lands.
     for (const p of e.plates) {
       if (p.state) continue;
       e.pose.damage[p.i] = Math.max(e.pose.damage[p.i], 0.55);
@@ -144,31 +153,47 @@ export function createHarm(ctx, api, ground) {
     if (hit.execution || e.type === 'bellows' || e.type === 'lantern' || hit.weak) S.vfx.coreBurst?.(_a, { scale: 0.7 * k });
     else S.vfx.ember?.({ pos: _a, count: 12, speed: 2, spread: 0.4 });
 
+    const c = Math.cos(e.yaw), s = Math.sin(e.yaw), l = Math.hypot(hit.dir.x, hit.dir.z) || 1;
+    e.push.x = (hit.dir.x * c - hit.dir.z * s) / l; e.push.z = (hit.dir.x * s + hit.dir.z * c) / l;
+    e.landed = false; e.still = false;
     if (e.type === 'saint') e.begin('fall', 4.2);
-    else if (live(S.physics) && e.type === 'lantern') {
-      e.doll = new Drum(e, S.physics, ground, new THREE.Vector3(e.vel.x + hit.dir.x * 2.4, 1.4, e.vel.z + hit.dir.z * 2.4), new THREE.Vector3(rng.range(-3, 3), rng.range(-2, 2), rng.range(-3, 3)));
-      e.landed = false;
-    } else if (live(S.physics) && S.physics.ragdoll) {
-      const bones = e.skeleton();
+    else if (e.type !== 'lantern') {
+      // Legs fold first and the ragdoll takes over on the way down; a hard enough blow skips that.
       _b.copy(hit.dir).setY(hit.dir.y + 0.25).multiplyScalar(push * (e.type === 'bellows' ? 1.6 : 0.8));
-      const top = new THREE.Vector3(e.vel.x, -e.fall, e.vel.z);
-      e.doll = S.physics.ragdoll({ bones, owner: e, surface: 'ceramic', mass: e.spec.mass, velocity: top, ragdollDef: RAGDOLL[e.type] }, { impulse: _b.clone(), point: hit.point, radius: 0.6 * k + 0.2, velocity: top });
-      e.still = false; e.landed = false;
+      e.last = { impulse: _b.clone(), point: hit.point.clone(), radius: 0.6 * k + 0.2 };
+      const thrown = hit.execution || (hit.damage || 0) > 160 || e.rise > 0.3;
+      const human = HUMAN[e.type], taped = human && react(e, 'death', e.push, 1, human * 1.15, Infinity);
+      e.begin('buckle', taped ? 1.5 / (human * 1.15) : 1.35 * rng.range(0.85, 1.15));
+      e.give = thrown ? 0 : taped ? rng.range(0.5, 0.62) : rng.range(0.3, 0.5);
+      if (thrown) drop(e);
+    } else if (live(S.physics)) {
+      e.doll = new Drum(e, S.physics, ground, new THREE.Vector3(e.vel.x + hit.dir.x * 2.4, 1.4, e.vel.z + hit.dir.z * 2.4), new THREE.Vector3(rng.range(-3, 3), rng.range(-2, 2), rng.range(-3, 3)));
     }
     events.emit('kill', { ...hit, enemy: e, type: e.type, pos: e.pos, weapon: hit.weapon, source: hit.source });
   }
 
+  /** Hands a falling body to the ragdoll. The blow it died of is mostly spent once the legs have given way. */
+  function drop(e) {
+    if (e.doll || !live(S.physics) || !S.physics.ragdoll) return;
+    const k = e.act.k, spent = k > 0.02 ? 0.35 : 1, velocity = new THREE.Vector3(e.vel.x, -e.fall - k * 2.4, e.vel.z);
+    const bones = e.skeleton();
+    e.doll = S.physics.ragdoll({ bones, owner: e, surface: 'ceramic', mass: e.spec.mass, velocity, ragdollDef: RAGDOLL[e.type] }, { ...e.last, impulse: e.last.impulse.multiplyScalar(spent), velocity });
+  }
+
   /** Deepline bolts carry light machines back and leave them hanging. */
   function pin(e, o) {
-    if (!e?.dead || !e.doll || e.type === 'bellows' || e.type === 'saint') return;
+    if (!e?.dead || e.type === 'bellows' || e.type === 'saint') return;
+    if (e.type !== 'lantern') drop(e);
+    if (!e.doll) return;
     const i = e.doll.ids?.indexOf('chest') ?? -1;
     if (i < 0) return;
     const at = e.doll.at(i, new THREE.Vector3());
     e.pinned = { i, from: at, to: o.point.clone().addScaledVector(o.normal, 0.2), time: Math.max(0.05, o.time || 0.1), t: 0 };
   }
 
-  /** Wrecks: ragdoll read-back, plates shaken loose on landing, cooling, burning away. Returns true when finished. */
+  /** Wrecks: legs give way, the ragdoll takes over, plates shake loose, the core cools, and the ground takes it. True when finished. */
   function rot(e, dt) {
+    if (e.act.name === 'buckle' && !e.doll && e.act.k >= e.give) drop(e);
     const d = e.doll;
     if (e.pinned && d?.X) {
       const n = e.pinned, k = Math.min(1, (n.t += dt) / n.time), i = n.i * 3;
@@ -178,16 +203,21 @@ export function createHarm(ctx, api, ground) {
     }
     if (d) {
       e.readDoll(dt);
-      if (!e.landed && (d.contact > 0.12 || e.deadT > 1.2)) {
+      if (!e.landed && (d.contact > 0.12 || e.deadT > 2)) {
         e.landed = true;
-        for (const p of e.plates) if (!p.state && rng() < 0.55) shed(e, p, null, 1.6);
+        for (const p of e.plates) if (!p.state && rng() < 0.6) shed(e, p, null, 1.8);
         _a.fromArray(e.pose.wp, 0);
         S.audio.play?.(e.type === 'bellows' ? 'ceramic_shatter_m' : 'ceramic_crack_s', { pos: _a, gain: 0.7 });
         if (e.type === 'bellows') S.render.addShake?.(0.12, 0.3);
       }
     }
-    if (e.deadT > LINGER) e.pose.dissolve = Math.min(1, e.pose.dissolve + dt / FADE);
-    return e.pose.dissolve >= 1;
+    // Settles into the silt slowly at first, then goes under.
+    const t = Math.min(1, (e.deadT - LINGER) / SINK);
+    if (t > 0) {
+      if (!e.pose.sink) { _a.fromArray(e.pose.wp, 0); _a.y = ground(_a.x, _a.z) + 0.03; S.vfx.footstep?.(_a, { strength: 1.2 * size[e.type] }); }
+      e.pose.sink = t * t * BURIED[e.type] + 1e-4;
+    }
+    return t >= 1;
   }
 
   /** Everything a finished wreck borrowed goes back. */

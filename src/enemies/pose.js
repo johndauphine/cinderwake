@@ -40,14 +40,15 @@ export class Pose {
     this.damage = new Float32Array(n);
     this.heat = new Float32Array(n);
     this.molten = new Float32Array(n);
-    this.dissolve = 0;
+    this.sink = 0;      // metres that a wreck has gone into the ground
+    this.seed = 0;      // sets this one's cracks apart from its neighbours'
     this.done = new Uint8Array(n);
     this.v = new Float32Array(3);
     for (let i = 0; i < n; i++) this.lq[i * 4 + 3] = this.wq[i * 4 + 3] = 1;
   }
 
   reset() {
-    this.lp.set(this.rest); this.lq.fill(0); this.scale.fill(1); this.damage.fill(0); this.molten.fill(0); this.dissolve = 0;
+    this.lp.set(this.rest); this.lq.fill(0); this.scale.fill(1); this.damage.fill(0); this.molten.fill(0); this.sink = 0;
     for (let i = 0; i < this.n; i++) this.lq[i * 4 + 3] = 1;
   }
 
@@ -151,13 +152,13 @@ export class Pose {
 
   /** Write 3x4 matrices and state for the vertex shader. */
   write(out) {
-    const { wp, wq, scale, damage, heat, molten } = this;
+    const { wp, wq, scale, damage, heat, molten, sink, seed } = this;
     for (let i = 0, o = 0; i < this.n; i++, o += 16) {
       const k = i * 4, x = wq[k], y = wq[k + 1], z = wq[k + 2], w = wq[k + 3], s = scale[i], p = i * 3;
       out[o] = (1 - 2 * (y * y + z * z)) * s; out[o + 1] = 2 * (x * y - z * w) * s; out[o + 2] = 2 * (x * z + y * w) * s; out[o + 3] = wp[p];
-      out[o + 4] = 2 * (x * y + z * w) * s; out[o + 5] = (1 - 2 * (x * x + z * z)) * s; out[o + 6] = 2 * (y * z - x * w) * s; out[o + 7] = wp[p + 1];
+      out[o + 4] = 2 * (x * y + z * w) * s; out[o + 5] = (1 - 2 * (x * x + z * z)) * s; out[o + 6] = 2 * (y * z - x * w) * s; out[o + 7] = wp[p + 1] - sink;
       out[o + 8] = 2 * (x * z - y * w) * s; out[o + 9] = 2 * (y * z + x * w) * s; out[o + 10] = (1 - 2 * (x * x + y * y)) * s; out[o + 11] = wp[p + 2];
-      out[o + 12] = damage[i]; out[o + 13] = heat[i]; out[o + 14] = this.dissolve; out[o + 15] = molten[i];
+      out[o + 12] = damage[i]; out[o + 13] = heat[i]; out[o + 14] = seed; out[o + 15] = molten[i];
     }
   }
 }

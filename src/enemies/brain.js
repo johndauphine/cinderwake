@@ -6,6 +6,7 @@
  */
 import * as THREE from 'three';
 import { clamp, damp, kick, wrap } from './motion/common.js';
+import { MUZZLE } from './models/potter.js';
 
 const TOKENS = { rifle: 3, blade: 2, heavy: 1 };
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
@@ -88,11 +89,45 @@ export function createBrain(ctx, api, slag, ground) {
   function separate(e) {
     for (const o of list) {
       if (o === e || o.dead) continue;
-      const dx = e.pos.x - o.pos.x, dz = e.pos.z - o.pos.z, gap = (e.radius + o.radius) * 1.5 + 0.25, d2 = dx * dx + dz * dz;
+      const dx = e.pos.x - o.pos.x, dz = e.pos.z - o.pos.z, gap = (e.radius + o.radius) * 1.5 + (o.type === e.type && e.type === 'potter' ? 1.3 : 0.25), d2 = dx * dx + dz * dz;
       if (d2 > gap * gap || d2 < 1e-6) continue;
       const d = Math.sqrt(d2), k = ((gap - d) / gap) * 2.6 * Math.min(1.6, o.spec.mass / e.spec.mass);
       // Mostly sideways to the way it is going, so that two in a corridor pass instead of stopping.
       e.want.x += (dx / d) * k - (dz / d) * k * 0.35; e.want.z += (dz / d) * k + (dx / d) * k * 0.35;
+    }
+    unmask(e);
+  }
+
+  /** The nearest open ground to a wanted spot that is clear of the others, and not behind or before one as the player sees it. */
+  function berth(pos, radius) {
+    const n = nav(), p = S.player?.pos;
+    if (!n?.nearest || !p) return pos;
+    const clear = (q) => list.every((o) => {
+      if (o.dead) return true;
+      const r = radius + o.radius, ax = q.x - p.x, az = q.z - p.z, bx = o.pos.x - p.x, bz = o.pos.z - p.z;
+      if (flat(q, o.pos) < r * 1.5 + 0.5) return false;
+      const apart = Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz));
+      return apart > (radius / Math.max(1, flat(q, p)) + o.radius / Math.max(1, flat(o.pos, p))) * 1.4;
+    });
+    const l = flat(pos, p) || 1, vx = (pos.x - p.x) / l, vz = (pos.z - p.z) / l;
+    for (let i = 0; i < 27; i++) {
+      const side = Math.ceil((i % 9) / 2) * (i % 2 ? 1 : -1) * 1.1, back = Math.floor(i / 9) * 1.6;
+      const q = n.nearest(pos.x + vz * side + vx * back, pos.z - vx * side + vz * back, radius);
+      if (q && clear(q)) return q;
+    }
+    return pos;
+  }
+
+  /** The farther of two that line up from the player's side drifts out from behind the nearer one. */
+  function unmask(e) {
+    if (e.busy() || e.crouchW > 0.1 || e.mood === 'enter') return;
+    const l = flat(e.pos, target) || 1, vx = (e.pos.x - target.x) / l, vz = (e.pos.z - target.z) / l;
+    for (const o of list) {
+      if (o === e || o.dead) continue;
+      const dx = e.pos.x - o.pos.x, dz = e.pos.z - o.pos.z, behind = dx * vx + dz * vz, side = dx * vz - dz * vx, wide = (e.radius + o.radius) * 1.15;
+      if (behind <= 0 || behind > 5 || Math.abs(side) >= wide) continue;
+      const k = (Math.abs(side) > 0.05 ? Math.sign(side) : e.seed < 0.5 ? -1 : 1) * (1 - Math.abs(side) / wide) * 1.1;
+      e.want.x += vz * k; e.want.z -= vx * k;
     }
   }
 
@@ -230,12 +265,12 @@ export function createBrain(ctx, api, slag, ground) {
   // ---- Potter ------------------------------------------------------------------------------------------------------
 
   function shoot(e, dt) {
-    // Wind-up: the lance is levelled and its throat glows for half a second before the first round.
+    // Wind-up: the rifle is levelled and its throat burns brighter for half a second before the first round.
     e.windup += dt;
-    e.flare = Math.max(e.flare, Math.min(0.55, e.windup));
+    e.primed = Math.max(e.primed, clamp(e.windup / 0.45));
     if (e.windup < 0.5 || (e.gap -= dt) > 0) return e.burst > 0;
     e.gap = 0.135; e.burst--;
-    e.point('gun', 0, 0.07, 0.74, _a);
+    e.point('gun', ...MUZZLE, _a);
     _b.copy(e.look).addScaledVector(targetVel, (flat(_a, e.look) / 70) * 0.55);
     // The first rounds of a burst land beside the player; staying in the open lets the aim close in.
     e.focus = Math.min(1, e.focus + 0.045 * e.accuracy);
@@ -244,7 +279,7 @@ export function createBrain(ctx, api, slag, ground) {
     _c.subVectors(_b, _a).divideScalar(d || 1);
     if (S.weapons.enemyShot && live(S.weapons)) S.weapons.enemyShot({ from: _a, dir: _c, damage: 7 * e.damageScale, owner: e, spread: 0.012, weapon: 'potter' });
     else S.vfx.muzzle?.({ pos: _a, dir: _c, weapon: 'potter' });
-    kick(e, 4, 9); e.flare = 0.7;
+    kick(e, 4, 30); kick(e, 5, -0.7); kick(e, 7, -0.5); e.primed = 0.45;
     return e.burst > 0;
   }
   const ready = (e) => { e.burst = rng.int(4, 6); e.windup = 0; e.gap = 0; };
@@ -421,15 +456,17 @@ export function createBrain(ctx, api, slag, ground) {
     }
     e.veil = e.wards.length ? 1 : 0;
     if (e.friend && !e.friend.dead) {
-      const f = e.friend, l = flat(f.pos, target) || 1;
-      go(e, _c.set(f.pos.x + ((f.pos.x - target.x) / l) * 2.6, f.pos.y, f.pos.z + ((f.pos.z - target.z) / l) * 2.6), s.speed);
-    } else strafe(e, d, dt, 1.3);
+      // Behind its friend's shoulder and above it, so the two outlines stay apart from the player's side.
+      const f = e.friend, l = flat(f.pos, target) || 1, bx = (f.pos.x - target.x) / l, bz = (f.pos.z - target.z) / l, w = (e.seed < 0.5 ? -1 : 1) * (f.radius + 1.5);
+      e.perch = Math.max(0, f.height - 1.9) * 0.9;
+      go(e, _c.set(f.pos.x + bx * 1.4 - bz * w, f.pos.y, f.pos.z + bz * 1.4 + bx * w), s.speed);
+    } else { e.perch = 0; strafe(e, d, dt, 1.3); }
     faceTarget(e, dt);
     // Alone, it spits a slow ember: easy to dodge, enough to stop it being ignored.
     if (!e.wards.length && e.sees && e.cool <= 0 && d < 22 && claim(e, 'rifle')) { e.cool = 3.6; e.charge = 0.7; }
     if (e.charge > 0) {
-      e.flare = Math.max(e.flare, 0.8 - e.charge);
-      if ((e.charge -= dt) <= 0) { e.bonePos('core', _a); slag.lob(_a, _b.copy(target), clamp(d / 11, 0.6, 1.8), { r: 0.13, dmg: 11 * e.damageScale, pool: 0, blast: 1.5 }); release(e); }
+      e.primed = Math.max(e.primed, 1 - e.charge / 0.7);
+      if ((e.charge -= dt) <= 0) { e.point('emitter', 0, -0.02, 0.36, _a); slag.lob(_a, _b.copy(target), clamp(d / 11, 0.6, 1.8), { r: 0.13, dmg: 11 * e.damageScale, pool: 0, blast: 1.5 }); release(e); }
     }
   }
 
@@ -494,6 +531,7 @@ export function createBrain(ctx, api, slag, ground) {
   const think = { potter: thinkPotter, shard: thinkShard, bellows: thinkBellows, lantern: thinkLantern, saint: thinkSaint };
 
   return {
+    berth,
     begin, enter, release, claim, resolve,
     lure(e, fort) { if (e && !e.dead && e.type !== 'saint') e.lured = { fort, t: 5 }; },
     /** One enemy, one frame: senses, decision, movement. */

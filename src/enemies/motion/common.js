@@ -9,6 +9,21 @@ export const pulse = (t, a, b, c, d) => ease((t - a) / (b - a)) * (1 - ease((t -
 export const wrap = (a) => { a = (a + Math.PI) % TAU; return a < 0 ? a + Math.PI : a - Math.PI; };
 export const damp = (a, b, rate, dt) => a + (b - a) * (1 - Math.exp(-rate * dt));
 
+const fall = { sag: 0, tip: 0, x: 0, z: 0, wobble: 0 };
+/**
+ * A body giving way: how far the legs have folded, then how far it has tipped towards (x, z) in its own frame. A
+ * ragdoll normally takes over part of the way through; without physics the figure lies down by itself. Stays at zero
+ * while a recorded collapse is playing.
+ */
+export function buckle(e) {
+  const on = e.act.name === 'buckle' && !e.react.clip, k = e.act.k;
+  fall.sag = on ? ease(k / 0.42) * 0.62 + ease((k - 0.35) / 0.5) * 0.38 : 0;
+  fall.tip = on ? ease((k - 0.2) / 0.68) : 0;
+  fall.wobble = on ? Math.sin(k * 11) * (1 - k) * Math.min(1, k * 5) : 0;
+  fall.x = e.push.x; fall.z = e.push.z;
+  return fall;
+}
+
 /** Damped spring number i of an enemy. ratio < 1 overshoots, which is what makes a joint read as machinery. */
 export function spring(e, i, target, hz, ratio, dt) {
   const s = e.springs, w = hz * TAU, k = i * 2;
@@ -40,7 +55,8 @@ export function plantAll(e, homes, ground) {
  * Procedural gait. Each foot has an offset in the cycle; it lifts when its turn comes and it has fallen behind,
  * swings to where the body will be, and is fixed to the ground until next time.
  * o: { homes, offsets, swing: fraction of the cycle in the air, lift, hz, slack, scale }
- * Calls onStep(e, i) as each foot lands. choose(i, x, z, time) may name a better spot { x, y, z, over } as a foot lifts and again halfway.
+ * Calls onStep(e, i) as each foot lands. choose(i, x, z, time) may name a better spot { x, y, z, over } as a foot lifts and again halfway;
+ * setting e.holds[i].again makes a planted foot step at once.
  */
 export function gait(e, dt, o, ground, onStep) {
   const c = Math.cos(e.yaw), s = Math.sin(e.yaw), f = e.feet, sc = o.scale || 1;
@@ -49,7 +65,7 @@ export function gait(e, dt, o, ground, onStep) {
   const aim = (i, x, z, left) => {
     const T = left * (o.swing / o.hz), h = e.holds[i], wx = x + e.vel.x * T, wz = z + e.vel.z * T;
     o.choose(i, wx, wz, T, h);
-    h.x -= wx; h.z -= wz;
+    h.atX = h.x; h.atZ = h.z; h.x -= wx; h.z -= wz;
   };
   for (let i = 0; i < o.homes.length; i++) {
     const k = i * FOOT, hx = o.homes[i][0] * sc, hz = o.homes[i][1] * sc;
@@ -59,14 +75,15 @@ export function gait(e, dt, o, ground, onStep) {
     const p = (e.phase + o.offsets[i]) % 1;
     if (f[k + 6] < 0) {
       const err = Math.hypot(x - f[k], z - f[k + 2]);
-      if ((p < o.swing && err > o.slack) || err > o.slack * 4 + 0.3) { f[k + 3] = f[k]; f[k + 4] = f[k + 1]; f[k + 5] = f[k + 2]; f[k + 6] = 0; if (hold) aim(i, rawX, rawZ, 1); }
+      if ((p < o.swing && err > o.slack) || err > o.slack * 4 + 0.3 || hold?.again) { if (hold) hold.again = false; f[k + 3] = f[k]; f[k + 4] = f[k + 1]; f[k + 5] = f[k + 2]; f[k + 6] = 0; if (hold) aim(i, rawX, rawZ, 1); }
       continue;
     }
     const before = f[k + 6];
     f[k + 6] += (dt * o.hz) / o.swing;
     if (hold && before < 0.4 && f[k + 6] >= 0.4) aim(i, rawX, rawZ, 0.6);
     const t = Math.min(1, f[k + 6]), h = ease(t), lead = e.vel.x * (1 - t) * (o.swing / o.hz), leadZ = e.vel.z * (1 - t) * (o.swing / o.hz);
-    const tx = x + lead, tz = z + leadZ, ty = hold ? hold.y : ground(tx, tz);
+    // A chosen spot is steered for relative to the body at first, then as a fixed place, so the foot lands just there.
+    const fix = hold ? ease((t - 0.4) / 0.5) : 0, tx = hold ? mix(x + lead, hold.atX, fix) : x + lead, tz = hold ? mix(z + leadZ, hold.atZ, fix) : z + leadZ, ty = hold ? hold.y : ground(tx, tz);
     f[k] = mix(f[k + 3], tx, h); f[k + 2] = mix(f[k + 5], tz, h);
     // Lift quickly, hang, then drop: heavy feet fall.
     f[k + 1] = mix(f[k + 4], ty, h) + (o.lift + (hold ? hold.over : 0)) * Math.sin(Math.PI * Math.min(1, t ** 0.8));
