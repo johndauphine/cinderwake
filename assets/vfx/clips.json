@@ -1,0 +1,167 @@
+{
+ "clips": {
+  "blast": {
+   "frames": 16,
+   "reach": 0.26245,
+   "power": 1.8,
+   "loop": false,
+   "motion": 0
+  },
+  "blastB": {
+   "frames": 16,
+   "reach": 0.19104,
+   "power": 1.8,
+   "loop": false,
+   "motion": 73728
+  },
+  "puff": {
+   "frames": 14,
+   "reach": 0.05637,
+   "power": 1.4,
+   "loop": false,
+   "motion": 147456
+  },
+  "column": {
+   "frames": 10,
+   "reach": 0.048,
+   "power": 1,
+   "loop": true,
+   "motion": 211968
+  },
+  "steam": {
+   "frames": 10,
+   "reach": 0.11255,
+   "power": 1,
+   "loop": true,
+   "motion": 258048
+  },
+  "flame": {
+   "frames": 14,
+   "reach": 0.07379,
+   "power": 1,
+   "loop": true,
+   "motion": 304128
+  },
+  "dust": {
+   "frames": 12,
+   "reach": 0.1098,
+   "power": 1.8,
+   "loop": false,
+   "motion": 368640
+  },
+  "muzzle0": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 423936
+  },
+  "muzzle1": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 428544
+  },
+  "muzzle2": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 433152
+  },
+  "muzzle3": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 437760
+  },
+  "muzzle4": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 442368
+  },
+  "muzzle5": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 446976
+  },
+  "star0": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 451584
+  },
+  "star1": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 456192
+  },
+  "star2": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 460800
+  },
+  "star3": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 465408
+  },
+  "star4": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 470016
+  },
+  "star5": {
+   "frames": 1,
+   "reach": 0.0001,
+   "power": 1,
+   "loop": false,
+   "motion": 474624
+  },
+  "splash0": {
+   "frames": 5,
+   "reach": 0.19031,
+   "power": 1,
+   "loop": false,
+   "motion": 479232
+  },
+  "splash1": {
+   "frames": 5,
+   "reach": 0.24097,
+   "power": 1,
+   "loop": false,
+   "motion": 502272
+  },
+  "splash2": {
+   "frames": 5,
+   "reach": 0.17456,
+   "power": 1,
+   "loop": false,
+   "motion": 525312
+  },
+  "splash3": {
+   "frames": 5,
+   "reach": 0.20032,
+   "power": 1,
+   "loop": false,
+   "motion": 548352
+  }
+ },
+ "size": 384,
+ "small": 48
+}

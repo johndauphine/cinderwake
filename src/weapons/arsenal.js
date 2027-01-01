@@ -10,8 +10,8 @@ import { collar, casing } from './models/spent.js';
 
 const MODELS = { tidebreaker, hullgate, deepline, flask, harpoon, collar, casing };
 
-/** Yard colours, so a gun can be told apart at a glance: harbour teal, oxide red and faded ochre. */
-const PAINT = { tidebreaker: '#3f8a83', hullgate: '#8a2c18', deepline: '#a87f2c' };
+/** Yard colours, so a gun can be told apart at a glance: harbour green, oxide red and lifeboat blue. */
+const PAINT = { tidebreaker: '#3f8a83', hullgate: '#8a2c18', deepline: '#235a94' };
 
 export function createArsenal(ctx) {
   const finisher = createFinisher(ctx), baked = new Map();
@@ -30,13 +30,17 @@ export function createArsenal(ctx) {
   /**
    * Returns an Object3D whose origin is the firing grip, +Z forward. Children: `muzzle`, `grip`, `support`, `eject`,
    * `sight`, `vent` and one bone per moving part, all reachable with getObjectByName.
+   * For holding it: `butt` (middle of the butt plate), `cheek` (top of the comb), `support` and `ventGrip`. The last two
+   * sit on the axis of what the hand closes round, +Z along the barrel and +Y out of the metal towards the palm, with
+   * userData { radius, kind: 'bar' | 'handguard' | 'vertical' }. The palm rests at position + Y * radius. All are direct
+   * children, so their position and quaternion are in gun space; `ventGrip` slides with its bar as the louvres open.
    * own: true gives the instance its own heat glow; otherwise it shares cold materials with its siblings.
    * lod: 1 leaves out bolts, ribs and other parts too small to see past a few metres.
    */
   function build(name, { lod = 0, own = true } = {}) {
     const b = bake(name, lod);
     // A flask always holds live slag, so it is never quite dark.
-    let heat = { value: new THREE.Vector4(name === 'flask' ? 0.5 : 0, 0, name === 'flask' ? 3 : 2.1, 0) }, mats;
+    let heat = { value: new THREE.Vector4(name === 'flask' ? 0.5 : 0, 0, name === 'flask' ? 3 : 2.1, 0), soak: { value: 0 } }, mats;
     if (own || !b.shared) {
       mats = b.mats.map((m) => finisher.material(m, b.density, heat, PAINT[name]));
       if (!own) b.shared = { mats, heat };
@@ -63,18 +67,20 @@ export function createArsenal(ctx) {
     for (const [k, p] of Object.entries(b.nodes)) {
       const n = new THREE.Object3D();
       n.name = k;
-      n.position.set(...p);
+      n.position.set(...p.pos);
+      if (p.up) { const y = new THREE.Vector3(...p.up).normalize(), z = new THREE.Vector3(0, 0, 1); n.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(y, z), y, z)); }
+      Object.assign(n.userData, p.data, { rest: n.position.clone() });
       root.add(n);
     }
     const parts = {};
     bones.forEach((o) => { parts[o.name] = o; o.userData.rest = o.position.clone(); });
-    root.userData = { weapon: name, parts, heat: heat.value, tris: b.tris, draws: mats.length, mesh };
+    root.userData = { weapon: name, parts, heat: heat.value, soak: heat.soak, tris: b.tris, draws: mats.length, mesh, ventGrip: root.getObjectByName('ventGrip') };
     return root;
   }
 
   /** Geometry and materials for instanced use, such as spent rivet collars. */
   function raw(name) {
-    const b = bake(name, 0), cold = { value: new THREE.Vector4() };
+    const b = bake(name, 0), cold = { value: new THREE.Vector4(), soak: { value: 0 } };
     return { geometry: b.geometry, materials: b.mats.map((m) => finisher.material(m, b.density, cold)) };
   }
 

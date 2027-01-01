@@ -81,7 +81,7 @@ void main(){
   vec3 wp = ring ? p + vec3(position.x, 0.0, position.y) * 2.0 * s : p + side * position.x * 2.0 * s + vec3(0.0, (position.y + 0.44) * 2.0 * s, 0.0);
   float a = (ring ? 0.20 * (1.0 - u) : 0.42) * smoothstep(12.0, 5.0, dist) * smoothstep(0.3, 0.9, dist);
   bool dry = cov.r > p.y + 0.5 || iSeed.z > uAmount;
-  vLayer = ring ? ${SPRITE.ripple.base}.0 : ${SPRITE.splash.base}.0 + floor(u * ${SPRITE.splash.count}.0);
+  vLayer = ring ? ${SPRITE.ripple.base}.0 : ${SPRITE.splash0.base}.0 + floor(iSeed.x * 4.0) * ${SPRITE.splash0.count}.0 + floor(u * ${SPRITE.splash0.count}.0);
   vCol = vec4(waterLight(p, toCam) * 1.3, a); vFog = fogAt(p); vUv = position.xy + 0.5;
   vec4 mv = viewMatrix * vec4(wp, 1.0); vViewZ = mv.z;
   gl_Position = dry || a < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;

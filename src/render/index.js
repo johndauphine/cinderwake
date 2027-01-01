@@ -44,6 +44,7 @@
  *       dof: null follows the camera (on when the field of view narrows below 56 degrees), or 0 to 1 to force it.
  *   prewarm(object3D) compiles an object's materials for this pipeline. Call it while loading for anything that
  *       appears later in play; it does not need to be in the scene.
+ *   compiled() resolves once every program asked for so far is ready, so that drawing does not wait for it.
  *   cut() drops temporal history. Call it on a camera cut or a respawn.
  *   captureSky() rebuilds the environment after moving the sun. Slow (about 10 ms); never call it in play.
  *   stats.gpu holds milliseconds per pass and stats.tris triangles per pass when the page has ?gpu.
@@ -60,7 +61,7 @@ import * as P from './passes.js';
 const TIERS = {
   // slices 0: no AO. haze: fraction of full size. motion also covers depth of field.
   low: { slices: 0, steps: 0, taps: 4, contact: false, ssr: 0, bloom: 4, motion: false, haze: 4, wide: true },
-  high: { slices: 2, steps: 4, taps: 12, contact: true, ssr: 26, bloom: 6, motion: true, haze: 2, wide: false },
+  high: { slices: 2, steps: 4, taps: 10, contact: true, ssr: 20, bloom: 6, motion: true, haze: 2, wide: false },
   ultra: { slices: 3, steps: 5, taps: 18, contact: true, ssr: 40, bloom: 6, motion: true, haze: 2, wide: false },
 };
 
@@ -127,9 +128,10 @@ export async function create(ctx) {
   for (const t of [T.pre, T.hdr]) t.depthTexture.minFilter = t.depthTexture.magFilter = THREE.NearestFilter;
 
   // ---- passes
-  const ao = tier.slices ? P.ao(tier.slices, tier.steps) : null, screen = P.screen(tier), vol = P.volume(q.volumetricSteps || 24, tier.haze);
+  const ao = tier.slices ? P.ao(tier.slices, tier.steps) : null, screen = P.screen(tier), vol = P.volume(Math.round((q.volumetricSteps || 24) * 0.75), tier.haze);
   const fog = P.fogQuad(tier.haze), taa = P.taa(), down = P.down(), up = P.up(), meter = P.meter();
   const dof = P.dof(), motion = P.motion(), final = P.final(), copy = P.copy();
+  await compileTogether([ao, screen, vol, fog, taa, down, up, meter, dof, motion, final, copy, sky.mesh.material]);
   vol.uniforms.tHaze.value = haze;
   U.cwPrev.value = T.half.texture;
   U.cwScreen.value = T.screen.texture;
@@ -446,6 +448,18 @@ export async function create(ctx) {
     m.uniforms.uNF.value.set(camera.near, camera.far);
   }
 
+  /** One program at a time would leave the driver's compiler threads idle. */
+  function compileTogether(materials) {
+    const all = new THREE.Scene();
+    for (const m of materials) if (m) all.add(new THREE.Mesh(tri.geometry, m));
+    return renderer.compileAsync(all, flat);
+  }
+
+  /** Resolves once every program asked for so far can be used without a wait. */
+  async function compiled() {
+    while (renderer.info.programs.some((p) => !p.isReady())) await new Promise((r) => setTimeout(r, 10));
+  }
+
   function prewarm(object) {
     const target = renderer.getRenderTarget();
     renderer.setRenderTarget(T.hdr);
@@ -453,14 +467,17 @@ export async function create(ctx) {
     renderer.setRenderTarget(target);
   }
 
-  /** Draw one of each kind of object so that no pipeline shader is left to compile during play. */
+  /**
+   * Draw one of each kind of object so that no pipeline shader is left to compile during play. Their own material is
+   * the cheapest there is: only the prepass and shadow programs they bring along are wanted.
+   */
   function warm() {
     const g = new THREE.Group(), geo = new THREE.BoxGeometry(0.2, 0.2, 0.2);
     const n = geo.attributes.position.count;
     geo.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(n * 4), 4));
     geo.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(n * 4).fill(0.25), 4));
     for (const side of [THREE.FrontSide, THREE.BackSide, THREE.DoubleSide]) {
-      const m = new THREE.MeshStandardMaterial({ side });
+      const m = new THREE.MeshBasicMaterial({ side });
       const skin = new THREE.SkinnedMesh(geo, m), bone = new THREE.Bone();
       skin.add(bone); skin.bind(new THREE.Skeleton([bone]));
       const inst = new THREE.InstancedMesh(geo, m, 1), tinted = new THREE.InstancedMesh(geo, m, 1);
@@ -480,11 +497,13 @@ export async function create(ctx) {
     geo.dispose();
     timer.clear();
     reset = true;
+    // Nothing worth keeping is on screen yet, so a resize must not draw the half-loaded scene.
+    drawn = false;
   }
 
   const api = {
     sun, sky, grade, targets: T, stats: { gpu: timer.ms, tris: timer.tris },
-    render, setSize, prewarm,
+    render, setSize, prewarm, compiled,
     cut() { reset = true; },
     captureSky() { syncSunNow(); sky.capture(); },
     addShake(amp = 0.5, dur = 0.4) {

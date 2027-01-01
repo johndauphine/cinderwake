@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { coverage } from './hull.js';
 import { MUZZLE } from './models/potter.js';
-import { kick } from './motion/common.js';
+import { clamp, kick, LEAP } from './motion/common.js';
 
 const ACTS = { shard: 'leap', potter: 'aim', bellows: 'gout', lantern: 'veil', saint: 'pour' };
 const _m = new THREE.Vector3(), _d = new THREE.Vector3();
@@ -68,8 +68,9 @@ export async function lab(ctx, api) {
       if (act === 'aim' || act === 'fire') e.aimW = 1;
       else if (act === 'veil') e.veil = 1;
       else { e.begin(act, 1); e.act.k = k; e.act.hold = true; }
-      if (act === 'leap') e.rise = Math.max(0, Math.sin(Math.min(1, Math.max(0, (k - 0.42) / 0.3)) * Math.PI)) * 0.85;
+      if (act === 'leap') e.rise = Math.max(0, Math.sin(Math.min(1, Math.max(0, (k - LEAP.go) / LEAP.air)) * Math.PI)) * 0.85;
       if (act === 'stagger') e.staggered = true;
+      e.hot = (act === 'leap' && k < LEAP.go) || (act === 'lob' && k < 0.5) || (act === 'pour' && k < 0.8) ? clamp(k / 0.15) : 0;
     }
   }
 
@@ -130,6 +131,7 @@ export async function lab(ctx, api) {
   view(ctx.params.get('view') || 'lineup');
   return {
     update() {
+      for (const e of cast) if (e.hot) e.primed = e.hot;
       if (opt.act === 'fire') {
         // Charge for half a second, then five rounds, over and over.
         const was = cycle, e = cast[0];

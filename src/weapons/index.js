@@ -6,27 +6,32 @@
  * current    { id, name, spec, object, heat, spread, ... } for the gun in hand. `object` is the model; its origin is the
  *            firing grip and +Z is forward. The player system parents it to the hand; see also attach(parent).
  * fire()     call every frame the trigger is held. It handles rate, lockout and dry clicks; returns true when a round left.
- * vent()     first call starts a vent, the next is the Clean Vent attempt. Safe to call twice in one frame.
+ * vent()     call every frame the vent is held. The louvres stay open and heat falls until a frame goes by without it.
  * equip(id), swap(), throwHold(), throwRelease(), throwCancel(), addFlasks(n), reset(), attach(parent)
  * enemyShot({ from, dir, damage, owner, speed, range, spread, weapon, quiet })   blast(point, { radius, damage, ... })
  *
- * HUD state: heat, ventPhase (0..1, 0 idle), venting, pulse (0..1 flare), pulseOpen, locked, damageBuff, buffTime, spread,
- *            blocked (a wall is in front of the muzzle), aimPoint, aimTarget, flasks, cooking, and `hud`, which gathers
- *            { id, heat, spread, vent: { t, a, b, missed } | null, flasks } in one reused object.
+ * HUD state: `hud` { id, heat, banked, locked, spread, vent: { from } | null, flasks }, one reused object. Also on the system itself:
+ *            heat, banked (0..1, the share of the full damage bonus), locked, venting, spread, flasks, cooking, blocked (a wall
+ *            is in front of the muzzle), aimPoint, aimTarget.
+ * ventPhase  for the hands: 0 idle, to 0.5 while the vent bar is hauled back, 0.5 while it is held open, to 1 as it slams home.
+ *
+ * kick       { back, rise, roll } of the gun in hand right now, in metres and radians, 0 at rest. Whoever holds the gun moves
+ *            it by this, so that hands and shoulder go with it; the model itself never slides in the grip.
  *
  * Input: this system reads vent, weapon1-3, swap and throw itself. The player system calls fire(), because only it knows
  * whether the character is free to shoot. Set `manual = true` to take over the rest too, or `enabled = false` to block.
  *
  * Player hooks used if present: recoil(pitch, yaw, kick), aiming, throwPoint, maxHp.
- * Events out: shot, hit, vent:start, vent:clean, vent:miss, vent:end, overheat, weapon:swap, throw, explosion, pin.
+ * Events out: shot, hit, overheat, weapon:swap, throw, explosion, pin, and vent:start, vent:end, vent:cold, which carry
+ *            { weapon, pos, dir, heat, from }. shot, hit and kill carry `banked`.
  */
 import * as THREE from 'three';
 import { createArsenal } from './arsenal.js';
-import { createBallistics } from './ballistics.js';
+import { createBallistics, WORLD } from './ballistics.js';
 import { createFlasks } from './flasks.js';
-import { createHeat, pulseAt } from './heat.js';
+import { createHeat } from './heat.js';
 import { createMotion, poseHeat, poseVent, poseWedge } from './motion.js';
-import { SPECS, ORDER, FLASK, CLEAN, MISS } from './specs.js';
+import { SPECS, ORDER, FLASK, STEAM } from './specs.js';
 
 const SWAP_TIME = 0.42;
 const SPENT = 40;
@@ -35,24 +40,25 @@ export async function create(ctx) {
   const S = ctx.systems, { events } = ctx, rng = ctx.rng.fork(17);
   const arsenal = createArsenal(ctx), ballistics = createBallistics(ctx, arsenal), flasks = createFlasks(ctx, arsenal, ballistics);
   const v = new THREE.Vector3(), d = new THREE.Vector3(), e = new THREE.Vector3(), q = new THREE.Quaternion();
+  const wall = { point: new THREE.Vector3(), normal: new THREE.Vector3(), dist: 0 };
 
   const guns = new Map(ORDER.map((id) => {
-    const spec = SPECS[id], object = arsenal.build(id), heat = createHeat(spec, rng);
+    const spec = SPECS[id], object = arsenal.build(id), heat = createHeat(spec);
     object.visible = false;
     ctx.scene.add(object);
     const node = (n) => object.getObjectByName(n);
     return [id, {
       id, name: id, label: spec.label, spec, object, state: heat, motion: createMotion(),
       muzzle: node('muzzle'), bores: spec.bores.map(node), ventNode: node('vent'), ejectNode: node('eject'),
-      interval: 60 / spec.rpm, shown: false, wait: 0, bloom: 0, step: 0, calm: 9, steam: [],
+      interval: 60 / spec.rpm, shown: false, wait: 0, bloom: 0, step: 0, calm: 9, steam: null,
       get heat() { return heat.heat; },
       get spread() { return cone(this); },
     }];
   }));
 
-  let cur = guns.get(ORDER[0]), last = ORDER[1], swapT = 0, buffT = 0, trigger = 0, firedFrame = -9, ventFrame = -9, swapFrame = -9, dryT = 0;
+  let cur = guns.get(ORDER[0]), last = ORDER[1], swapT = 0, trigger = 0, firedFrame = -9, ventFrame = -9, ventGun = null, swapFrame = -9, dryT = 0;
   const queue = [];      // second bore of the Hullgate
-  const hudVent = { t: 0, a: 0, b: 0, missed: false }, hud = { id: cur.id, heat: 0, spread: 0, vent: null, flasks: flasks.count };
+  const hudVent = { from: 0 }, hud = { id: cur.id, heat: 0, banked: 0, locked: false, spread: 0, vent: null, flasks: flasks.count };
 
   const aiming = () => !!(S.player?.aiming ?? S.player?.state?.aiming ?? S.input?.down?.('aim'));
   function cone(g) {
@@ -62,45 +68,6 @@ export async function create(ctx) {
   }
   const worldPos = (node, out) => { node.updateWorldMatrix(true, false); return out.setFromMatrixPosition(node.matrixWorld); };
   const worldDir = (node, axis, out) => out.setFromMatrixColumn(node.matrixWorld, axis).normalize();
-
-  /* ---------------------------------------------------------------- vent flare */
-
-  // The hands may turn the louvres away from the camera, so the pulse is also shown as a flare that always faces it.
-  const flare = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
-    uniforms: { uLevel: { value: 0 } }, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
-    vertexShader: 'varying vec2 vP; void main() { vP = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `
-      varying vec2 vP; uniform float uLevel;
-      void main() {
-        float r = length(vP), edge = smoothstep(1.0, 0.55, r);
-        float glow = exp(-r * r * 9.0) + 0.5 * exp(-abs(vP.y) * 26.0 - abs(vP.x) * 2.6);
-        gl_FragColor = vec4(mix(vec3(1.0, 0.3, 0.05), vec3(1.0, 0.62, 0.24), glow) * glow * uLevel, edge);
-      }`,
-  }));
-  flare.name = 'vent flare';
-  flare.renderOrder = 21;
-  flare.frustumCulled = false;
-  ctx.scene.add(flare);
-
-  /** A gun held mid-vent by poseVent gets the same steam and flare as a live one, until it is no longer posed. */
-  let posed = null;
-  function pose(object, t, pulse) {
-    if (posed?.object !== object) { if (posed) steam(posed, false); posed = { object, ventNode: object.getObjectByName('vent'), steam: [] }; }
-    posed.pulse = pulse; posed.frame = ctx.time.frame;
-    steam(posed, t > 0.04 && t < 0.9);
-    aimSteam(posed);
-  }
-
-  function showFlare() {
-    if (posed && ctx.time.frame - posed.frame > 2) { steam(posed, false); posed = null; }
-    const p = posed ? posed.pulse : cur.object.visible ? cur.state.pulse() : 0;
-    flare.visible = p > 0.02;
-    if (!flare.visible) return;
-    worldPos((posed || cur).ventNode, flare.position);
-    flare.quaternion.setFromRotationMatrix(ctx.camera.matrixWorld);
-    flare.scale.setScalar(0.16 + 0.2 * p);
-    flare.material.uniforms.uLevel.value = 0.55 * p * p;
-  }
 
   /* ---------------------------------------------------------------- spent collars and casings */
 
@@ -136,16 +103,17 @@ export async function create(ctx) {
 
   /* ---------------------------------------------------------------- firing */
 
-  function discharge(gun, bore) {
+  function discharge(gun, bore, banked) {
     const { spec } = gun;
     worldPos(gun.bores[bore], v);
-    const shot = ballistics.solve(v, spec.range), spreadNow = cone(gun), buff = buffT > 0 ? CLEAN.buff : 1;
-    if (spec.projectile) ballistics.launch(gun.id, spec, spreadNow, buff);
-    else ballistics.shoot(gun.id, spec, spreadNow, buff);
+    const shot = ballistics.solve(v, spec.range), spreadNow = cone(gun);
+    if (spec.projectile) ballistics.launch(gun.id, spec, spreadNow, banked);
+    else ballistics.shoot(gun.id, spec, spreadNow, banked);
     // The renderer's effect already draws both bores, so each Hullgate barrel asks for a smaller flash.
     S.vfx?.muzzle?.({ pos: v, dir: shot.dir, weapon: gun.id, scale: spec.bores.length > 1 ? 0.8 : spec.flash });
     if (spec.eject) eject(gun);
     gun.motion.fired(bore);
+    gun.motion.jump(spec.kick, bore);
 
     const r = spec.recoil, [pitch, yaw] = r.steps[gun.step], steady = aiming() ? 1 : 1.25;
     gun.step = gun.step + 1 < r.steps.length ? gun.step + 1 : r.loop;
@@ -153,7 +121,7 @@ export async function create(ctx) {
     S.render?.addShake?.(spec.shake[0], spec.shake[1]);
     gun.bloom = Math.min(spec.spread.max, gun.bloom + spec.spread.bloom);
     gun.calm = 0;
-    if (bore === 0) events.emit('shot', { weapon: gun.id, source: 'player', pos: v.clone(), dir: shot.dir.clone(), heat: gun.state.heat });
+    if (bore === 0) events.emit('shot', { weapon: gun.id, source: 'player', pos: v.clone(), dir: shot.dir.clone(), heat: gun.state.heat, banked });
   }
 
   function fire() {
@@ -162,64 +130,67 @@ export async function create(ctx) {
     firedFrame = frame;
     trigger = 1;
     if (!api.enabled || swapT > 0 || flasks.aiming || cur.wait > 0) return false;
-    if (cur.state.locked || cur.state.venting) {
+    if (!cur.state.ready) {
       if (!held && dryT <= 0) { dryT = 0.2; S.audio?.play?.('dry_click', { pos: worldPos(cur.muzzle, v) }); }
       return false;
     }
     cur.wait += cur.interval;
-    discharge(cur, 0);
-    for (let i = 1; i < cur.spec.bores.length; i++) queue.push({ gun: cur, bore: i, t: cur.spec.boreDelay * i });
-    if (cur.state.add(cur.spec.heat)) events.emit('overheat', { weapon: cur.id, pos: worldPos(cur.ventNode, v).clone() });
+    // Both bores go on the heat there was when the trigger was pulled.
+    const { banked } = cur.state;
+    discharge(cur, 0, banked);
+    for (let i = 1; i < cur.spec.bores.length; i++) queue.push({ gun: cur, bore: i, banked, t: cur.spec.boreDelay * i });
+    if (cur.state.add(cur.spec.heat)) emitVent('overheat', cur);
     return true;
   }
 
   /* ---------------------------------------------------------------- venting */
 
-  function steam(gun, on) {
-    if (!on) { gun.steam.forEach((s) => s.release()); gun.steam.length = 0; return; }
-    if (gun.steam.length || !S.vfx?.emitter) return;
-    for (let i = 0; i < 2; i++) { const s = S.vfx.emitter('steam', { level: 0.28 }); if (s?.release) gun.steam.push(s); }
-  }
+  /** Which way the steam goes: where the player is aiming, or along the barrel when nobody holds the gun. */
+  const blastDir = (g, out) => (S.player?.pos ? out.copy(ballistics.aim.dir) : worldDir(g.ventNode, 2, out));
 
-  /** One jet out of each side, canted up so it clears the reticle. */
-  function aimSteam(gun) {
-    if (!gun.steam.length) return;
-    worldPos(gun.ventNode, v);
-    worldDir(gun.ventNode, 1, e);
-    gun.steam.forEach((s, i) => {
-      worldDir(gun.ventNode, 0, d).multiplyScalar(i ? -1 : 1);
-      s.pos.copy(v).addScaledVector(d, 0.05);
-      s.dir.copy(d).addScaledVector(e, 1.2).normalize();
-    });
+  function emitVent(name, g) {
+    events.emit(name, { weapon: g.id, pos: worldPos(g.ventNode, v).clone(), dir: blastDir(g, d).clone(), heat: g.state.heat, from: g.state.from });
   }
 
   function vent() {
-    if (ctx.time.frame === ventFrame || !api.enabled || swapT > 0) return false;
+    if (!api.enabled) return false;
+    // One hold belongs to one gun, so a swap does not carry it over to the next.
+    if (ctx.time.frame - ventFrame > 1) ventGun = null;
     ventFrame = ctx.time.frame;
-    const g = cur, h = g.state, pos = worldPos(g.ventNode, v).clone(), dir = worldDir(g.ventNode, 1, d).clone();
-    if (!h.venting) {
-      const from = h.heat;
-      if (!h.start()) return false;
-      queue.length = 0;
-      steam(g, true);
-      events.emit('vent:start', { weapon: g.id, pos, dir, heat: from, duration: g.spec.vent.time, window: [h.a, h.b] });
-      return true;
+    if (cur.state.venting) return true;
+    // A second bore still to fire goes first; the hold is asked again next frame.
+    if (swapT > 0 || queue.length || (ventGun && ventGun !== cur) || !cur.state.open()) return false;
+    ventGun = cur;
+    cur.steam = S.vfx?.emitter?.('vent', { pos: worldPos(cur.ventNode, v), dir: blastDir(cur, d), level: cur.state.heat }) || null;
+    emitVent('vent:start', cur);
+    return true;
+  }
+
+  function shutVent(g) {
+    if (!g.state.close()) return;
+    g.steam?.release();
+    g.steam = null;
+    emitVent('vent:end', g);
+  }
+
+  const scalded = new WeakMap(); // enemy -> when steam last caught it
+  /** Steam staggers and shoves back whatever stands close in front of an open vent, unless there is a wall between. */
+  function scald(g) {
+    const from = S.player?.pos, now = ctx.time.t;
+    if (!from || g.state.heat <= 0 || !S.enemies?.stun) return;
+    blastDir(g, d).setY(0).normalize();
+    for (const foe of S.enemies.list) {
+      if (foe.dead || foe.type === 'saint' || now - (scalded.get(foe) ?? -9) < STEAM.every) continue;
+      e.subVectors(foe.pos, from);
+      const dist = Math.hypot(e.x, e.z), body = foe.radius || 0.4;
+      if (dist > STEAM.reach + body || Math.abs(e.y) > 1.5 || e.x * d.x + e.z * d.z < dist * 0.5) continue;
+      e.setY(0).divideScalar(dist || 1);
+      v.copy(from).y += 1.2;
+      if (ballistics.cast(v, e, Math.max(0.01, dist - body), WORLD, wall)) continue;
+      scalded.set(foe, now);
+      S.enemies.stun(foe, STEAM.stun);
+      S.enemies.push?.(foe, e.clone(), STEAM.force);
     }
-    const result = h.press();
-    if (result === 'clean') {
-      buffT = CLEAN.time;
-      steam(g, false);
-      S.vfx?.ventClean?.({ pos, dir });
-      S.render?.addShake?.(0.03, 0.12);
-      events.emit('vent:clean', { weapon: g.id, pos, dir, buff: CLEAN.buff, duration: CLEAN.time });
-    } else if (result === 'miss') {
-      g.steam.forEach((s) => { s.level = 0.6; });
-      S.render?.addShake?.(0.05, 0.2);
-      // A scald stings but never kills.
-      if ((S.player?.hp ?? 0) > MISS.scald * 2) S.player.damage?.(MISS.scald, pos);
-      events.emit('vent:miss', { weapon: g.id, pos, dir, slow: MISS.slow });
-    }
-    return result === 'clean';
   }
 
   /* ---------------------------------------------------------------- carrying */
@@ -227,9 +198,7 @@ export async function create(ctx) {
   function equip(id) {
     if (!guns.has(id) || id === cur.id || ctx.time.frame === swapFrame) return false;
     swapFrame = ctx.time.frame;
-    // Walking away from a vent abandons it; the heat already dumped stays dumped.
-    cur.state.cancel();
-    steam(cur, false);
+    shutVent(cur);
     queue.length = 0;
     flasks.cancel();
     const from = cur;
@@ -251,7 +220,7 @@ export async function create(ctx) {
   function readInput() {
     const i = S.input;
     if (!i?.pressed || api.manual || !api.enabled) return;
-    if (i.pressed('vent')) vent();
+    if (i.down('vent')) vent(); else if (i.released('vent')) shutVent(cur);
     ORDER.forEach((id, n) => { if (i.pressed(`weapon${n + 1}`)) equip(id); });
     if (i.pressed('swap')) equip(last);
     if (i.pressed('throw')) api.throwHold();
@@ -261,9 +230,7 @@ export async function create(ctx) {
   /** Cooling, blooming and glowing, for every gun, so one in the holster cools too. */
   function tend(g, dt) {
     const h = g.state, s = g.spec.spread;
-    const before = h.t, event = h.update(dt);
-    if (g === cur && h.venting && !h.missed && before < h.a && h.t >= h.a) S.vfx?.light?.(worldPos(g.ventNode, v), 0xffa040, 5, 4, g.spec.vent.time * g.spec.vent.half, 0.12);
-    if (event === 'done') { steam(g, false); events.emit('vent:end', { weapon: g.id }); }
+    if (h.update(dt)) { S.vfx?.ventCold?.({ pos: worldPos(g.ventNode, v) }); emitVent('vent:cold', g); }
     g.wait = Math.max(g === cur && trigger > 0 ? -dt : 0, g.wait - dt);
     g.bloom = Math.max(0, g.bloom - s.settle * dt * (g.calm < 0.09 ? 0.25 : 1));
     if ((g.calm += dt) > 0.3) g.step = 0;
@@ -271,41 +238,34 @@ export async function create(ctx) {
     const u = g.object.userData.heat;
     // Metal lags the number a little, so glow swells and fades instead of stepping.
     u.x += (h.heat - u.x) * Math.min(1, dt * (h.heat > u.x ? 9 : 5));
-    u.y = h.pulse() * 3.6;
-    g.motion.update(g.object, dt, h.heat, h.venting ? h.t : 0, trigger, g.interval);
-    aimSteam(g);
-    for (const s of g.steam) s.on = h.t < 0.9;
+    u.y += (h.banked - u.y) * Math.min(1, dt * 7);
+    // Thick metal is slower still, both ways, which is what leaves the last patches glowing.
+    const deep = g.object.userData.soak;
+    deep.value += (h.heat - deep.value) * Math.min(1, dt * (h.heat > deep.value ? 3.5 : 1.3));
+    g.motion.settle(dt, g.spec.kick.settle);
+    g.motion.update(g.object, dt, h.heat, h.venting, trigger, g.interval);
+    if (!h.venting) return;
+    if (g.steam) { worldPos(g.ventNode, g.steam.pos); blastDir(g, g.steam.dir); g.steam.level = h.heat; }
+    scald(g);
   }
 
   const api = {
     enabled: true, manual: false, hud, SPECS, ORDER, FLASK,
     get current() { return cur; },
     get heat() { return cur.state.heat; },
-    get ventPhase() { return cur.state.venting ? cur.state.t : 0; },
+    get banked() { return cur.state.banked; },
+    get ventPhase() { return cur.state.phase; },
     get venting() { return cur.state.venting; },
-    get pulse() { return cur.state.pulse(); },
-    get pulseOpen() { const h = cur.state; return h.venting && !h.missed && h.t >= h.a && h.t <= h.b; },
     get locked() { return cur.state.locked; },
-    get damageBuff() { return buffT > 0 ? CLEAN.buff : 1; },
-    get buffTime() { return buffT; },
     get spread() { return cone(cur); },
+    get kick() { return cur.motion.kick; },
     get swapping() { return swapT > 0; },
     get blocked() { return ballistics.aim.blocked; },
     get aimPoint() { return ballistics.aim.point; },
     get aimTarget() { return ballistics.aim.target; },
     get flasks() { return flasks.count; },
     get cooking() { return flasks.held; },
-    guns, build: arsenal.build, stats: arsenal.stats, poseHeat, poseWedge,
-    /** Bench and photo use: holds a gun at a point of its vent, with the bright pulse in the middle slot. */
-    poseVent(gun, t) {
-      const spec = SPECS[gun.userData.weapon];
-      if (!spec) return;
-      poseVent(gun, t);
-      poseHeat(gun, Math.max(0, 1 - t) ** 1.3);
-      const pulse = pulseAt(t, spec.vent.slots[1], 2, spec.vent.half);
-      gun.userData.heat.y = pulse * 3.6;
-      pose(gun, t, pulse);
-    },
+    guns, build: arsenal.build, stats: arsenal.stats, poseHeat, poseVent, poseWedge,
     fire, vent, equip,
     swap: () => equip(last),
     /** Puts the gun in hand under a node, such as the rig's right-hand socket, and shows it. */
@@ -318,8 +278,8 @@ export async function create(ctx) {
     blast: ballistics.blast,
     hitStop: ballistics.hitStop,
     reset() {
-      guns.forEach((g) => { steam(g, false); g.state.reset(); g.motion.reset(); g.wait = g.bloom = 0; });
-      queue.length = 0; buffT = 0; swapT = 0;
+      guns.forEach((g) => { shutVent(g); g.state.reset(); g.motion.reset(); g.wait = g.bloom = 0; g.object.userData.heat.x = g.object.userData.heat.y = g.object.userData.soak.value = 0; });
+      queue.length = 0; swapT = 0;
       flasks.reset();
       ballistics.clear();
       // A reset is not a swap: it must work in the same frame as one, and leave the next swap free.
@@ -331,26 +291,26 @@ export async function create(ctx) {
     update(dt) {
       trigger = Math.max(0, trigger - (ctx.time.frame - firedFrame > 1 ? dt * 14 : 0));
       swapT = Math.max(0, swapT - dt);
-      buffT = Math.max(0, buffT - dt);
       dryT = Math.max(0, dryT - dt);
       readInput();
-      for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].t -= dt) <= 0) { const s = queue.splice(i, 1)[0]; discharge(s.gun, s.bore); }
+      // Whoever was holding it open has let go, or may no longer hold it.
+      if (ctx.time.frame - ventFrame > 1) shutVent(cur);
+      for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].t -= dt) <= 0) { const s = queue.splice(i, 1)[0]; discharge(s.gun, s.bore, s.banked); }
       guns.forEach((g) => tend(g, dt));
       ballistics.update(dt);
       flasks.update(dt);
-      hud.id = cur.id; hud.heat = cur.state.heat; hud.spread = cone(cur); hud.flasks = flasks.count;
-      if (cur.state.venting) { const h = cur.state; hudVent.t = h.t; hudVent.a = h.a; hudVent.b = h.b; hudVent.missed = h.missed; hud.vent = hudVent; } else hud.vent = null;
+      const h = cur.state;
+      hud.id = cur.id; hud.heat = h.heat; hud.banked = h.banked; hud.locked = h.locked; hud.spread = cone(cur); hud.flasks = flasks.count;
+      hudVent.from = h.from; hud.vent = h.venting ? hudVent : null;
     },
     fixedUpdate(dt) { flasks.fixedUpdate(dt); },
     lateUpdate() {
-      showFlare();
       // Keep the reticle's wall warning live even when not shooting.
       if (S.player?.pos && cur.object.visible) ballistics.solve(worldPos(cur.muzzle, v), cur.spec.range);
     },
     dispose() {
       ballistics.clear(); flasks.dispose();
-      flare.removeFromParent(); flare.geometry.dispose(); flare.material.dispose();
-      guns.forEach((g) => { steam(g, false); g.object.removeFromParent(); });
+      guns.forEach((g) => { g.steam?.release(); g.object.removeFromParent(); });
       Object.values(spent).forEach((s) => s.mesh.removeFromParent());
       arsenal.dispose();
     },
@@ -358,6 +318,6 @@ export async function create(ctx) {
 
   ballistics.warm();
   events.on('melee', () => cur.motion.strike());
-  events.on('game:over', () => { flasks.cancel(); ballistics.releaseStop(); });
+  events.on('game:over', () => { shutVent(cur); flasks.cancel(); ballistics.releaseStop(); });
   return api;
 }

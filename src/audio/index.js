@@ -22,8 +22,9 @@
  *   kill            shatter sized by enemy type, and its death voice
  *   melee           splitter
  *   player:damage   hurt                     player:down    down, music 'down', muffled world
- *   vent:start      vent_open, vent_steam    vent:clean     stops the steam, vent_clean
- *   vent:miss       vent_scald               vent:end       fades the steam, vent_close
+ *   vent:start      vent_open, and vent_steam for as long as the vent is open, thinning as weapons.hud.heat falls
+ *   vent:end        stops the steam, vent_close              vent:cold      vent_cold
+ *   overheat        the gun locking (gunheat.js). heat_sizzle follows weapons.hud.banked while the gun rests
  *   cover:enter     cover_slam
  *   wave:start      wave_start, music 'combat' or 'boss'     wave:clear   wave_clear, music 'clear'
  *   phase           music, from the phase name               fort:built   ui_build
@@ -36,6 +37,7 @@
 import { SR, clamp, db, createMixer, createVoices, renderSounds, renderImpulses } from './engine.js';
 import { createScore, renderInstruments, STATES } from './music.js';
 import { createLibrary } from './samples.js';
+import { createGunHeat } from './gunheat.js';
 
 const KIND = {
   shard: { size: 's', gap: [2.2, 5] }, potter: { size: 'm', gap: [3, 7] }, bellows: { size: 'l', gap: [3.5, 6] },
@@ -61,7 +63,7 @@ export async function create(ctx) {
   const bank = {}, instruments = {};
   const fwd = new THREE.Vector3(), up = new THREE.Vector3(), eye = new THREE.Vector3();
   const rayO = new THREE.Vector3(), rayD = new THREE.Vector3();
-  let rayHit = null, mixer = null, voices = null, score = null, wanted = null, base = null, steam = null, disposed = false;
+  let rayHit = null, mixer = null, voices = null, score = null, wanted = null, base = null, disposed = false;
   let beforeDown = 'combat', bedOn = false, muffled = false, threat = 0, heart = 0, maxHp = 0, paused = false;
   const next = { drip: 2, creak: 6, thunder: 9, voice: 1.5 };
   const hurtAt = new WeakMap();
@@ -170,6 +172,8 @@ export async function create(ctx) {
     if (eye.distanceTo(at) < 1.6 && !env.raycast(at, from, along)) play('near_miss', { pos: at, delay: along / SLUG });
   }
 
+  const gunHeat = createGunHeat({ play, now: () => ac.currentTime, weapons: () => ctx.systems.weapons, body: () => ctx.systems.player?.pos });
+
   const on = {
     shot(p) {
       const foe = kindOf(p?.enemy ?? p?.source ?? p?.owner), pos = pointOf(p);
@@ -180,6 +184,7 @@ export async function create(ctx) {
         return;
       }
       const own = p?.source === 'player' || p?.source === ctx.systems.player;
+      if (own) gunHeat.fired();
       play(w.includes('hull') ? 'hullgate' : /deep|long/.test(w) ? 'deepline' : 'tidebreaker', { pos, own });
       // The Tidebreaker throws its spent rivets clear; some are heard landing.
       if (own && pos && w.includes('tide') && Math.random() < 0.45) {
@@ -215,15 +220,10 @@ export async function create(ctx) {
     melee: (p) => play('splitter', { pos: pointOf(p) }),
     'player:damage': (p) => play('hurt', { gain: clamp(0.6 + (p?.amount ?? p?.damage ?? 20) / 60, 0.6, 1.1) }),
     'player:down'() { play('down'); music('down'); },
-    'vent:start'(p) {
-      const pos = pointOf(p);
-      play('vent_open', { pos });
-      steam?.stop(0.1);
-      steam = play('vent_steam', { pos, fade: 0.08 });
-    },
-    'vent:clean'(p) { steam?.stop(0.12); steam = null; play('vent_clean', { pos: pointOf(p) }); },
-    'vent:end'(p) { steam?.stop(0.5); steam = null; play('vent_close', { pos: pointOf(p) }); },
-    'vent:miss': (p) => play('vent_scald', { pos: pointOf(p) }),
+    'vent:start': (p) => gunHeat.start(p),
+    'vent:end': (p) => gunHeat.end(p),
+    'vent:cold': (p) => gunHeat.cold(p),
+    overheat: (p) => gunHeat.locked(p),
     'cover:enter': (p) => play('cover_slam', { pos: pointOf(p) }),
     'wave:start'(p) {
       const wave = p?.wave ?? p?.n ?? (typeof p === 'number' ? p : ctx.systems.horde?.wave) ?? 1;
@@ -336,6 +336,7 @@ export async function create(ctx) {
       placeLife(dt);
       enemyVoices(dt);
       condition(dt);
+      gunHeat.update();
     },
     dispose() {
       disposed = true;

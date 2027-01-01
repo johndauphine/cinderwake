@@ -159,6 +159,13 @@ function torso(b) {
   for (const s of [-1, 1]) for (let k = 0; k < 6; k++) br.push([s * lerp(0.176, 0.09, smooth(0.35, 1, k / 5)), lerp(0.03, -0.15, k / 5)]);
   b.add(scatter(back, br, rivet(0.0046), 0.0018), SURF.steel, 'chest');
 
+  // Shoulder gussets: a padded cap from the side of the chest into the sleeve, so the armhole stays shut at any reach.
+  const cap = new Loft([
+    { t: 0, c: [0.17, 1.452, -0.012], rx: 0.1, rf: 0.112, rb: 0.115, n: 2.3 }, { t: 0.45, c: [0.25, 1.476, -0.014], rx: 0.099, rf: 0.107, rb: 0.111, n: 2.2 },
+    { t: 0.8, c: [0.312, 1.484, -0.015], rx: 0.087, rf: 0.095, rb: 0.098 }, { t: 1, c: [0.35, 1.482, -0.015], rx: 0.04, rf: 0.045, rb: 0.045 },
+  ]);
+  b.both(cap.mesh(18, 9, { capEnd: true, disp: (th, t) => 0.0035 * Math.sin(t * 26 + Math.sin(th * 2)) }), SURF.quilt, (x) => { const c = smooth(0.17, 0.25, x), u = 0.75 * smooth(0.25, 0.35, x); return [['chest', 1 - c], ['clavicleL', c * (1 - u)], ['upperArmL', c * u]]; }, UNDER);
+
   // Padded flank gussets close the gap between front and back plates.
   b.both(grid((u, t) => { const p = CUIRASS.at(u, t, -0.004 + 0.0035 * Math.sin(t * 34)); return [p.x, p.y, p.z]; }, range(-62 * DEG, 62 * DEG, 14), range(0.02, 0.86, 16)), SURF.quilt, 'chest', UNDER);
   // Flank: two webbing straps with buckles over the open side.
@@ -183,16 +190,16 @@ function torso(b) {
 }
 // ---------------------------------------------------------------- collar and helmet
 
-// A flat-topped wedge: slab sides, a raked crown and a face that comes to a blunt vertical prow under the slot.
+// An upturned hull: sides that lean in, a crown that runs back in one long curve and a blunt prow under the slot.
 const HELMET = new Loft([
   { t: 0, c: [0, 1.632, 0.002], rx: 0.1, rf: 0.112, rb: 0.108, n: 2.7 },
   { t: 0.15, c: [0, 1.682, 0.004], rx: 0.119, rf: 0.146, rb: 0.126, n: 2.7 },
   { t: 0.36, c: [0, 1.752, 0.006], rx: 0.131, rf: 0.168, rb: 0.144, n: 2.9 },
   { t: 0.55, c: [0, 1.818, 0.006], rx: 0.135, rf: 0.166, rb: 0.152, n: 3.1 },
-  { t: 0.72, c: [0, 1.868, 0.0], rx: 0.121, rf: 0.128, rb: 0.14, n: 3 },
-  { t: 0.83, c: [0, 1.892, -0.012], rx: 0.094, rf: 0.088, rb: 0.112, n: 3 },
-  { t: 0.9, c: [0, 1.901, -0.02], rx: 0.07, rf: 0.06, rb: 0.084, n: 3 },
-  { t: 1, c: [0, 1.904, -0.024], rx: 0.004, rf: 0.004, rb: 0.004, n: 2 },
+  { t: 0.7, c: [0, 1.868, 0.0], rx: 0.12, rf: 0.142, rb: 0.156, n: 2.6 },
+  { t: 0.81, c: [0, 1.9, -0.012], rx: 0.1, rf: 0.116, rb: 0.144, n: 2.4 },
+  { t: 0.91, c: [0, 1.916, -0.026], rx: 0.07, rf: 0.08, rb: 0.108, n: 2.2 },
+  { t: 1, c: [0, 1.921, -0.034], rx: 0.004, rf: 0.004, rb: 0.004, n: 2 },
 ]);
 /** Height on the helmet, on a nominal 1.628 to 1.998 scale that is independent of the final proportions. */
 const helT = (y) => (y - 1.628) / 0.37;
@@ -201,7 +208,7 @@ const SLIT = { y: 1.812, half: 0.0165, span: 61 * DEG, R: 0.148 };
 function collarAndHelmet(b) {
   // Gorget: a low forged ring, higher at the nape, closed by three over-centre clamps.
   const cm = place([0, 1.545, 0], [9, 0, 0], [1.08, 1, 1]);
-  b.add(xf(lathe([[0.15, -0.03, 0], [0.2, -0.026], [0.205, -0.012], [0.182, 0.03], [0.168, 0.034], [0.146, 0.026], [0.139, -0.02, 0]], 72, { r: 0.003 }), cm), SURF.plateDark, 'chest');
+  b.add(xf(lathe([[0.15, -0.03, 0], [0.2, -0.026], [0.205, -0.012], [0.182, 0.03], [0.168, 0.034], [0.146, 0.026], [0.139, -0.02, 0]], 72, { r: 0.003 }), cm), SURF.brass, 'chest');
   b.add(xf(lathe([[0.194, -0.04, 0], [0.208, -0.036], [0.208, -0.028], [0.194, -0.024, 0]], 64, { r: 0.002 }), cm), SURF.rubber, 'chest');
   const clamp3 = join(
     block(place([0.197, 0.0, 0], [0, 90, 0]), 0.052, 0.04, 0.012, { r: 0.005 }),
@@ -248,18 +255,15 @@ function collarAndHelmet(b) {
   // The prow itself: one broad forged rib in the same steel, so the slot stays the only opening in the face.
   b.add(plate((x, y, h) => face(x, y, h + prow(x) + 0.004), outline([[-0.024, 0.05], [0.024, 0.05], [0.03, 0.01], [0.014, -0.066], [-0.014, -0.066], [-0.03, 0.01]], 0.004, 0.012), { t: 0.02, b: 0.0036, loops: 3 }), SURF.plate, 'head');
 
-  // Crown: five flat plates laid over the shell, so the top is all planes and hard breaks. Forehead, two temples, a cap
-  // and a rear slope, each lapped over the next like hull plating. A low lamp rail sits off centre on the right.
-  const panel = (pos, n, up, pts, o = {}) => {
-    const z = v(...n).normalize(), y = v(...up).addScaledVector(z, -v(...up).dot(z)).normalize();
-    b.add(plate(flatMap(new THREE.Matrix4().makeBasis(v().crossVectors(y, z), y, z).setPosition(...pos)), outline(pts, 0.006, 0.016), { t: 0.034, b: 0.0032, loops: 3, face: [[0.009, 0], [0.0105, -0.002]] }), o.surf || SURF.plate, 'head');
-  };
-  panel([0, 1.9, 0.143], [0, 0.62, 0.78], [0, 1, 0], [[-0.082, -0.036], [0.082, -0.036], [0.062, 0.05], [-0.062, 0.05]]);
-  for (const s of [-1, 1]) panel([s * 0.112, 1.9, 0.064], [s * 0.72, 0.56, 0.42], [0, 1, 0], [[-0.062, -0.04], [0.062, -0.04], [0.048, 0.048], [-0.048, 0.048]], { surf: SURF.plateDark });
-  for (const s of [-1, 1]) panel([s * 0.114, 1.898, -0.066], [s * 0.8, 0.58, -0.16], [0, 1, 0], [[-0.07, -0.044], [0.07, -0.044], [0.058, 0.044], [-0.058, 0.044]]);
-  panel([0, 1.94, -0.012], [0, 1, 0.04], [0, 0, 1], [[-0.074, -0.082], [0.074, -0.082], [0.088, 0.0], [0.062, 0.088], [-0.062, 0.088], [-0.088, 0.0]]);
-  panel([0, 1.894, -0.14], [0, 0.6, -0.8], [0, 1, 0], [[-0.086, -0.04], [0.086, -0.04], [0.068, 0.044], [-0.068, 0.044]], { surf: SURF.plateDark });  const rail = place([-0.118, 1.908, -0.062], [0, 0, 54]);
-  b.add(xf(join(block(place([0, 0.012, 0], [-90, 0, 0]), 0.022, 0.13, 0.016, { r: 0.004 }), block(place([0, 0.024, 0.044], [-90, 0, 0]), 0.03, 0.05, 0.026, { r: 0.005 })), rail), SURF.iron, 'head');
+  // Crown: the shell runs over unbroken, like an upturned hull. A keel is riveted along the middle from brow to nape and
+  // one lapped strake lies either side of it, following the same curve.
+  const over = [...range(0.66, 0.94, 5).map((t) => [90, t]), ...range(0.94, 0.5, 8).map((t) => [270, t])].map(([d, t]) => HELMET.at(d * DEG, helT(1.628) + t, 0.002).setX(0));
+  b.add(sweep(new Path(over, { up: (q) => v(0, q.y - 1.77, q.z) }), bevel([[-0.03, -0.004], [-0.027, 0.006], [-0.011, 0.009], [-0.007, 0.021], [0.007, 0.021], [0.011, 0.009], [0.027, 0.006], [0.03, -0.004]], 0.002, { closed: true, seg: 1 }), 24, { scale: (t) => 0.72 + 0.28 * Math.sin(Math.PI * t) ** 0.5 }), SURF.plateDark, 'head');
+  for (const s of [-1, 1]) {
+    const strake = HELMET.map(90 - s * 74, 0.7, { h: 0.0015 });
+    b.add(plate((x, y, h) => strake(x * (1 - 1.6 * Math.max(0, y)), y, h), outline([[-0.098, -0.026], [0.07, -0.034], [0.082, 0.004], [0.05, 0.034], [-0.066, 0.036], [-0.1, 0.01]], 0.012, 0.014), { t: 0.007, b: 0.002, loops: 3, face: [[0.007, 0], [0.0085, -0.0012]] }), SURF.plate, 'head');
+    b.add(scatter((x, y, h) => strake(x * (1 - 1.6 * Math.max(0, y)), y, h), [[-0.084, -0.012], [-0.03, -0.018], [0.024, -0.021], [0.066, -0.018]], rivet(0.0042), 0.001), SURF.steel, 'head');
+  }
 
   // Seam where the helm drops into the gorget.
   const y0 = helT(1.655) * HELMET.length, y1 = helT(1.676) * HELMET.length;
@@ -420,7 +424,7 @@ function pauldrons(b) {
 
   // Right: three sprung lames wrapped round the shoulder like roof slates, the middle one painted. Built on the left
   // arm and mirrored. The cage runs along the arm, from past the joint up toward the neck.
-  const lames = [[-0.128, 0.004, 0.112, 0.05, 'upperArmR'], [-0.058, 0.012, 0.142, 0.052, () => [['pauldronR', 0.5], ['upperArmR', 0.5]]], [0.012, 0.02, 0.158, 0.05, 'pauldronR']];
+  const lames = [[-0.13, 0.002, 0.092, 0.044, 'upperArmR'], [-0.068, 0.008, 0.108, 0.045, () => [['pauldronR', 0.5], ['upperArmR', 0.5]]], [-0.006, 0.014, 0.118, 0.044, 'pauldronR']];
   lames.forEach(([y, h, w, half, skin], k) => {
     const map = SHOULDER_CAGE.map(-6, (y + 0.2) / 0.3, { h }), o = outline([[-w, -half * 0.5], [-w * 0.72, -half], [w * 0.72, -half], [w, -half * 0.5], [w * 0.96, half * 0.7], [w * 0.8, half], [-w * 0.8, half], [-w * 0.96, half * 0.7]], 0.014, 0.014);
     const lip = (x, yy, hh) => map(x, yy, hh + 0.007 * (1 - smooth(-half, -half * 0.35, yy)));
@@ -451,11 +455,11 @@ const foreT = (y) => (y + 0.565) / 0.255;
 
 function arms(b) {
   const crease = (th, t) => 0.0035 * Math.sin(t * 34 + Math.sin(th * 2 + 1) * 1.6) + 0.002 * Math.sin(t * 61 + th * 2);
-  b.both(A(SLEEVE.mesh(20, 14, { disp: crease })), SURF.quilt, armSkin, UNDER);
+  b.both(A(SLEEVE.mesh(20, 14, { disp: crease, capEnd: true })), SURF.quilt, armSkin, UNDER);
   b.both(A(FORE.mesh(20, 6)), SURF.quilt, armSkin, UNDER);
-  const elbow = new Loft([{ t: 0, c: [0, -0.355, 0], rx: 0.0604, rf: 0.0638 }, { t: 0.5, c: [0, -0.302, 0], rx: 0.0604, rf: 0.0638 }, { t: 1, c: [0, -0.25, 0], rx: 0.0627, rf: 0.0661 }]);
-  b.both(A(bellows(elbow, 0, 1, 5, 0.002, 0.0125, 22)), SURF.rubber, armSkin, UNDER);
-  const em = elbow.map(-62, 0.5, { h: 0.019, flat: 0.3 });
+  const elbow = new Loft([{ t: 0, c: [0, -0.372, 0], rx: 0.0795, rf: 0.0838, rb: 0.085 }, { t: 0.5, c: [0, -0.302, 0], rx: 0.0755, rf: 0.0805, rb: 0.0815 }, { t: 1, c: [0, -0.232, 0], rx: 0.0762, rf: 0.0812, rb: 0.0822 }]);
+  b.both(A(bellows(elbow, 0, 1, 4, -0.003, 0.0055, 22)), SURF.rubber, armSkin, UNDER);
+  const em = elbow.map(-62, 0.5, { h: 0.007, flat: 0.3 });
   b.both(A(plate(em, disc(0.043, 28), { t: 0.01, b: 0.0026, crown: 0.012, loops: 4, back: true, face: [[0.008, 0], [0.0095, -0.0018]] })), SURF.plate, 'lowerArmL');
   b.both(A(seat(em, bolt(0.009, 0.007), 0, 0, 0.0105)), SURF.brass, 'lowerArmL');
   b.both(A(band(SLEEVE, 0.42, 0.024, 0.0035, 0.004, 40)), SURF.web, 'upperArmL');
@@ -468,7 +472,7 @@ function arms(b) {
   b.both(A(plate(out, vo, { t: 0.01, b: 0.0026, loops: 5, back: true, face: [[0.008, 0.0014], [0.012, 0.0014, 1], [0.0145, -0.001]] })), SURF.plate, 'lowerArmL');
   b.both(A(plate(inn, outline([[-0.082, 0.07], [0.082, 0.07], [0.072, -0.075], [-0.072, -0.075]], 0.014, 0.018), { t: 0.007, b: 0.002, loops: 3, face: [[0.008, 0], [0.01, -0.0015]] })), SURF.plateDark, 'lowerArmL');
   b.both(A(scatter(out, [[-0.052, 0.068], [0.052, 0.068], [-0.043, -0.062], [0.043, -0.062]], rivet(0.0048), 0.001)), SURF.steel, 'lowerArmL');
-  for (const y of [0.042, -0.036]) for (const [d, s] of [[76, SURF.steel], [256, SURF.iron]]) b.both(A(latch(FORE.map(d, foreT(-0.438 + y), { h: 0.0155 }), 0, 0, 0, 0.036)), s, 'lowerArmL');
+  for (const y of [0.042, -0.036]) for (const [d, s] of [[76, SURF.steel], [256, SURF.iron]]) b.both(A(latch(FORE.map(d, foreT(-0.438 + y), { h: 0.0035 }), 0, 0, 0, 0.03)), s, 'lowerArmL');
   // Left forearm: depth gauge. Right forearm: coolant junction feeding the weapon hand.
   b.add(A(seat(out, join(
     lathe([[0.027, -0.004, 0], [0.029, 0.004], [0.029, 0.016], [0.024, 0.02], [0.0225, 0.014], [0.0001, 0.0135, 0]], 30),
@@ -479,7 +483,7 @@ function arms(b) {
     seat(out, join(lathe([[0.02, -0.004, 0], [0.02, 0.01], [0.015, 0.015], [0.0001, 0.016, 0]], 20), ringOf(bolt(0.003, 0.004), 5, 0.0155, { y: 0.0085 })), 0, 0.03),
   ))), SURF.brass, 'lowerArmR');
   // Coolant line from the pack, clipped down the outside of the right arm.
-  const line = [[0.03, -95, 0.045], [-0.05, -74, 0.034], [-0.13, -58, 0.02], [-0.21, -46, 0.017], [-0.29, -30, 0.036], [-0.36, -24, 0.03]].map(([y, d, h]) => {
+  const line = [[0.03, -95, 0.045], [-0.05, -74, 0.034], [-0.13, -58, 0.02], [-0.21, -46, 0.017], [-0.29, -30, 0.04], [-0.36, -24, 0.034]].map(([y, d, h]) => {
     const up = y > -0.27;
     return (up ? SLEEVE : FORE).at(d * DEG, clamp(up ? (y + 0.285) / 0.34 : foreT(y)), h).applyMatrix4(ARM_MATRIX);
   });
@@ -606,15 +610,17 @@ const BOOT = new Loft([
 ], { forward: v(0, 1, 0) });
 
 function boots(b) {
-  b.both(BOOT.mesh(20, 16, { capStart: true, capEnd: true, disp: (th, t) => (Math.sin(th) > 0 ? 0.0025 * Math.sin(t * 70) * smooth(0.3, 0.42, t) * (1 - smooth(0.52, 0.62, t)) : 0) }), SURF.hideDark, footSkin, UNDER);
+  b.both(BOOT.mesh(20, 16, { capStart: true, capEnd: true, disp: (th, t) => (Math.sin(th) > 0 ? 0.0042 * Math.sin(t * 74 + Math.cos(th) * 1.5) * smooth(0.27, 0.36, t) * (1 - smooth(0.52, 0.62, t)) : 0) }), SURF.hideDark, footSkin, UNDER);
   const L = BOOT.length;
-  b.both(cuff(BOOT, [[0, 0.0055, 0], [0.02, 0.0065, 0], [0.05, 0.0065, 0], [0.082, 0.0065], [0.082, 0.0005]], 34), SURF.plate, 'toeL');
+  // Toe cap: hammered over the last, with a doubled back edge and a row of rivets through it.
+  b.both(cuff(BOOT, [[0, 0.004, 0], [0.018, 0.005, 0], [0.046, 0.005, 0], [0.05, 0.0085], [0.066, 0.0085], [0.066, 0.0005]], 30, { lump: (th, y) => 0.0035 * Math.exp(-(((th - Math.PI / 2) / 0.3) ** 2)) * smooth(0.012, 0.03, y) }), SURF.plate, 'toeL');
+  b.both(join([24, 57, 90, 123, 156].map((d) => { const o = BOOT.at(d * DEG, 0.058 / BOOT.length, 0.008), n = BOOT.normal(d * DEG, 0.058 / BOOT.length); return xf(rivet(0.0036), frameAt(o, n, v(0, 0, 1))); })), SURF.steel, 'toeL');
   b.both(cuff(BOOT, [[L * 0.8, 0.0005], [L * 0.8, 0.006], [L * 0.94, 0.006, 0], [L * 0.995, 0.005, 0]], 30), SURF.plateDark, 'footL');
   // Sole: welt, midsole and iron cleats.
   const foot = outline([[-0.034, 0.222], [0.036, 0.22], [0.066, 0.17], [0.066, 0.09], [0.054, 0], [0.056, -0.07], [0.034, -0.112], [-0.034, -0.112], [-0.054, -0.07], [-0.05, 0], [-0.06, 0.09], [-0.06, 0.17]], 0.024, 0.014);
   const sole = (y) => (x, z, h) => v(0.168 + x * 1.13, y + h, z * 1.055);
   b.both(plate(sole(0.041), foot, { t: 0.019, b: 0.0028, loops: 2, back: true }), SURF.rubber, footSkin);
-  b.both(plate(sole(0.047), foot.map(([x, y]) => [x * 0.96, y * 0.985]), { t: 0.007, b: 0.0016, loops: 1 }), SURF.hide, footSkin);
+  b.both(plate(sole(0.047), foot.map(([x, y]) => [x * 1.07, y * 1.015]), { t: 0.008, b: 0.0024, loops: 1 }), SURF.hide, footSkin);
   const cl = [];
   for (const [z, w] of [[0.19, 0.03], [0.15, 0.034], [0.11, 0.035], [0.07, 0.033], [-0.04, 0.03], [-0.085, 0.028]]) for (const s of [-1, 1]) cl.push(block(place([0.168 + s * w * 1.13, 0, z * 1.07], [90, 0, s * 8]), 0.038, 0.026, 0.026, { r: 0.005 }));
   b.both(join(cl), SURF.iron, footSkin);

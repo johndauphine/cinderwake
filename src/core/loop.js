@@ -12,7 +12,7 @@ const STUBS = {
     };
   },
   render: (ctx) => ({
-    stub: true, sun: null, addShake() {}, pulse() {}, setGrade() {},
+    stub: true, sun: null, addShake() {}, pulse() {}, setGrade() {}, async compiled() {},
     setSize(w, h) { ctx.renderer.setSize(w, h, false); },
     render() { ctx.renderer.render(ctx.scene, ctx.camera); },
   }),
@@ -36,6 +36,9 @@ function noop(name) {
     set(o, k, v) { o[k] = v; return true; },
   });
 }
+
+/** Starts fetching a system's files without creating it. loadSystem reports any error. */
+export const fetchSystem = (path) => import(path).catch(() => {});
 
 export async function loadSystem(ctx, name, path) {
   try {

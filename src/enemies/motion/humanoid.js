@@ -4,7 +4,7 @@
  */
 import { BONES, sampler } from './clips.js';
 import { reaction, sway as carried } from './reactions.js';
-import { buckle, clamp, ease, gait, mix, notch, pulse, spring, wrap, FOOT } from './common.js';
+import { buckle, clamp, ease, gait, jolted, mix, notch, pulse, spring, wrap, FOOT } from './common.js';
 
 const GAITS = ['stroll', 'walk', 'walkfast', 'run', 'sprint'];
 const out = { root: null, back: false };
@@ -135,7 +135,7 @@ export function potter(body) {
     const run = clamp((Math.hypot(e.vel.x, e.vel.z) - 2.4) / 1.2), stun = act.name === 'stagger' ? pulse(act.k, 0, 0.12, 0.78, 1) : 0;
     const aim = clamp(spring(e, 11, e.dead ? 0 : e.aimW * (1 - stun), 2.6, 0.8, dt), 0, 1.06), low = spring(e, 12, e.crouchW, 1.9, 0.72, dt);
     const ay = notch(spring(e, 2, e.lookYaw, 3.2, 0.58, dt), 0.12, 0.35 * (1 - e.moving)), ap = spring(e, 3, e.lookPitch * aim, 3.2, 0.62, dt);
-    const recoil = spring(e, 4, 0, 6, 0.4, dt), jolt = spring(e, 8, 0, 3.4, 0.32, dt), fx = spring(e, 5, 0, 3.1, 0.34, dt), fz = spring(e, 6, 0, 3.1, 0.34, dt), fy = spring(e, 7, 0, 2.7, 0.34, dt);
+    const hit = jolted(e), recoil = spring(e, 4, 0, 6, 0.4, dt), jolt = spring(e, 8, 0, 3.4, 0.32, dt), fx = spring(e, 5, 0, 3.1, 0.34, dt) + hit.pitch * 0.3, fz = spring(e, 6, 0, 3.1, 0.34, dt) + hit.roll * 0.3, fy = spring(e, 7, 0, 2.7, 0.34, dt);
     const lean = spring(e, 0, clamp(e.accF * 0.03, -0.16, 0.2), 2.2, 0.5, dt), roll = spring(e, 1, clamp(e.accS * 0.03, -0.14, 0.14), 2.2, 0.5, dt);
     const blade = aim * (1 - run) * 0.5, R = reaction(e), die = buckle(e), limp = e.dead ? ease(act.k / 0.4) : 0;
     // Which foot leads, -1..1. Hips follow it, chest and rifle answer the other way.
@@ -144,7 +144,7 @@ export function potter(body) {
     const stand = root ? root[0] : D.stand - 0.02 + Math.sin(e.phase * Math.PI * 4) * 0.018 * e.moving;
     const sag = 0.045 + low * 0.34 + stun * (R ? 0.04 : 0.16) + die.sag * 0.4 + die.tip * 0.36 - jolt * 0.05 + Math.abs(lead) * 0.018;
     const tx = die.tip * die.x * 0.5, tz = die.tip * die.z * 0.5, c0 = Math.cos(e.yaw), s0 = Math.sin(e.yaw);
-    p.root(id.hips, e.pos.x + tx * c0 + tz * s0, e.pos.y + e.rise + stand - 0.012 - sag, e.pos.z - tx * s0 + tz * c0, e.yaw - blade * 0.45 + (root ? root[2] * 0.7 : 0) - lead * 0.12,
+    p.root(id.hips, e.pos.x + tx * c0 + tz * s0 + hit.x * 0.055, e.pos.y + e.rise + stand - 0.012 - sag, e.pos.z - tx * s0 + tz * c0 + hit.z * 0.055, e.yaw - blade * 0.45 + (root ? root[2] * 0.7 : 0) - lead * 0.12,
       (root ? root[1] * 0.55 : 0) + low * 0.2 + lean + stun * 0.25 + die.tip * die.z * 1.35 + die.sag * 0.12, (root ? root[3] : 0) + roll - die.tip * die.x * 1.35 + die.wobble * 0.12);
     carried(e, id.hips, R, D.thigh + D.shin);
     body.legs(e, dt, S, env.ground, env.step);
@@ -215,12 +215,12 @@ export function bellows(body) {
     const gout = act.name === 'gout', inhale = gout ? ease(k / 0.2) * (1 - ease((k - 0.3) / 0.62)) : 0, blow = gout ? pulse(k, 0.26, 0.31, 0.88, 0.96) : 0;
     const slam = act.name === 'slam', rear = slam ? pulse(k, 0, 0.36, 0.44, 0.52) : 0, drop = slam ? pulse(k, 0.44, 0.52, 0.72, 1) : 0;
     const ay = spring(e, 2, e.lookYaw, 1.9, 0.55, dt), ap = spring(e, 3, e.lookPitch, 1.9, 0.6, dt);
-    const fx = spring(e, 5, 0, 2.0, 0.32, dt), fz = spring(e, 6, 0, 2.0, 0.32, dt), fy = spring(e, 7, 0, 1.8, 0.32, dt);
+    const hit = jolted(e), fx = spring(e, 5, 0, 2.0, 0.32, dt) + hit.pitch * 0.26, fz = spring(e, 6, 0, 2.0, 0.32, dt) + hit.roll * 0.26, fy = spring(e, 7, 0, 1.8, 0.32, dt);
     const lean = spring(e, 0, clamp(e.accF * 0.03, -0.1, 0.14), 1.5, 0.45, dt), roll = spring(e, 1, clamp(e.accS * 0.03, -0.1, 0.1), 1.5, 0.45, dt);
     const jolt = spring(e, 8, 0, 3.4, 0.28, dt), R = reaction(e), die = buckle(e), tx = die.tip * die.x * 0.7, tz = die.tip * die.z * 0.7, c0 = Math.cos(e.yaw), s0 = Math.sin(e.yaw);
 
     const stand = (root ? root[0] : D.stand - 0.03) - 0.03 + jolt * 0.05 - drop * 0.2 - rear * -0.02 - stun * 0.2 - blow * 0.05 - die.sag * 0.42 - die.tip * 0.22;
-    p.root(id.hips, e.pos.x + tx * c0 + tz * s0, e.pos.y + e.rise + stand, e.pos.z - tx * s0 + tz * c0, e.yaw + (root ? root[2] * 0.5 : 0),
+    p.root(id.hips, e.pos.x + tx * c0 + tz * s0 + hit.x * 0.07, e.pos.y + e.rise + stand, e.pos.z - tx * s0 + tz * c0 + hit.z * 0.07, e.yaw + (root ? root[2] * 0.5 : 0),
       (root ? root[1] * 0.4 : 0) + lean + drop * 0.25 - inhale * 0.06 + stun * 0.2 + die.tip * die.z * 1.2 + die.sag * 0.1, (root ? root[3] * 1.5 : 0) + roll - die.tip * die.x * 1.2 + die.wobble * 0.09);
     carried(e, id.hips, R, D.thigh + D.shin);
     body.legs(e, dt, S, env.ground, env.step);

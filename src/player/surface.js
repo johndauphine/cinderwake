@@ -9,15 +9,15 @@ export const LAYER = { steel: 0, quilt: 1, rubber: 2, web: 3, hide: 4, cast: 5, 
 
 /** tile: metres covered by one repeat of the detail layer. wear: how readily edges chip to bare metal or thread. */
 export const SURF = {
-  plate: { color: 0x656d70, rough: 0.4, metal: 0.92, layer: LAYER.steel, tile: 0.42, wear: 0.8 },
-  plateDark: { color: 0x454c50, rough: 0.5, metal: 0.88, layer: LAYER.steel, tile: 0.36, wear: 0.65 },
+  plate: { color: 0x34363a, rough: 0.44, metal: 0.72, layer: LAYER.steel, tile: 0.42, wear: 0.8 },
+  plateDark: { color: 0x232528, rough: 0.52, metal: 0.66, layer: LAYER.steel, tile: 0.36, wear: 0.65 },
   /** Faded hull paint on the salvaged hatch cover: the palest large shape on her. */
-  hatch: { color: 0x7f948a, rough: 0.46, metal: 0.12, layer: LAYER.steel, tile: 0.34, wear: 0.95 },
+  hatch: { color: 0x64776d, rough: 0.46, metal: 0.12, layer: LAYER.steel, tile: 0.34, wear: 0.95 },
   steel: { color: 0x8b8a86, rough: 0.36, metal: 1, layer: LAYER.turned, tile: 0.16, wear: 0.3 },
   iron: { color: 0x55555a, rough: 0.52, metal: 0.95, layer: LAYER.cast, tile: 0.2, wear: 0.6 },
-  brass: { color: 0x86704f, rough: 0.42, metal: 1, layer: LAYER.cast, tile: 0.22, wear: 0.65, patina: 0.55 },
+  brass: { color: 0x7c6440, rough: 0.46, metal: 1, layer: LAYER.cast, tile: 0.22, wear: 0.5, patina: 0.5 },
   copper: { color: 0xc67a52, rough: 0.42, metal: 1, layer: LAYER.turned, tile: 0.12, wear: 0.4, patina: 0.8 },
-  quilt: { color: 0x5f5a4b, rough: 0.92, metal: 0, layer: LAYER.quilt, tile: 0.27, wear: 0.1 },
+  quilt: { color: 0x575345, rough: 0.9, metal: 0, layer: LAYER.quilt, tile: 0.22, wear: 0.1 },
   canvas: { color: 0x625c4a, rough: 0.88, metal: 0, layer: LAYER.canvas, tile: 0.11, wear: 0.3 },
   rubber: { color: 0x2d3134, rough: 0.62, metal: 0, layer: LAYER.rubber, tile: 0.1, wear: 0.2 },
   web: { color: 0x4a4434, rough: 0.86, metal: 0, layer: LAYER.web, tile: 0.05, wear: 0.35 },
@@ -124,20 +124,19 @@ function buildLayers(N) {
     scratches(h, N, 46, 5, 0.1, 0.5);
     write(LAYER.steel, h, r, 1.5);
   }
-  // Padded canvas: hand-stitched rows that wander, some spaced wider than others, with loose cloth puckering off the
-  // thread. The padding is soft and uneven; wrinkles run across it, so the rows never read as a printed grid.
+  // Padded canvas: stitched diamonds, full in the middle and drawn tight at the thread, with short puckers running off it.
+  // The rows wander a little, as hand-guided work does. The weave is left out: at this scale it only reads as fur.
   {
     const [h, r] = make((u, v, i) => {
-      const wu = u + (broad[i] - 0.5) * 0.085 + 0.02 * Math.sin(v * Math.PI * 4), wv = v + (broad[mod(i + (N >> 1) * N, N * N)] - 0.5) * 0.085 + 0.025 * Math.sin(u * Math.PI * 2);
-      const a = (wu + wv) * 2 + 0.09 * Math.sin((wu + wv) * Math.PI * 2), b = (wu - wv) * 2 + 0.08 * Math.sin((wu - wv) * Math.PI * 2 + 1), da = tri(a + 0.5), db = tri(b + 0.5);
-      const ch = Math.min(da, db), run = da < db ? b : a, fill = 0.55 + 0.9 * mid[i];
-      const puff = sstep(0, 0.85, ch) * 0.42 * fill, near = sstep(0.32, 0.02, ch);
-      const pucker = Math.sin((run * 7 + mid[i] * 2.2) * Math.PI * 2) * near * 0.05 * fill;
+      const wu = u + (broad[i] - 0.5) * 0.03, wv = v + (broad[mod(i + (N >> 1) * N, N * N)] - 0.5) * 0.03;
+      const a = (wu + wv) * 2, b = (wu - wv) * 2, da = tri(a + 0.5), db = tri(b + 0.5);
+      const ch = Math.min(da, db), run = da < db ? b : a, fill = 0.85 + 0.3 * broad[i];
+      const puff = Math.sqrt(sstep(0, 1.1, ch)) * 0.46 * fill, near = sstep(0.32, 0.02, ch);
+      const pucker = Math.sin((run * 6 + broad[i] * 2) * Math.PI * 2) * near * sstep(0, 0.08, ch) * 0.028;
       const stitch = sstep(0.026, 0.01, ch) * sstep(0.3, 0.55, tri(run * 16));
-      const wrinkle = Math.sin((wu * 3 + broad[i] * 5) * Math.PI * 2) * 0.035, w = Math.sin(u * Math.PI * 2 * 128) * Math.sin(v * Math.PI * 2 * 128) * 0.012;
-      return [0.36 + puff + pucker + stitch * 0.05 - wrinkle + w + (broad[i] - 0.5) * 0.3, 0.55 + (mid[i] - 0.5) * 0.4 - stitch * 0.1];
+      return [0.3 + puff + pucker + stitch * 0.06, 0.55 + (broad[i] - 0.5) * 0.4 - stitch * 0.1];
     });
-    write(LAYER.quilt, h, r, 10.5);
+    write(LAYER.quilt, h, r, 8);
   }
   // Moulded rubber: fine grain, scuffs.
   {
@@ -255,12 +254,12 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
 
   if (vSurf.y > 0.5) {
     // Edges rub to bright metal with a thin dark halo of old oxide around the break.
-    // Handled areas go bright; most edges only dull, so wear never reads as an outline.
-    float use = smoothstep(0.42, 0.66, n1.x * 0.55 + n2.x * 0.5);
-    float w = edge * (0.12 + 0.6 * use) + (n3.y - 0.5) * 0.9 + (n2.x - 0.5) * 0.55 - (1.0 - ao) * 0.4;
+    // Bare metal needs contact: edges that stand proud, in the patches that get knocked. Every other edge stays black.
+    float use = smoothstep(0.52, 0.7, n1.x * 0.55 + n2.x * 0.5) * smoothstep(0.6, 0.92, ao);
+    float w = edge * 0.78 * use + (n3.y - 0.5) * 0.9 + (n2.x - 0.5) * 0.55 - (1.0 - ao) * 0.4 - 0.06;
     float bare = smoothstep(0.42, 0.62, w) * vSurf.w * (1.0 - paint * 0.4) * (0.35 + 0.65 * use);
     float halo = smoothstep(0.24, 0.42, w) * vSurf.w * (1.0 - bare);
-    vec3 bright = suitAlb.r > suitAlb.b * 1.5 ? min(suitAlb * 1.5, vec3(0.8)) : vec3(0.46, 0.45, 0.43);
+    vec3 bright = suitAlb.r > suitAlb.b * 1.5 ? min(suitAlb * 1.5, vec3(0.8)) : vec3(0.3, 0.29, 0.27);
     suitAlb = mix(suitAlb, vec3(0.075, 0.05, 0.036), halo * 0.42);
     suitAlb = mix(suitAlb, bright, bare * 0.85);
     suitMetal = mix(suitMetal, 1.0, bare);
@@ -340,7 +339,7 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
   const { detail, noise } = textures(ctx.renderer);
   const u = {
     tDetail: { value: detail }, tSuit: { value: noise }, uWet: { value: wet }, uFade: { value: 1 },
-    uHeat: { value: 0 }, uRim: { value: new THREE.Color(0.36, 0.38, 0.38) }, uStripe: { value: new THREE.Color(stripe) },
+    uHeat: { value: 0 }, uRim: { value: new THREE.Color(0.36, 0.36, 0.35) }, uStripe: { value: new THREE.Color(stripe) },
   };
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
   m.name = 'warden-suit';
@@ -373,7 +372,7 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
         reflectedLight.indirectSpecular *= clamp(pow(suitCav, 1.4) + 0.05, 0.0, 1.0);
         reflectedLight.directSpecular *= mix(0.55, 1.0, suitCav);`);
   };
-  m.customProgramCacheKey = () => 'warden-suit-9';
+  m.customProgramCacheKey = () => 'warden-suit-10';
   return m;
 }
 

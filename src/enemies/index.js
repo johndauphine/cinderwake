@@ -6,7 +6,7 @@
  *   opts  { spawn | kind, dir, from }   entrance: sluice and kiln walk in along dir, gantry drops from from.y
  *         { hpScale, damageScale, accuracy, aggression }   difficulty, all 1 by default
  *         { puppet: true, yaw }         no mind of its own; used by the bench
- * Also:      stun(e, seconds), lure(e, fort), pin(e, { point, normal, time }), executable(pos, dir, reach), stats
+ * Also:      stun(e, seconds), push(e, dir, force) (short shove, force in m/s; never the Saint), lure(e, fort), pin(e, { point, normal, time }), executable(pos, dir, reach), stats
  *            harm   weapons look for this and then leave part multipliers to damage(); do not rename or remove it
  *
  * An enemy: { type, pos (feet), vel, yaw, hp, maxHp, dead, staggered, radius, height, guard (its Lantern) }.
@@ -50,7 +50,7 @@ export async function create(ctx) {
   const env = { clips, ground, step: footfall, footing: createFooting(ctx, ground) };
   const { crowds, ms } = await fire(ctx, surfaces, SPECIES, env);
   const list = [], wrecks = [], pools = Object.fromEntries(Object.keys(SPECIES).map((k) => [k, []]));
-  const slag = createSlag(ctx, ground);
+  const slag = createSlag(ctx, ground, surfaces.shared.tCrackle);
   ctx.scene.add(slag.mesh);
 
   const stats = { load: ms, think: 0, pose: 0, write: 0, drawn: 0 };
@@ -59,6 +59,7 @@ export async function create(ctx) {
     spawn, clear,
     damage: (e, hit) => harm.damage(e, hit),
     stun(e, dur = 1.5) { if (e && !e.dead && e.type !== 'saint') harm.stagger(e, dur); },
+    push: (e, dir, force) => brain.push(e, dir, force),
     lure: (e, fort) => brain.lure(e, fort),
     pin: (e, o) => harm.pin(e, o),
     /** The staggered enemy in front of `pos`, if any, for the player's splitter. */
@@ -109,7 +110,7 @@ export async function create(ctx) {
     if (slot < 0) return null;
     const e = pools[type].pop() || new Being(type, spec);
     e.slot = slot; e.puppet = !!o.puppet;
-    e.goal ||= new THREE.Vector3(); e.lastSeen ||= new THREE.Vector3(); e.jump ||= new THREE.Vector3();
+    e.goal ||= new THREE.Vector3(); e.lastSeen ||= new THREE.Vector3(); e.jump ||= new THREE.Vector3(); (e.shove ||= new THREE.Vector3()).set(0, 0, 0);
     // Away from an entrance nobody has cleared the ground, so find some. The Saint is wider than any door and always needs it.
     if (!e.puppet && (type === 'saint' || !(o.spawn || o).kind)) pos = brain.berth(pos, type === 'saint' ? 2.2 : spec.radius);
     const p = S.player?.pos, yaw = o.yaw ?? (p ? Math.atan2(p.x - pos.x, p.z - pos.z) : 0);

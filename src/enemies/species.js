@@ -6,6 +6,8 @@
  * extra:   further volumes for weak points that must win over the armour round them: [bone, part, centre, half size]
  * core:    parts that show the molten core, and the plate that covers each (null if always open).
  * heat:    resting glow per bone, 0..1; anything not listed gets `glow`.
+ * fuse:    how much hotter a bone gets as an attack is prepared.
+ * melt:    0..1, how far the crust on a bone's slag has melted away, leaving it evenly bright.
  */
 import * as potterModel from './models/potter.js';
 import * as shardModel from './models/shard.js';
@@ -24,9 +26,9 @@ const limbs = (o) => Object.fromEntries(Object.entries(o).flatMap(([bone, part])
 
 export const SPECIES = {
   shard: {
-    ...shardModel, animate: shard, homes: shard.homes, max: 24, detail: 0.25, lod: [8, 18],
+    ...shardModel, animate: shard, homes: shard.homes, max: 24, detail: 0.235, lod: [8, 18],
     hp: 60, radius: 0.42, height: 1.15, eye: 0.9, mass: 60, speed: 6.4, stroll: 2.2, accel: 20, turn: 7.5, poise: 30, stagger: 1.0, glow: 0.12,
-    heat: { chest: 1, lames: 1, body: 0.9, head: 1, mask: 0.9, rump: 0.8 }, core: { chest: 'lames', rump: 'haunch', head: 'mask', body: null },
+    heat: { chest: 1.1, lames: 1, body: 1.1, neck: 0.3, head: 0.75, mask: 0.75, rump: 1.1 }, fuse: { neck: 1.3, head: 0.85 }, melt: { chest: 0.5, body: 0.5, rump: 0.5, neck: 0.5 }, core: { chest: 'lames', rump: 'haunch', head: 'mask', body: null },
     parts: { body: 'body', chest: 'chest', rump: 'rump', neck: 'head', ...limbs({ fore: 'arm', thigh: 'leg' }) }, pad: 0.045,
     doll: ['body', 'chest', 'rump', 'neck', 'head', ...pair((k) => [`fore${k}`, `blade${k}`, `thigh${k}`, `shin${k}`, `toe${k}`])],
   },
@@ -52,7 +54,7 @@ export const SPECIES = {
   saint: {
     ...saintModel, animate: saint, homes: saint.homes, max: 1, lod: [30, 60],
     hp: 6000, radius: 1.35, height: 4.4, eye: 3.9, mass: 5200, speed: 1.5, stroll: 1.2, accel: 1.4, turn: 0.55, poise: 1500, stagger: 3.2, glow: 0.12,
-    heat: { body: 1.1, hood: 1.15, crucible: 1.3, halo: 0.5, coreF: 0.9, coreL: 0.9, coreR: 0.9 }, core: {},
+    heat: { body: 0.4, hood: 0.5, crucible: 0.62, halo: 0.25, coreF: 1.45, coreL: 1.45, coreR: 1.45, pit0: 0, pit1: 0, pit2: 0 }, fuse: { crucible: 0.95 }, melt: { coreF: 1, coreL: 1, coreR: 1 }, core: {},
     parts: { body: 'body', hood: 'head', crucible: 'crucible', ...Object.fromEntries(saintModel.LEGS.map((_, i) => [`hip${i}`, `leg${i}`])) }, pad: 0.05,
   },
 };

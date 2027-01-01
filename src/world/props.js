@@ -124,7 +124,7 @@ export function createProps(kit, f) {
           f.rivets(v3(x - 0.075, 0.03, s * (z + 0.01)), v3(x + 0.075, 0.03, s * (z + 0.01)), 2, v3(0, 1, 0), 0.02);
         }
       }
-      const n = Math.floor((l - 0.3) / 0.19), g = drum(0.07, d - 0.18, 12, 0.01);
+      const n = Math.floor((l - 0.3) / 0.19), g = drum(0.07, d - 0.18, 24, 0.01);
       for (let i = 0; i < n; i++) {
         if (rng() < 0.08) continue;
         const x = (i - (n - 1) / 2) * 0.19;
@@ -194,11 +194,12 @@ export function createProps(kit, f) {
       const len = l - 0.1, e = 0.36;
       kit.in(M(0, cy, 0, 0, 0, Math.PI / 2), () => {
         const half = len / 2;
-        const prof = [[0, -half], [r * 0.45, -half + 0.04], [r * 0.78, -half + 0.14], [r * 0.95, -half + 0.27], [r, -half + e], [r, half - e], [r * 0.95, half - 0.27], [r * 0.78, half - 0.14], [r * 0.45, half - 0.04], [0, half]];
-        kit.add('verdigrisCopper', lathe(prof, 36), null, { streak: 0.9 });
+        const head = Array.from({ length: 9 }, (_, i) => [r * Math.sin((i / 8) * Math.PI / 2), half - e + e * Math.cos((i / 8) * Math.PI / 2)]);
+        const prof = [...head.map(([x, y]) => [x, -y]), ...head.slice().reverse()];
+        kit.add('verdigrisCopper', lathe(prof, 56), null, { streak: 0.9 });
         // Lapped straps with rivets both sides.
-        for (const y of [-half + e, -half * 0.33, half * 0.33, half - e]) {
-          kit.add('verdigrisCopper', lathe([[r, y - 0.09], [r + 0.014, y - 0.082], [r + 0.014, y + 0.082], [r, y + 0.09]], 36), null, { tint: [0.85, 0.85, 0.85] });
+        for (const y of [-half + e + 0.1, -half * 0.33, half * 0.33, half - e - 0.1]) {
+          kit.add('verdigrisCopper', lathe([[r, y - 0.09], [r + 0.014, y - 0.082], [r + 0.014, y + 0.082], [r, y + 0.09]], 56), null, { tint: [0.85, 0.85, 0.85] });
           for (const s of [-0.055, 0.055]) f.boltRing(v3(0, y + s, 0), v3(0, 1, 0), r + 0.012, 0, 0.02);
           for (let i = 0; i < 40; i++) {
             const a = (i / 40) * 6.283, n = v3(Math.cos(a), 0, Math.sin(a));
@@ -295,11 +296,11 @@ export function createProps(kit, f) {
         for (const s of [-1, 1]) {
           f.box('blackIron', l - 0.1, 0.16, 0.08, 0, 0.34, s * 0.36, { c: 0.014 });
           for (const x of [-0.78, 0.78]) {
-            kit.add('blackIron', lathe([[0.06, -0.06], [0.1, -0.055], [0.1, -0.02], [0.2, -0.015], [0.235, -0.045], [0.24, 0.025], [0.29, 0.03], [0.285, 0.06], [0.06, 0.06]], 26), M(x, 0.27, s * 0.46, 0, (-s * Math.PI) / 2), { tint: IRON });
+            kit.add('blackIron', lathe([[0.06, -0.06], [0.1, -0.055], [0.1, -0.02], [0.2, -0.015], [0.235, -0.045], [0.24, 0.025], [0.29, 0.03], [0.285, 0.06], [0.06, 0.06]], 36), M(x, 0.27, s * 0.46, 0, (-s * Math.PI) / 2), { tint: IRON });
             f.box('blackIron', 0.24, 0.2, 0.09, x, 0.31, s * 0.55, { c: 0.02 });
           }
           f.box('blackIron', 0.1, 0.2, d - 0.35, s * (l / 2 - 0.06), 0.36, 0, { c: 0.02 });
-          kit.add('blackIron', drum(0.1, 0.05, 18), M(s * (l / 2 - 0.01), 0.36, 0, 0, 0, Math.PI / 2));
+          kit.add('blackIron', drum(0.1, 0.05, 28), M(s * (l / 2 - 0.01), 0.36, 0, 0, 0, Math.PI / 2));
           // Rocker horn that the hopper tips on.
           kit.add('rivetPlate', extrude([[-0.26, 0.4], [0.26, 0.4], [0.12, 0.98], [-0.12, 0.98]], 0.05), M(s * (l / 2 - 0.16), 0, 0, Math.PI / 2));
         }
@@ -416,7 +417,13 @@ export function createProps(kit, f) {
 
   /** Pouring ladle: lined iron shell with bands, trunnions and a lip. Base at y = 0. */
   function ladle(r, h, hot) {
-    kit.add('blackIron', lathe([[0, 0], [r * 0.7, 0.01], [r * 0.82, 0.07], [r * 0.86, 0.16], [r * 0.98, h - 0.14], [r * 1.02, h - 0.125], [r * 1.045, h - 0.1], [r * 1.05, h - 0.06], [r * 1.045, h - 0.025], [r * 1.02, h - 0.005], [r * 0.97, h], [r * 0.92, h - 0.006], [r * 0.89, h - 0.03], [r * 0.87, h - 0.07], [r * 0.8, h * 0.72]], 60, { wobble: 0.02 }), null, { tint: IRON });
+    const shell = lathe([[0, 0], [r * 0.7, 0.01], [r * 0.82, 0.07], [r * 0.86, 0.16], [r * 0.98, h - 0.14], [r * 1.02, h - 0.125], [r * 1.045, h - 0.1], [r * 1.05, h - 0.06], [r * 1.045, h - 0.025], [r * 1.02, h - 0.005], [r * 0.97, h], [r * 0.92, h - 0.006], [r * 0.89, h - 0.03], [r * 0.87, h - 0.07], [r * 0.8, h * 0.72]], 60, { wobble: 0.02 }), q = shell.attributes.position;
+    // The rim is drawn out into a pouring lip at +Z.
+    for (let i = 0; i < q.count; i++) {
+      const x = q.getX(i), y = q.getY(i), z = q.getZ(i), k = Math.exp(-(((Math.atan2(z, x) - Math.PI / 2) / 0.2) ** 2)) * Math.max(0, (y / h - 0.72) / 0.28) ** 1.5;
+      if (z > 0) q.setXYZ(i, x * (1 - k * 0.12), y - k * 0.05 * h, z + k * r * 0.26);
+    }
+    kit.add('blackIron', f.creased(shell, 0.6), null, { tint: IRON });
     kit.add(hot ? 'moltenSlag' : 'basaltFloor', lathe([[r * 0.85, 0], [0, 0.03]], 26, { wobble: 0.03 }), M(0, h * 0.72, 0), { tint: hot ? undefined : SOOT, grime: 0 });
     for (const t of [0.22, 0.62]) {
       const R = r * (0.86 + 0.12 * ((h * t - 0.16) / (h - 0.28)));
@@ -427,11 +434,6 @@ export function createProps(kit, f) {
       kit.add('blackIron', drum(r * 0.13, 0.26, 18, 0.02), M(s * (r + 0.06), h * 0.62, 0, 0, 0, Math.PI / 2));
       f.box('rivetPlate', 0.05, h * 0.3, r * 0.6, s * (r * 0.95 + 0.02), h * 0.62, 0);
     }
-    // Pouring lip: a round-bottomed trough let into the rim.
-    const lip = [];
-    for (let i = 0; i <= 12; i++) { const a = Math.PI + (i / 12) * Math.PI; lip.push([Math.cos(a) * r * 0.2, Math.sin(a) * r * 0.16]); }
-    for (let i = 12; i >= 0; i--) { const a = Math.PI + (i / 12) * Math.PI; lip.push([Math.cos(a) * r * 0.155, Math.sin(a) * r * 0.115]); }
-    kit.add('blackIron', f.creased(extrude(lip, r * 0.42), 0.5), M(0, h + 0.005, r * 1.1, 0, 0.16), { tint: IRON });
   }
 
   /** Fallen chips and small stones that seat a stone prop on the ground. Visual only, all below knee height. */

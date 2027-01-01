@@ -8,7 +8,7 @@ import { createFx } from './fx.js';
 import { createSea } from './sea.js';
 import { createSigns } from './signs.js';
 import { buildNav } from './nav.js';
-import { FORTS, PLAYER_START, buildColliders, buildCovers, buildSpawns, heightAt } from './layout.js';
+import { FORTS, PLAYER_START, WATER, buildColliders, buildCovers, buildSpawns, heightAt } from './layout.js';
 
 export async function create(ctx) {
   const group = new THREE.Group();
@@ -21,6 +21,7 @@ export async function create(ctx) {
   const out = { fires: [], falls: [], lamps: [], hangs: [], sheets: [] };
   buildShell(kit, fittings, props, out);
   kit.build();
+  ctx.systems.materials.setWaterline(WATER);
   createSigns(ctx, group);
   const fx = createFx(ctx, group, kit, fittings, props, out);
   const sea = createSea(ctx, group);

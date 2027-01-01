@@ -22,12 +22,14 @@ export class Being {
     this.capsule = spec.flies ? null : { pos: this.pos, radius: spec.radius, height: spec.height, stepHeight: type === 'saint' ? 0.7 : 0.4, mass: spec.mass, solid: true };
     this.react = { clip: null, t: 0, rate: 1, gain: 0, last: 0, yaw: 0 };
     this.push = { x: 0, z: -1 };        // which way the last blow sent it, in its own frame
+    this.knock = { t: 9, k: 0, x: 0, z: 0, plate: -1 }; // the last hit: time since, strength, direction in its own frame, plate struck
     this.act = { name: '', t: 0, k: 0, dur: 1, side: 1, hold: false, fired: 0 };
     this.plates = [];
-    spec.rig.bones.forEach((b, i) => { if (b.plate) this.plates.push({ i, name: b.name, part: b.plate.part, max: b.plate.hp, hp: 0, state: 0, node: null, body: null, volumes: [] }); });
+    spec.rig.bones.forEach((b, i) => { if (b.plate) this.plates.push({ i, name: b.name, part: b.plate.part, max: b.plate.hp, hp: 0, state: 0, loose: 0, tiltX: 0, tiltZ: 0, node: null, body: null, volumes: [] }); });
     this.plate = Object.fromEntries(this.plates.map((p) => [p.name, p]));
     this.rest = Float32Array.from(spec.rig.bones, (b) => spec.heat[b.name] ?? spec.glow);
     this.fuse = Float32Array.from(spec.rig.bones, (b) => spec.fuse?.[b.name] ?? 0);
+    this.melt = Float32Array.from(spec.rig.bones, (b) => spec.melt?.[b.name] ?? 0);
     // Hit volumes read only matrixWorld, so they get bare matrices instead of a scene graph.
     const proxies = {};
     this.volumes = (spec.volumes || []).map(({ bone, part, center, half }) => {
@@ -52,12 +54,13 @@ export class Being {
     this.aimW = 0; this.crouchW = 0; this.veil = 0; this.puff = 0; this.primed = 0; this.perch = 0; this.lookYaw = this.lookPitch = 0;
     this.ringA = rng() * 6; this.ringB = rng() * 6;
     this.springs.fill(0);
+    this.knock.t = 9;
     this.act.name = ''; this.act.hold = false; this.react.clip = null;
     this.dead = false; this.staggered = false; this.poise = s.poise; this.calm = 0; this.deadT = 0; this.gone = 0; this.lag = 0;
     this.holds = null; this.doll = null; this.pinned = null; this.collapse = 0; this.flare = 0; this.hurt = 0;
     this.pose.reset();
-    this.pose.heat.set(this.rest); this.pose.seed = this.seed;
-    for (const p of this.plates) { p.hp = p.max * this.hpScale; p.state = 0; p.body = null; }
+    this.pose.heat.set(this.rest); this.pose.molten.set(this.melt); this.pose.seed = this.seed;
+    for (const p of this.plates) { p.hp = p.max * this.hpScale; p.state = 0; p.loose = p.tiltX = p.tiltZ = 0; p.body = null; }
     plantAll(this, s.homes, ground);
   }
 
@@ -75,9 +78,27 @@ export class Being {
     this.pace += (Math.min(1, Math.hypot(this.vel.x, this.vel.z) / 0.8) - this.pace) * k;
     const p = this.pose;
     tick(this, dt);
+    this.unrattle(p);
+    this.knock.t += dt;
     p.begin();
     this.spec.animate(this, dt, env);
+    if (this.knock.t < 0.3 && !this.dead) this.rattle(p);
     p.finish();
+  }
+
+  /** A hit shakes every plate on its mounts, the one it struck most of all. */
+  rattle(p) {
+    const h = this.knock, w = (1 - h.t / 0.3) * h.k;
+    for (const s of this.plates) {
+      if (s.state || p.done[s.i]) continue;
+      const o = s.i * 4, a = w * (s.i === h.plate ? 0.1 : 0.04);
+      s.tiltX = Math.sin(h.t * 88 + s.i * 2.3) * a; s.tiltZ = Math.sin(h.t * 71 + s.i * 4.1) * a * 0.7;
+      p.lq[o] += s.tiltX; p.lq[o + 2] += s.tiltZ;
+    }
+  }
+  /** Takes last frame's rattle off again; joints that the motion sets itself are overwritten anyway. */
+  unrattle(p) {
+    for (const s of this.plates) if (s.tiltX || s.tiltZ) { p.lq[s.i * 4] -= s.tiltX; p.lq[s.i * 4 + 2] -= s.tiltZ; s.tiltX = s.tiltZ = 0; }
   }
 
   /** Heat follows the core: flares when hurt, gathers in the weapon before it fires, and dies away after death. */
@@ -88,6 +109,7 @@ export class Being {
     if (this.dead) this.deadT += dt;
     const charge = this.dead ? 0 : Math.max(0, this.puff) * 1.8 + this.flare;
     for (let i = 0; i < p.n; i++) p.heat[i] = Math.min(1.6, (this.rest[i] + charge * Math.min(1, this.rest[i] * 1.2) + this.primed * this.fuse[i]) * cool);
+    for (const s of this.plates) if (s.state === 1) { s.loose += dt; p.heat[s.i] *= Math.exp(-1.6 * s.loose); }
   }
 
   /** Loose plates ride their rigid bodies; hit volumes follow the pose. */

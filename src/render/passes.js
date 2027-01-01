@@ -45,7 +45,7 @@ void main() {
   float d = lin(z);
   vec2 uv = (vec2(px) + 0.5) * cwRes.zw;
   vec3 P = vpos(uv, d) * 0.998, V = normalize(-P), N = unoct(texelFetch(tPre, px, 0).rg);
-  float R = 1.5, rp = min(R * cwProj[1][1] * 0.5 * cwRes.y / d, 0.2 * cwRes.y);
+  float R = 1.9, rp = min(R * cwProj[1][1] * 0.5 * cwRes.y / d, 0.2 * cwRes.y);
   float vis = 0.0;
   float n1 = cwBlue(gl_FragCoord.xy, 0.0), n2 = cwBlue(gl_FragCoord.xy, 1.0);
   for (int s = 0; s < SLICES; s++) {
@@ -73,7 +73,7 @@ void main() {
     vis += pl * 0.25 * ((cn + 2.0 * h0 * sn - cos(2.0 * h0 - n)) + (cn + 2.0 * h1 * sn - cos(2.0 * h1 - n)));
   }
   vis = clamp(vis / float(SLICES), 0.0, 1.0);
-  gl_FragColor = vec4(pow(vis, 1.25), d, 0.0, 1.0);
+  gl_FragColor = vec4(pow(vis, 1.7), d, 0.0, 1.0);
 }`, { tDepth: null, tPre: null, uNF: new THREE.Vector2() }, { SLICES: slices, STEPS: steps });
 
 /** Full size: denoised AO, filtered sun shadow with contact shadows, and linear depth, in one texture. */
@@ -82,7 +82,7 @@ ${GEO}
 uniform sampler2D tAo;
 uniform vec3 uSunV;
 
-float tap(vec2 uv, float z) { return textureLod(cwSunAtlas, vec3(uv, z), 0.0); }
+float tap(vec2 uv, float z) { return textureGrad(cwSunAtlas, vec3(uv, z), vec2(0.0), vec2(0.0)); }
 
 float sunShadow(vec3 wp, vec3 n, float nl) {
   float dither = cwBlue(gl_FragCoord.xy, 2.0), phi = cwBlue(gl_FragCoord.xy, 3.0) * 6.2831853;
@@ -181,7 +181,8 @@ void main() {
   vec3 rd = normalize(mat3(cwInvView) * vd), ro = cameraPosition;
   float end = min(dist, cwFog.w), j = cwBlue(gl_FragCoord.xy, 5.0);
   float mu = dot(rd, cwSunDir);
-  vec3 sun = cwSunCol * (cwPhase(mu, 0.70) * 0.10 + cwPhase(mu, 0.35) * 0.08);
+  // A narrow lobe keeps the glow close to the sun. A broad one would lay a flat sheet over half the view.
+  vec3 sun = cwSunCol * (cwPhase(mu, 0.74) * 0.085 + cwPhase(mu, 0.35) * 0.030);
   // Each step looks up the shadow a little to one side of the ray, round in a spiral, so shafts get soft edges. The
   // offsets are the same for every pixel: neighbours then read neighbouring shadow texels, which is what keeps it cheap.
   vec3 side = normalize(cross(cwSunDir, vec3(0.0, 1.0, 0.0))), rise = cross(side, cwSunDir);
@@ -191,10 +192,10 @@ void main() {
     float a = (float(i) + 1.0) / float(STEPS), t1 = end * a * (0.35 + 0.65 * a), ds = t1 - t;
     vec3 p = ro + rd * (t + ds * j);
     float n = textureLod(tHaze, p * vec3(0.071, 0.11, 0.071) + vec3(cwTime * 0.011, -cwTime * 0.006, cwTime * 0.016), 0.0).r;
-    float s = cwFog.x * exp(clamp(-(p.y - cwFog.z) * cwFog.y, -6.0, 2.0)) * (0.35 + 1.3 * n * n * 2.0);
+    float s = cwFog.x * exp(clamp(-(p.y - cwFog.z) * cwFog.y, -6.0, 2.0)) * cwFogLow(p.y) * (0.15 + 3.4 * n * n);
     float k = exp(-s * ds);
     // Light scattered more than once still reaches shaded haze, so a shaft's shadow is dim, never empty.
-    float open = mix(0.38, 1.0, cwSunAt(p + (side * o.x + rise * o.y) * (0.3 + a)));
+    float open = mix(0.10, 1.0, cwSunAt(p + (side * o.x + rise * o.y) * (0.3 + a)));
     o = mat2(-0.737, 0.675, -0.675, -0.737) * o;
     sum += T * (1.0 - k) * (cwFogCol + sun * open);
     T *= k; t = t1;

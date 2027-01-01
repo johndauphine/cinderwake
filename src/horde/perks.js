@@ -4,15 +4,15 @@
  *
  * api: { t, burst(pos, radius, damage, tag), hurt(enemy, amount, tag), near(pos, radius, skip), heal(n), hpFrac(),
  *        pay(n, why), nearestFort(pos, radius), inCover(), slow(scale, seconds), playerPos() }
- * hooks: kill(k), hit(h), clean(), struck(d), tick(dt), wave(), fortHit(f, d), fortLost(f), turretHit(e)
- * `k` and `h` are normalised by index.js: { enemy, type, pos, weak, execution, bySplash, distance, damage }.
+ * hooks: kill(k), hit(h), cold() after a vent from the red line to cold, struck(d), tick(dt), wave(), fortHit(f, d), fortLost(f), turretHit(e)
+ * `k` and `h` are normalised by index.js: { enemy, type, pos, weak, execution, banked, distance, damage }.
  * `glyph` names a drawing in src/hud/glyphs.js.
  */
 export const PERKS = [
   {
     id: 'backdraft', name: 'Backdraft', glyph: 'ring', group: 'Heat',
-    text: 'A Clean Vent throws the heat outward and scorches every enemy within 6 m.',
-    clean(s, api) { api.burst(api.playerPos(), 6, 70, 'heat'); },
+    text: 'Vent your gun from the red line right down to cold and the heat scorches every enemy within 6 m.',
+    cold(s, api) { api.burst(api.playerPos(), 6, 70, 'heat'); },
   },
   {
     id: 'twelfth', name: 'Twelfth Rivet', glyph: 'rivet', group: 'Heat',
@@ -25,9 +25,8 @@ export const PERKS = [
   },
   {
     id: 'wages', name: 'Hot Wages', glyph: 'ingot', group: 'Alloy',
-    text: 'Kills within six seconds of a Clean Vent pay double Alloy.',
-    clean(s, api) { s.until = api.t() + 6; },
-    kill(s, api, k) { if (api.t() < (s.until || 0)) api.pay(k.pay, 'Hot Wages'); },
+    text: 'Kills with the needle in the upper half of the Banked band pay double Alloy.',
+    kill(s, api, k) { if (k.banked >= 0.5) api.pay(k.pay, 'Hot Wages'); },
   },
   {
     id: 'shardwork', name: 'Shardwork', glyph: 'shards', group: 'Close work',

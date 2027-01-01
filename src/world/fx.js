@@ -22,56 +22,10 @@ export function createFx(ctx, group, kit, f, props, out) {
 
   // ---------------------------------------------------------------- sluices
 
-  const sheet = [];
-  const quad = (w, h, m, seed, curve = 0) => {
-    const g = new THREE.PlaneGeometry(w, h, 8, 10), p = g.attributes.position;
-    // Falling water leaves the lip forwards and speeds up downwards.
-    if (curve) for (let i = 0; i < p.count; i++) { const k = Math.max(0, 0.5 - p.getY(i) / h); p.setZ(i, curve * Math.sqrt(k) + Math.sin(p.getX(i) * 3 + seed) * 0.05); }
-    g.computeVertexNormals();
-    // u in metres, v from lip to foot, then size and seed packed into colour.
-    const uv = g.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w + seed * 13, (1 - uv.getY(i)) * h);
-    g.setAttribute('info', new THREE.BufferAttribute(new Float32Array(p.count * 3).map((_, i) => [w, h, seed][i % 3]), 3));
-    g.applyMatrix4(m);
-    sheet.push(g);
-  };
-  for (const s of out.falls) {
-    const base = new THREE.Matrix4().makeRotationY(s.yaw).setPosition(s.pos);
-    const at = (x, y, z, rx = 0) => base.clone().multiply(M(x, y, z, 0, rx));
-    quad(s.w - 0.3, s.h - 0.55, at(0, (s.h - 0.55) / 2, -0.35), 1, 0.42);
-    quad(s.w * 0.36, s.h - 0.5, at(-s.w * 0.27, (s.h - 0.5) / 2, -0.15), 2, 0.5);
-    quad(s.w * 0.25, s.h - 0.5, at(s.w * 0.31, (s.h - 0.5) / 2, -0.12), 3, 0.38);
-    emitters.push({ kind: 'spray', pos: s.pos.clone().addScaledVector(s.in, 0.6).add(v3(0, 0.15, 0)), dir: s.in.clone(), radius: s.w * 0.45, rate: 1 });
-  }
-  const fall = new THREE.BufferGeometry();
-  {
-    const all = sheet.map((g) => g.toNonIndexed());
-    for (const [k, n] of [['position', 3], ['uv', 2], ['info', 3]]) {
-      const data = new Float32Array(all.reduce((a, g) => a + g.attributes[k].array.length, 0));
-      let o = 0;
-      for (const g of all) { data.set(g.attributes[k].array, o); o += g.attributes[k].array.length; }
-      fall.setAttribute(k, new THREE.BufferAttribute(data, n));
-    }
-  }
-  const fallMesh = new THREE.Mesh(fall, shader(/* glsl */`
-    attribute vec3 info; varying vec2 vUv; varying vec3 vInfo, vP;
-    void main() { vUv = uv; vInfo = info; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`, /* glsl */`
-    
-#include <cw_scene>
-    uniform float t; varying vec2 vUv; varying vec3 vInfo, vP; ${NOISE}
-    void main() {
-      float v = vUv.y, x = vUv.x, k = v / vInfo.y;
-      float speed = sqrt(max(v, 0.02)) * 1.9;
-      float strands = wf(vec2(x * 7.0 + wn(vec2(x * 2.0, v - t * 3.0)) * 0.5, speed - t * 2.6 + vInfo.z));
-      float fine = wf(vec2(x * 24.0, speed * 1.6 - t * 4.2));
-      float side = fract((x - vInfo.z * 13.0) / vInfo.x);
-      float edge = smoothstep(0.0, 0.1, side) * smoothstep(1.0, 0.9, side);
-      float a = smoothstep(0.32 + k * 0.1, 0.72, strands * 0.7 + fine * 0.42) * edge;
-      float foam = smoothstep(0.55, 0.95, fine + k * 0.35);
-      vec3 c = mix(vec3(0.012, 0.024, 0.026), vec3(0.085, 0.108, 0.108), foam * 0.8 + strands * 0.2);
-      gl_FragColor = vec4(cwApplyFog(c, vP, 1.0, 0.0), clamp(a * (0.62 + foam * 0.4), 0.0, 0.92) * smoothstep(0.0, 0.5, vInfo.y - v)); ${OUT} }`));
-  fallMesh.name = 'falls';
-  group.add(fallMesh);
+  // The falling water itself is drawn by src/vfx/gates.js; here only the spray it throws up is placed.
+  for (const s of out.falls) emitters.push({ kind: 'spray', pos: s.pos.clone().addScaledVector(s.in, 0.6).add(v3(0, 0.15, 0)), dir: s.in.clone(), radius: s.w * 0.45, rate: 1 });
+  // Waves breaking on the footings of the collapsed north wall.
+  emitters.push({ kind: 'breaker', pos: v3(2, -0.4, -25.2), dir: v3(0, 0, 1), radius: 4, rate: 1 });
 
   // Wash spreading over the paving at the foot of the west gate.
   const w = out.falls.find((s) => s.pos.y === 0), wash = new THREE.PlaneGeometry(w.w + 3, 4.6);
@@ -143,15 +97,16 @@ export function createFx(ctx, group, kit, f, props, out) {
         if (cwSsr > 0.5) m = mirror(vV, reflect(eye, n));
         // Where the ray through this point meets the ground or whatever stands in the water.
         vec3 bed = cameraPosition + (vP - cameraPosition) * (cwSceneDepth(gl_FragCoord.xy) / -vV.z);
-        touch = 1.0 - clamp(max(length(bed.xz - p) / 0.3, (vP.y - bed.y) / 0.2), 0.0, 1.0);
+        // The reach wanders along the edge, so a square-cut shape does not get a square outline of foam.
+        touch = 1.0 - clamp(max(length(bed.xz - p) / (0.12 + 0.42 * wn(p * 2.3 + t * 0.15)), (vP.y - bed.y) / 0.2), 0.0, 1.0);
       }
       float mirrorA = m.a * (0.16 + 0.74 * pow(1.0 - clamp(dot(-eye, n), 0.0, 1.0), 3.0));
       vec2 q = p + vec2(sin(p.y * 0.7 + t * 0.3) * 0.3, -t * (0.22 + fall * 0.9));
-      float patches = wf(q * 0.8 + 9.0), lace = wf(q * 5.0 + patches * 3.0), swell = 0.5 + 0.5 * sin(t * 1.3 + patches * 9.0);
-      float foam = smoothstep(0.5, 0.72, lace) * smoothstep(0.56, 0.8, patches + fall * 0.5) * 0.16 + fall * smoothstep(0.35, 0.75, wf(q * 3.0)) * 0.8;
+      float patches = wf(q * 0.8 + 9.0), lace = max(0.0, 1.0 - abs(wf(q * 5.0 + patches * 3.0) * 2.0 - 1.0) * 5.0), swell = 0.5 + 0.5 * sin(t * 1.3 + patches * 9.0);
+      float foam = smoothstep(0.5, 0.72, lace) * smoothstep(0.56, 0.8, patches + fall * 0.5) * 0.16 + fall * smoothstep(0.42, 0.60, lace) * (0.25 + 0.75 * smoothstep(0.40, 0.66, patches)) * 0.55;
       // A bright broken line at the contact, trailing off in lace.
-      foam += smoothstep(0.7 + 0.12 * swell, 1.0, touch + (lace - 0.5) * 0.7) * 0.42 + smoothstep(0.05, 0.8, touch) * smoothstep(0.46, 0.7, lace) * 0.4;
-      foam = clamp(foam, 0.0, 0.85);
+      foam += smoothstep(0.7 + 0.12 * swell, 1.0, touch * (0.55 + 0.6 * patches) + (lace - 0.5) * 0.9) * 0.34 + smoothstep(0.05, 0.9, touch) * smoothstep(0.48, 0.72, lace) * smoothstep(0.34, 0.62, patches) * 0.4;
+      foam = clamp(foam, 0.0, 0.85) * (1.0 - 0.7 * smoothstep(16.0, 42.0, -vV.z));
       float a = foam + (1.0 - foam) * mirrorA;
       vec3 c = cwApplyFog(vec3(0.1, 0.13, 0.13), vP, 1.0, 0.0) * foam + m.rgb * (1.0 - foam) * mirrorA;
       gl_FragColor = vec4(c / max(a, 1e-3), a); ${OUT} }`));
@@ -201,7 +156,8 @@ export function createFx(ctx, group, kit, f, props, out) {
         vec2 id = vec2(floor(vUv.x / 0.36 + 0.5 * mod(row, 2.0)), row);
         float joint = 1.0 - smoothstep(0.02, 0.06, min(f.x, 1.0 - f.x)) * smoothstep(0.05, 0.14, min(f.y, 1.0 - f.y));
         heat = (0.72 + 0.62 * exp(-vP.y * 0.75)) * (0.7 + 0.5 * lick) * (0.68 + 0.42 * wh(id)) - soot * 0.34;
-        heat *= 1.0 - joint * 0.45;
+        // Kept well under the flames in front of it, and blackest up in the vault.
+        heat *= (1.0 - joint * 0.45) * mix(0.66, 0.42, smoothstep(0.6, 2.6, vP.y));
       }
       heat = max(heat, 0.05);
       vec3 c = vec3(1.0, 0.2, 0.028) * pow(heat, 2.3) * 1.35 + vec3(0.9, 0.62, 0.22) * pow(max(heat - 0.6, 0.0), 2.0) * 2.4;
@@ -209,28 +165,25 @@ export function createFx(ctx, group, kit, f, props, out) {
   // Opaque to the haze pass, which would otherwise wash it out as open sky.
   brick.userData.cwPrepass = true;
   group.add(new THREE.Mesh(merge(out.fires.map(chamber)), brick));
-  for (const k of out.fires) {
-    emitters.push({ kind: 'ember', pos: k.light.clone(), dir: k.in.clone().add(v3(0, 0.8, 0)).normalize(), radius: 1.2, rate: 1 });
-    // Two hearts of flame deep in the chamber, seen through the grate.
-    const side = v3(k.in.z, 0, -k.in.x);
-    for (const s of [-1, 1]) emitters.push({ kind: 'fire', pos: k.pos.clone().addScaledVector(k.in, -k.depth * 0.45).addScaledVector(side, s * 0.8).setY(0.5), dir: v3(0, 1, 0), radius: 0.75, rate: 0.8, level: 1.7 });
-  }
+  // The flames in the chamber belong to src/vfx/gates.js; embers drift out through the grate.
+  for (const k of out.fires) emitters.push({ kind: 'ember', pos: k.light.clone(), dir: k.in.clone().add(v3(0, 0.8, 0)).normalize(), radius: 1.2, rate: 1 });
 
   // ---------------------------------------------------------------- steam
 
-  // Camera-facing puffs animated in the vertex shader: one draw call for the arena.
+  // Camera-facing puffs animated in the vertex shader: one draw call for the arena. A seventh value marks the foot of a
+  // sluice, where the spray already does the work of a steam source.
   const vents = [
     [0, 5.4, 0, 1.5, 7, 1], [-31.1, 3.9, 4.2, 0.35, 5, 0.6], [31, 1.6, 14.4, 0.35, 4, 0.6], [-7.4, 3.3, 22.7, 0.4, 4, 0.5], [18.6, 1.7, 23.2, 0.35, 4, 0.6],
-    [-20.6, 0, -10.6, 0.7, 4, 0.55], [4.5, 0, -10.6, 0.7, 4, 0.5], [-5.5, 2.6, 19.6, 0.4, 4, 0.5], [9.8, 0.9, -1, 0.7, 4, 0.5], [24, BED + 0.5, -22.6, 1.8, 2.4, 0.8],
-    [-31, 0.3, -10.6, 1.4, 2.4, 0.7], [22.8, 2.6, 20.6, 0.4, 4, 0.5],
+    [-20.6, 0, -10.6, 0.7, 4, 0.55], [4.5, 0, -10.6, 0.7, 4, 0.5], [-5.5, 2.6, 19.6, 0.4, 4, 0.5], [9.8, 0.9, -1, 0.7, 4, 0.5], [24, BED + 0.5, -22.6, 1.8, 2.4, 0.8, 1],
+    [-31, 0.3, -10.6, 1.4, 2.4, 0.7, 1], [22.8, 2.6, 20.6, 0.4, 4, 0.5],
   ];
   const PUFFS = 9, puff = new THREE.InstancedBufferGeometry(), count = vents.length * PUFFS;
   puff.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
   puff.setIndex([0, 1, 2, 0, 2, 3]);
   const org = new Float32Array(count * 4), par = new Float32Array(count * 3);
-  vents.forEach(([x, y, z, r, rise, a], i) => {
+  vents.forEach(([x, y, z, r, rise, a, foot], i) => {
     for (let j = 0; j < PUFFS; j++) { org.set([x, y, z, r], (i * PUFFS + j) * 4); par.set([rise, a, j / PUFFS + i * 0.37], (i * PUFFS + j) * 3); }
-    emitters.push({ kind: 'steam', pos: v3(x, y, z), dir: v3(0, 1, 0), radius: r, rate: a });
+    if (!foot) emitters.push({ kind: 'steam', pos: v3(x, y, z), dir: v3(0, 1, 0), radius: r, rate: a });
   });
   puff.setAttribute('org', new THREE.InstancedBufferAttribute(org, 4));
   puff.setAttribute('par', new THREE.InstancedBufferAttribute(par, 3));

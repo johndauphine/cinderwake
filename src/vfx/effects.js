@@ -1,13 +1,20 @@
 /**
  * Effect recipes. Each one fills the shared spawn record and emits; nothing here allocates.
- * Rule of thumb for timing: light first (1 to 3 frames), shape second (under 0.1 s), smoke last (seconds).
+ * Rule of thumb for timing: light first (1 to 3 frames), shape second (under 0.1 s), smoke last (seconds). A light never
+ * outlives the flame it belongs to.
  * Gas is thrown with plume() or ball(): speed rises evenly along or across it, so it opens up without coming apart.
  */
 import { SPRITE as S } from './atlas.js';
 import { FACE, STREAK, AXIS, PLANE } from './particles.js';
 
 const FURNACE = 0xff8a3c, AMBER = 0xffb066;
-const SOOT = [0.075, 0.072, 0.070];
+const SOOT = [0.050, 0.048, 0.047];
+const STEAM = [0.86, 0.91, 0.94];
+/** Playback exponents that undo the uneven frame spacing of the baked clips. */
+const BLAST_PACE = 1 / 1.8, PUFF_PACE = 1 / 1.4;
+/** Loose gas joins the puff clip here: before that it is still a smooth ball. */
+const TORN = 4;
+const SPLASHES = [S.splash0, S.splash1, S.splash2, S.splash3], CROWN = 0, SPOUT = 1, SLAP = 2, BURST = 3;
 const CERAMIC = [0.80, 0.78, 0.70], CELADON = [0.42, 0.55, 0.45];
 
 export function createEffects({ camera, core, debris, decals, lights, rng, floorAt, scale }) {
@@ -52,20 +59,20 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
   }
   function star(x, y, z, size, heat, life, gain = 1.6) {
     const P = at(core.begin(), x, y, z);
-    P.sprite = S.star; P.variant = (rng() * 4) | 0; P.s0 = size * 0.82; P.s1 = size * 1.1; P.life = life; P.heat = heat; P.op = 0;
+    P.sprite = S.star; P.variant = (rng() * 6) | 0; P.s0 = size * 1.5; P.s1 = size * 1.9; P.life = life; P.heat = heat; P.op = 0;
     P.fout = 0.45; P.gain = gain; P.soft = 0.06;
     core.emit();
   }
   function jetFlame(x, y, z, dx, dy, dz, len, wide, heat, life) {
     const P = at(core.begin(), x, y, z);
-    P.vx = dx; P.vy = dy; P.vz = dz; P.sprite = S.side; P.variant = (rng() * 4) | 0; P.mode = AXIS;
-    P.s0 = wide * 0.85; P.s1 = wide * 1.15; P.stretch = len / wide; P.life = life; P.heat = heat; P.op = 0; P.fout = 0.5; P.gain = 1.7; P.soft = 0.05;
+    P.vx = dx; P.vy = dy; P.vz = dz; P.sprite = S.muzzle; P.variant = (rng() * 6) | 0; P.mode = AXIS;
+    P.s0 = wide * 2.3; P.s1 = wide * 2.9; P.stretch = len * 1.8 / (wide * 2.6); P.life = life; P.heat = heat; P.op = 0; P.fout = 0.5; P.gain = 1.7; P.soft = 0.05;
     core.emit();
   }
   /** Soft gas. v is along the current cone sample. */
   function puff(sprite, x, y, z, v, s0, s1, life, op, shade, drag = 3.2, rise = 0.5, delay = 0, fin = 0.03) {
     const P = go(at(core.begin(), x, y, z), v);
-    P.sprite = sprite; P.s0 = s0; P.s1 = s1; P.grow = 2.6; P.life = life; P.op = op; P.drag = drag; P.grav = -rise; P.turb = s1 * 0.35; P.stretch = 1.6;
+    P.sprite = sprite; if (sprite === S.puff) { P.cycles = PUFF_PACE; P.first = TORN; } P.s0 = s0; P.s1 = s1; P.grow = 2.6; P.life = life; P.op = op; P.drag = drag; P.grav = -rise; P.turb = s1 * 0.35; P.stretch = 1.6;
     P.r = shade[0]; P.g = shade[1]; P.b = shade[2]; P.fin = fin; P.fout = 1.3; P.erode = 0.22; P.spin = r(-0.5, 0.5); P.soft = s1 * 0.4; P.delay = delay;
     core.emit();
   }
@@ -77,7 +84,7 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
     const dx = cx, dy = cy, dz = cz, m = Math.max(3, some(n)), floor = floorAt(x, z);
     for (let i = 0; i < m; i++) {
       const q = (i + r(0.2, 0.8)) / m, v = reach * q * drag, j = v * 0.10, size = wide * (0.45 + 0.75 * q) * r(0.85, 1.15), P = at(core.begin(), x, y, z);
-      P.vx = dx * v + r(-j, j); P.vy = dy * v + r(-j, j); P.vz = dz * v + r(-j, j); P.sprite = sprite; P.stretch = 2.1; P.s0 = size * 0.3; P.s1 = size; P.grow = 4;
+      P.vx = dx * v + r(-j, j); P.vy = dy * v + r(-j, j); P.vz = dz * v + r(-j, j); P.sprite = sprite; if (sprite === S.puff) { P.cycles = PUFF_PACE; P.first = TORN; } P.stretch = 1.7; P.s0 = size * 0.3; P.s1 = size; P.grow = 4;
       P.life = life * r(0.75, 1.1) * (1 - 0.25 * q); P.op = op * (1 - 0.45 * q); P.drag = drag; P.grav = -rise; P.turb = size * 0.18; P.floor = floor + size * 0.12;
       P.r = shade[0]; P.g = shade[1]; P.b = shade[2]; P.heat = heat * (1 - 0.4 * q); P.cool = 7; P.fin = 0.02; P.fout = 1.4; P.erode = 0.35; P.spin = r(-0.3, 0.3); P.soft = size * 0.35; P.delay = delay;
       core.emit();
@@ -85,13 +92,13 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
     cx = dx; cy = dy; cz = dz;
   }
   /** One connected burst of radius R: a full middle, thinner toward the rim, every sprite overlapping its neighbours. */
-  function ball(n, x, y, z, R, heat, life, drag, rise) {
+  function ball(n, x, y, z, R, heat, life, drag, rise, delay = 0) {
     frame(0, 1, 0);
     for (let i = some(n); i--;) {
       cone(1); if (i % 3 === 0) cy *= -0.6;
       const q = Math.cbrt(rng()), size = R * (1.45 - 0.6 * q) * r(0.85, 1.15), P = go(at(core.begin(), x + cx * R * 0.08, y + cy * R * 0.08, z + cz * R * 0.08), R * q * drag);
-      P.sprite = i & 1 ? S.billow : S.billowB; P.stretch = 1.5; P.s0 = size * 0.45; P.s1 = size; P.grow = 8; P.life = life * r(0.7, 1.2); P.drag = drag; P.grav = -rise; P.turb = R * 0.16;
-      P.heat = heat * r(0.85, 1.2) * (1.1 - 0.3 * q); P.cool = P.life * r(2.2, 3.6); P.gain = 1.15; P.op = 1; P.fout = 0.9; P.erode = 0.35; P.spin = r(-0.35, 0.35); P.soft = R * 0.3; P.cycles = 1.15;
+      P.sprite = S.puff; P.cycles = PUFF_PACE; P.stretch = 1.3; P.s0 = size * 0.6; P.s1 = size; P.grow = 8; P.life = life * r(0.7, 1.2); P.drag = drag; P.grav = -rise; P.turb = R * 0.16;
+      P.heat = heat * r(0.85, 1.2) * (1.1 - 0.3 * q); P.cool = P.life * r(2.2, 3.6); P.gain = 1.15; P.op = 1; P.fout = 0.9; P.erode = 0.35; P.spin = r(-0.35, 0.35); P.soft = R * 0.3; P.delay = delay * r(0.7, 1.3); P.fin = delay ? 0.2 : 0;
       P.r = SOOT[0]; P.g = SOOT[1]; P.b = SOOT[2]; core.emit();
     }
   }
@@ -126,18 +133,45 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
       debris.emit();
     }
   }
+  /** A simulated clip standing on (x, y, z) and pointing along the current cone sample. `size` is the width of its frame. */
+  function stand(sprite, x, y, z, size, stretch, life, op, shade, pace = 1, delay = 0) {
+    const P = at(core.begin(), x, y, z);
+    P.vx = cx; P.vy = cy; P.vz = cz; P.mode = AXIS; P.sprite = sprite; P.s0 = P.s1 = size; P.stretch = stretch; P.life = life; P.op = op; P.cycles = pace; P.delay = delay;
+    P.r = shade[0]; P.g = shade[1]; P.b = shade[2]; P.fout = 1; P.soft = size * 0.06;
+    return P;
+  }
+  /** Slag lands on slag: drops close to a live pool feed it, so it grows as one piece instead of leaving a pile of coins. */
+  const pools = Array.from({ length: 10 }, () => ({ x: 0, y: 0, z: 0, size: 0, variant: 0, rot: 0, slot: -1, birth: 0, until: -1 }));
+  let nextPool = 0;
+  function feedPool(x, y, z, size, life, delay, heat) {
+    let p = null;
+    for (const q of pools) if (q.until > core.now && Math.abs(q.y - y) < 0.1 && Math.hypot(q.x - x, q.z - z) < Math.max(0.6, (q.size + size) * 0.5)) { p = q; break; }
+    const fed = !!p;
+    if (fed) { core.hasten(p.slot, p.birth, delay + 0.25); p.size = Math.min(Math.hypot(p.size, size * 0.8), Math.max(size, 1.1)); }
+    else { p = pools[nextPool++ % pools.length]; p.x = x; p.y = y; p.z = z; p.size = size; p.variant = (rng() * 4) | 0; p.rot = rng() * 6.2832; }
+    const P = at(core.begin(), p.x, p.y + 0.008, p.z);
+    P.vy = 1; P.mode = PLANE; P.sprite = S.slag; P.variant = p.variant; P.rot = p.rot; P.delay = delay; P.s0 = fed ? p.size * 0.92 : size * 0.45; P.s1 = p.size * 1.08; P.grow = fed ? 6 : 26;
+    P.life = life; P.heat = heat; P.cool = 2.6; P.gain = 1.2; P.fout = 0.35; P.soft = 0.004; P.r = P.g = P.b = 0.05;
+    p.slot = core.emit(); p.birth = p.slot < 0 ? -1 : core.birthOf(p.slot); p.until = core.now + delay + life * 0.8;
+    return fed;
+  }
   /** Cooling slag on a surface: a crusted splat, raised lumps when it lies on the floor, and its glow on the ground round it. */
   function slagMark(x, y, z, mx, my, mz, size, life, delay = 0, heat = 1.15) {
-    const P = at(core.begin(), x + mx * 0.008, y + my * 0.008, z + mz * 0.008);
-    P.vx = mx; P.vy = my; P.vz = mz; P.mode = PLANE; P.sprite = S.slag; P.variant = (rng() * 4) | 0; P.delay = delay;
-    P.s0 = size * 0.45; P.s1 = size * r(0.9, 1.2); P.grow = 26; P.life = life; P.heat = heat; P.cool = 3.6; P.gain = 1.2; P.fout = 0.45; P.soft = 0.004;
-    P.r = P.g = P.b = 0.05; core.emit();
+    let fed = false;
+    if (my > 0.9) fed = feedPool(x, y, z, size, life, delay, heat);
+    else {
+      const P = at(core.begin(), x + mx * 0.008, y + my * 0.008, z + mz * 0.008);
+      P.vx = mx; P.vy = my; P.vz = mz; P.mode = PLANE; P.sprite = S.slag; P.variant = (rng() * 4) | 0; P.delay = delay;
+      P.s0 = size * 0.45; P.s1 = size * r(0.9, 1.2); P.grow = 26; P.life = life; P.heat = heat; P.cool = 3.6; P.gain = 1.2; P.fout = 0.45; P.soft = 0.004;
+      P.r = P.g = P.b = 0.05; core.emit();
+    }
+    if (fed) return;
     const G = at(core.begin(), x + mx * 0.012, y + my * 0.012, z + mz * 0.012);
     G.vx = mx; G.vy = my; G.vz = mz; G.mode = PLANE; G.sprite = S.pool; G.delay = delay; G.s0 = size * 2.0; G.s1 = size * 2.5; G.life = life * 0.7; G.heat = 0.74; G.cool = 1.1; G.gain = 0.22; G.op = 0; G.fout = 1.2; G.soft = 0.004;
     core.emit();
     if (my < 0.9) return;
     // Lumps keep their real size: a wide pool gets more of them, not bigger ones.
-    for (let i = size > 0.7 ? some(14) : 3; i--;) {
+    if (size > 0.7) for (let i = some(14); i--;) {
       const a = rng() * 6.2832, w = Math.sqrt(rng()) * size * 0.27, D = debris.begin('lump');
       D.x = x + Math.cos(a) * w; D.z = z + Math.sin(a) * w; D.floor = y - 0.004; D.size = Math.min(size, 0.8) * r(0.12, 0.28); D.y = D.floor + D.size * 0.05;
       D.delay = delay; D.life = life * r(0.8, 1); D.heat = heat * r(0.6, 0.85); D.cool = 0.4; D.r = D.g = D.b = 0.05; debris.emit();
@@ -187,17 +221,19 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
     const c = camera.matrixWorld.elements, ex = c[12] - p.x, ey = c[13] - p.y, ez = c[14] - p.z;
     const facing = Math.abs(ex * nx + ey * ny + ez * nz) / (Math.hypot(ex, ey, ez) || 1), face = 0.42 + 0.68 * facing;
     const x = p.x, y = p.y, z = p.z, vary = r(0.75, 1.2) * k;
-    star(x + jx * 0.06, y + jy * 0.06, z + jz * 0.06, g.star * vary * face, g.heat, 0.030, 2.2);
+    star(x + jx * 0.06, y + jy * 0.06, z + jz * 0.06, g.star * vary * face * 0.8, g.heat, 0.030, 1.9);
+    // A second, smaller one fills the gaps between the tongues, so the middle is a round body of fire.
+    star(x + jx * 0.10, y + jy * 0.10, z + jz * 0.10, g.star * vary * face * 0.48, g.heat * 1.15, 0.034, 2.6);
     jetFlame(x, y, z, jx, jy, jz, g.len * vary * r(0.8, 1.15), g.wide * k, g.heat, 0.034);
     glow(p.x + jx * 0.1, p.y + jy * 0.1, p.z + jz * 0.1, g.star * 3.0 * k, g.heat * 0.62, 0.045, 0.5);
     // Side vents, canted up and forward.
     if (g.vents) for (let s = -1; s <= 1; s += 2) {
       jetFlame(p.x - jx * 0.02, p.y - jy * 0.02, p.z - jz * 0.02, sx * s + ux * 0.35 + jx * 0.35, sy * s + uy * 0.35 + jy * 0.35, sz * s + uz * 0.35 + jz * 0.35,
         g.vents * k * r(0.8, 1.3), g.vents * 0.5 * k, g.heat * 0.85, 0.028);
-      cx = sx * s + ux * 0.4 + jx * 0.4; cy = sy * s + uy * 0.4 + jy * 0.4; cz = sz * s + uz * 0.4 + jz * 0.4;
-      if (g.vents > 0.2 || (shot & 1)) puff(S.wisp, p.x, p.y, p.z, r(1.2, 2.2), 0.05, 0.26 * k, r(0.25, 0.45), 0.35, [0.55, 0.55, 0.55], 6, 0.6);
     }
-    if (g.star > 0.5 || (shot & 1)) { cone(0.2); plume(S.wisp, g.smoke + 2, p.x + jx * 0.1, p.y + jy * 0.1, p.z + jz * 0.1, g.len * r(0.9, 1.5), 0.38 * k * (g.star > 0.5 ? 1.6 : 1), r(0.6, 1.1), 0.22, [0.42, 0.42, 0.42], 0, 6, 0.5); }
+    // Smoke stays tied to the bore: a run thrown forward by the shot, and a thread that keeps curling off the steel.
+    cone(0.15); plume(S.puff, g.smoke + 1, x, y, z, g.len * r(1.1, 1.7), 0.42 * k * (g.star > 0.5 ? 1.6 : 1), r(0.5, 0.9), 0.20, [0.34, 0.34, 0.34], 0, 7, 0.5, 0.02);
+    if ((shot & 1) || g.star > 0.5) { cx = jx * 0.5 + r(-0.15, 0.15); cy = 1; cz = jz * 0.5 + r(-0.15, 0.15); const T = stand(S.column, x, y, z, 0.20 * k, 1.7, r(0.5, 0.8), 0.16, [0.42, 0.42, 0.42], -0.6, 0.03); T.s0 = 0.12 * k; T.s1 = 0.34 * k; T.fin = 0.2; T.soft = 0.03; core.emit(); }
     frame(jx, jy, jz);
     sparks(g.sparks, p.x + jx * 0.1, p.y + jy * 0.1, p.z + jz * 0.1, g.spread || 0.22, 9, 24, 0.22, 1.1, 0.006);
     if (g === GUNS.deepline) {
@@ -206,8 +242,8 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
       frame(-jx, -jy + 0.4, -jz);
       for (let i = some(6); i--;) { cone(0.4); puff(S.wisp, p.x - jx * 1.1, p.y - jy * 1.1, p.z - jz * 1.1, r(2, 5), 0.08, r(0.4, 0.7), r(0.5, 0.9), 0.4, [0.7, 0.72, 0.72], 5); }
     }
-    // Held for two frames and gone by about 60 ms; far enough ahead of the bore that the gun itself does not bleach.
-    lights.flash(p.x + jx * 0.5, p.y + jy * 0.5 + 0.08, p.z + jz * 0.5, o.weapon === 'potter' ? FURNACE : AMBER, g.light * k * r(0.8, 1.15), g.range, 0.030, 0.012);
+    // Falls with the flash and is gone by 50 ms; far enough ahead of the bore that the gun itself does not bleach.
+    lights.flash(p.x + jx * 0.5, p.y + jy * 0.5 + 0.08, p.z + jz * 0.5, o.weapon === 'potter' ? FURNACE : AMBER, g.light * k * r(0.8, 1.15), g.range, 0.018, 0.007);
     shot++;
   }
 
@@ -237,27 +273,33 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
 
   // ---- impacts -------------------------------------------------------------------------------------------------
 
-  const DUST = [0.30, 0.30, 0.29], POWDER = [0.74, 0.72, 0.66], WOODY = [0.34, 0.25, 0.16];
+  const DUST = [0.40, 0.40, 0.385], POWDER = [0.74, 0.72, 0.66], WOODY = [0.34, 0.25, 0.16];
 
   function dustJet(x, y, z, len, wide, shade, op, life) {
     const P = at(core.begin(), x, y, z);
     cone(0.18);
-    P.vx = cx; P.vy = cy; P.vz = cz; P.mode = AXIS; P.sprite = S.jet; P.s0 = wide * 0.55; P.s1 = wide; P.grow = 5; P.stretch = len / wide; P.life = life; P.op = op;
-    P.r = shade[0]; P.g = shade[1]; P.b = shade[2]; P.fout = 0.8; P.soft = 0.12; core.emit();
+    P.vx = cx; P.vy = cy; P.vz = cz; P.mode = AXIS; P.sprite = S.dust; P.cycles = BLAST_PACE; P.s0 = P.s1 = wide; P.stretch = len / wide; P.life = life; P.op = op;
+    P.r = shade[0]; P.g = shade[1]; P.b = shade[2]; P.fout = 1.2; P.erode = 0.25; P.soft = 0.10; core.emit();
   }
 
-  /** Dust leaves a hit as one ragged cone: a fast jet down the middle and slower plumes fanned round it. */
-  function throwDust(x, y, z, k, shade) {
-    dustJet(x, y, z, 0.85 * k, 0.5 * k, shade, 0.9, 0.55);
-    for (let i = 0; i < 3; i++) { cone(0.6); plume(S.dust, 5, x, y, z, r(0.4, 0.9) * k, 0.55 * k, r(0.7, 1.2), 0.85, shade, 0, 7, 0.02); }
+  /** Dust leaves a hit as one low ragged cone, then hangs as a thin haze. */
+  function throwDust(x, y, z, k, shade, op = 0.8, loose = 0.48) {
+    dustJet(x, y, z, r(0.95, 1.25) * k, 1.35 * k, shade, op, r(0.7, 1.0));
+    // Seen along the cone the jet has no side view, so loose gas has to carry the hit from there.
+    cone(0.5); plume(S.puff, 4, x, y, z, r(0.35, 0.6) * k, 0.72 * k, r(0.8, 1.3), op * loose, shade, 0, 7, 0.02);
+  }
+  /** The floor and walls are always wet, so a hit also throws a little water. */
+  function wetSpray(x, y, z, k) {
+    cone(0.35); const P = stand(SPLASHES[BURST], x, y, z, 0.62 * k, 0.9, 0.34, 0.5, [1.0, 1.0, 1.0]); P.fout = 0.7; core.emit();
+    drops(10 * k, x, y, z, 0.8, 1.5, 5, 0.010, 0.6);
   }
 
   const IMPACT = {
     stone(x, y, z, k) {
       star(x + nx * 0.02, y + ny * 0.02, z + nz * 0.02, 0.14 * k, 1.2, 0.024);
-      throwDust(x, y, z, k, DUST);
-      chips(30 * k, x, y, z, 0.85, 2, 7.5, 0.008, 0.028, [0.36, 0.37, 0.37]);
-      solid('stone', 5 * k, x, y, z, 0.7, 1.5, 4.5, 0.02, 0.055, [0.20, 0.21, 0.215], 3);
+      throwDust(x, y, z, 0.85 * k, DUST); wetSpray(x, y, z, k);
+      chips(34 * k, x, y, z, 0.9, 2, 8, 0.008, 0.030, [0.30, 0.31, 0.31]); chips(9 * k, x, y, z, 0.7, 1.5, 4.5, 0.03, 0.055, [0.24, 0.25, 0.25], 1.1);
+      solid('stone', 8 * k, x, y, z, 0.8, 1.5, 5, 0.02, 0.06, [0.20, 0.21, 0.215], 4);
       sparks(6, x, y, z, 0.8, 4, 10, 0.3, 1.5, 0.006);
       decals.add(x, y, z, nx, ny, nz, 'stone', r(0.36, 0.50) * k, 60);
     },
@@ -273,17 +315,15 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
       lights.flash(x + nx * 0.15, y + ny * 0.15, z + nz * 0.15, AMBER, 5 * k, 4, 0, 1, 1);
     },
     ceramic(x, y, z, k) {
-      throwDust(x, y, z, 0.8 * k, POWDER);
+      // Kilnborn armour: shards and sparks carry the hit. The powder stays small, so the target is never hidden.
+      star(x + nx * 0.03, y + ny * 0.03, z + nz * 0.03, 0.16 * k, 1.3, 0.026, 1.8); sparks(14 * k, x, y, z, 0.85, 4, 13, 0.5, 1.5, 0.007);
+      throwDust(x, y, z, 0.34 * k, POWDER, 0.34, 0.14);
       for (let i = 0; i < 2; i++) solid(i ? 'shardB' : 'shardC', 5 * k, x, y, z, 0.75, 1.5, 5, 0.02, 0.07, rng() < 0.3 ? CELADON : CERAMIC, 4);
-      chips(16 * k, x, y, z, 0.8, 2, 7, 0.006, 0.022, [0.72, 0.70, 0.62]);
-      sparks(2, x, y, z, 0.8, 4, 8, 0.2, 0.9, 0.005);
+      chips(26 * k, x, y, z, 0.85, 2, 8, 0.007, 0.026, [0.72, 0.70, 0.62]);
       decals.add(x, y, z, nx, ny, nz, 'ceramic', r(0.28, 0.40) * k, 60);
     },
     water(x, y, z, k) {
-      const P = at(core.begin(), x, y, z);
-      P.vx = r(-0.12, 0.12); P.vy = 1; P.vz = r(-0.12, 0.12); P.mode = AXIS; P.sprite = S.jet; P.s0 = 0.16 * k; P.s1 = 0.36 * k; P.grow = 4; P.stretch = r(1.5, 1.9); P.life = 0.36; P.op = 0.5; P.fout = 0.9; P.erode = 0.5; P.soft = 0.05;
-      P.r = P.g = P.b = 1.3; core.emit();
-      splash(x, y, z, 0.55 * k, 0.46);
+      splash(x, y, z, 0.95 * k, 0.50, 0.85, SPOUT); splash(x, y, z, 0.62 * k, 0.40, 0.8, BURST);
       frame(0, 1, 0);
       drops(26 * k, x, y + 0.03, z, 0.55, 1.6, 5.2, 0.015, 0.9);
       cone(0.3); puff(S.wisp, x, y + 0.1, z, 1.2, 0.1, 0.6 * k, 0.7, 0.3, [0.9, 0.95, 0.95], 4, 0);
@@ -300,19 +340,20 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
       star(x + nx * 0.03, y + ny * 0.03, z + nz * 0.03, 0.26 * k, 1.35, 0.03, 1.8);
       sparks(14 * k, x, y, z, 0.8, 3, 9, 0.6, 1.3, 0.008);
       molten(4 * k, x, y, z, 0.7, 2, 5, 0.035, 5);
-      cone(0.4); puff(S.dust, x, y, z, 1.4, 0.12, 0.5 * k, 0.6, 0.5, [0.10, 0.09, 0.09], 4, 1.2);
-      lights.flash(x + nx * 0.2, y + ny * 0.2, z + nz * 0.2, FURNACE, 12 * k, 5, 0.02, 0.06);
+      cone(0.5); jetFlame(x, y, z, cx, cy, cz, 0.5 * k, 0.16 * k, 1.3, 0.05); cone(0.5); jetFlame(x, y, z, cx, cy, cz, 0.35 * k, 0.14 * k, 1.5, 0.07);
+      cone(0.4); puff(S.puff, x, y, z, 1.4, 0.12, 0.5 * k, 0.8, 0.5, [0.10, 0.10, 0.10], 4, 1.2);
+      lights.flash(x + nx * 0.2, y + ny * 0.2, z + nz * 0.2, FURNACE, 12 * k, 5, 0.02, 0.03);
     },
   };
 
-  function splash(x, y, z, size, life, op = 0.85) {
+  function splash(x, y, z, size, life, op = 0.85, kind = (rng() * 4) | 0) {
     if (size > 0.14) {
       const F = at(core.begin(), x, y + 0.008, z);
-      F.vy = 1; F.mode = PLANE; F.sprite = S.dust; F.s0 = size * 0.35; F.s1 = size * 1.15; F.grow = 3; F.life = life * 1.7; F.op = op * 0.65; F.fout = 1.2; F.erode = 0.35; F.soft = 0.004;
+      F.vy = 1; F.mode = PLANE; F.sprite = S.puff; F.first = 6; F.s0 = size * 0.35; F.s1 = size * 1.0; F.grow = 3; F.life = life * 1.7; F.op = op * 0.30; F.fout = 1.2; F.erode = 0.35; F.soft = 0.004;
       F.r = F.g = F.b = 1.1; core.emit();
     }
-    const P = at(core.begin(), x, y - size * 0.04, z);
-    P.vy = 1; P.mode = AXIS; P.sprite = S.splash; P.s0 = size * 0.75; P.s1 = size; P.grow = 3; P.life = life; P.op = op; P.fout = 0.3; P.soft = 0.03;
+    const P = at(core.begin(), x, y - size * 0.07, z);
+    P.vx = r(-0.08, 0.08); P.vy = 1; P.vz = r(-0.08, 0.08); P.mode = AXIS; P.sprite = SPLASHES[kind]; P.cycles = 0.75; P.s0 = size * 0.75; P.s1 = size; P.grow = 3; P.life = life; P.op = op; P.fout = 0.3; P.soft = 0.03;
     P.r = P.g = P.b = 1.15; core.emit();
   }
 
@@ -330,25 +371,34 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
     if (kind === 'debris') { slam(x, y, z, f, k); return; }
     if (kind === 'heat') { flare(x, y, z, f, k); return; }
 
-    // White-hot core first: for three or four frames it outshines any structure.
-    glow(x, y + 0.3 * k, z, 9 * k, 1.5, 0.075, 1.3); glow(x, y + 0.45 * k, z, 4.2 * k, 2.6, 0.10, 1.5);
-    star(x, y + 0.25 * k, z, 3.6 * k, 1.9, 0.05, 2.4);
-    lights.flash(x, y + 0.8 * k, z, 0xffa050, 900 * k, 24 * k, 0.045, 0.13);
-    lights.flash(x, y + 1.3 * k, z, FURNACE, 90 * k, 13 * k, 0.2, 0.32, 0, 0.35);
-    if (low) { ring(x, f + 0.12, z, 0, 1, 0, 0.8 * k, 9.5 * k, 0.24, 0.5, 0, [0.5, 0.5, 0.48]); groundDust(x, z, f, k, 12, 3.6, 0.42); }
+    // The flash is small and very short: it must not wash out the fire that follows.
+    glow(x, y + 0.4 * k, z, 4.6 * k, 1.5, 0.05, 0.8); star(x, y + 0.25 * k, z, 2.4 * k, 1.8, 0.045, 2);
+    // Two lights set well above the floor and apart, so wet stone shows a broad sheen and not one hot dot.
+    lights.flash(x + 0.5 * k, y + 1.5 * k, z + 0.4 * k, 0xffa050, 780 * k, 24 * k, 0.05, 0.10);
+    lights.flash(x - 0.6 * k, y + 1.9 * k, z - 0.3 * k, FURNACE, 150 * k, 15 * k, 0.40, 0.22, 0, 0.35);
+    if (low) { ring(x, f + 0.12, z, 0, 1, 0, 0.8 * k, 9.5 * k, 0.24, 0.45, 0, [0.5, 0.5, 0.48]); groundDust(x, z, f, k, 14, 3.9, 0.7); }
 
-    // The fireball, then tongues that break its outline.
-    ball(20, x, y + 0.5 * k, z, 1.9 * k, 2.3, 2.9, 6.2, 1.5);
-    frame(0, 1, 0);
-    for (let i = some(6); i--;) { cone(0.95); plume(i & 1 ? S.billow : S.billowB, 4, x, y + 0.3 * k, z, r(2.4, 3.6) * k, 1.5 * k, r(1.3, 2.1), 0.9, SOOT, 2.3, 6, 0.8); }
-    for (let i = some(14); i--;) {
-      cone(1);
-      jetFlame(x + cx * 0.5 * k, y + cy * 0.5 * k, z + cz * 0.5 * k, cx, cy, cz, r(1.2, 2.6) * k, r(0.3, 0.6) * k, 1.7, r(0.035, 0.075));
+    // Two simulated blasts, one behind the other, carry the fireball and the soot it turns into.
+    const turn = rng() * 6.2832, root = low ? f - 0.4 * k : y - 2.2 * k;
+    for (let i = 0; i < 2; i++) {
+      frame(r(-0.06, 0.06), 1, r(-0.06, 0.06)); cx = nx; cy = ny; cz = nz;
+      const a = turn + i * 3.14, w = i ? 0.55 * k : 0.15 * k, P = stand(i ? S.blastB : S.blast, x + Math.cos(a) * w, root, z + Math.sin(a) * w, (i ? 7.4 : 8.8) * k * r(0.94, 1.06), i ? 1.08 : 0.96, i ? 3.3 : 3.8, 1, SOOT, BLAST_PACE, i * 0.02);
+      P.heat = i ? 1.75 : 2.0; P.cool = 3.4; P.gain = 1.15; P.fout = 1.1; P.erode = 0.45; P.soft = 0.7 * k; core.emit();
     }
-    // The column that stays behind.
-    for (let i = some(8); i--;) {
-      cone(0.6);
-      puff(i & 1 ? S.billow : S.billowB, x + r(-0.5, 0.5) * k, y + r(0, 0.6) * k, z + r(-0.5, 0.5) * k, r(1, 3.5) * k, 0.9 * k, r(2.4, 4.0) * k, r(3, 5.4), 0.8, [0.12, 0.115, 0.11], 2.2, r(0.5, 1.1), r(0.08, 0.28), 0.1);
+    // Soot rolls out through the fire as it dies and gives the cloud depth when the camera moves.
+    ball(8, x, y + 1.1 * k, z, 1.9 * k, 0, 2.6, 4, 0.9, 0.38);
+    // Licks along the floor hide the straight line where the fireball meets it.
+    for (let i = some(9), a0 = rng() * 6.28; i--;) { const a = a0 + i * 0.7; cx = Math.cos(a); cy = r(0.15, 0.5); cz = Math.sin(a); const L = stand(S.flame, x + cx * r(0.8, 2.2) * k, f - 0.1, z + cz * r(0.8, 2.2) * k, r(1.2, 2.0) * k, 1.1, r(0.45, 0.8), 0.3, SOOT, -1.2, r(0.02, 0.12)); L.heat = 1.9; L.cool = 1.2; L.gain = 1.2; L.fin = 0.1; core.emit(); }
+    frame(0, 1, 0);
+    for (let i = some(10); i--;) {
+      cone(1);
+      jetFlame(x + cx * 0.4 * k, y + cy * 0.4 * k, z + cz * 0.4 * k, cx, cy, cz, r(1.3, 2.6) * k, r(0.4, 0.8) * k, 1.7, r(0.035, 0.075));
+    }
+    // Black smoke keeps pouring from the spot for three to four seconds.
+    for (let i = 0; i < 3; i++) {
+      cx = r(-0.12, 0.12); cy = 1; cz = r(-0.12, 0.12);
+      const P = stand(S.column, x + r(-0.4, 0.4) * k, root, z + r(-0.4, 0.4) * k, 3.2 * k, 1.5, 4.4 - i * 0.4, 1, [0.05, 0.048, 0.046], -1.9, 0.35 + i * 0.25);
+      P.s1 = (5.6 - i * 0.7) * k; P.fin = 0.18; P.fout = 0.75; P.erode = 0.12; P.soft = 0.6 * k; core.emit();
     }
     // Trails: chunks on known arcs; their smoke is scheduled along the arc at spawn.
     frame(0, 1, 0);
@@ -360,13 +410,14 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
       const land = (vy + Math.sqrt(vy * vy + 19.6 * (y - f))) / 9.81, end = Math.min(land, 0.75), n = some(20);
       for (let j = 1; j <= n; j++) {
         const t = end * Math.max(j - rng() * 0.9, 0.1) / n, s = 1 - j / (n + 3), P = at(core.begin(), x + vx * t, y + vy * t - 4.905 * t * t, z + vz * t);
-        P.sprite = S.dust; P.delay = t; P.vx = vx * 0.08; P.vy = (vy - 9.81 * t) * 0.08; P.vz = vz * 0.08; P.stretch = 2.4; P.drag = 2; P.grav = -0.25; P.turb = 0.12;
+        P.sprite = S.puff; P.cycles = PUFF_PACE; P.delay = t; P.vx = vx * 0.08; P.vy = (vy - 9.81 * t) * 0.08; P.vz = vz * 0.08; P.stretch = 2.4; P.drag = 2; P.grav = -0.25; P.turb = 0.12;
         P.s0 = (0.34 * s + 0.14) * r(0.7, 1.3); P.s1 = (0.75 * s * k + 0.24) * r(0.7, 1.3); P.grow = 4; P.life = r(0.8, 1.7) * (0.5 + s * 0.7); P.op = 0.6 * s + 0.1; P.fout = 1.3; P.erode = 0.2; P.soft = 0.15;
         P.heat = 1.9 * s; P.cool = 10; P.r = P.g = P.b = 0.11; core.emit();
       }
     }
     sparks(40, x, y, z, 1, 14, 36, 1.4, 1.8, 0.013, f); sparks(24, x, y, z, 1, 6, 14, 1.8, 1.6, 0.012, f);
-    solid('stone', 10 * k, x, y, z, 1, 3, 9, 0.03, 0.09, [0.16, 0.165, 0.17], 5);
+    // Rubble that comes to rest and stays for a while.
+    solid('stone', 26 * k, x, y, z, 1, 2.5, 8, 0.03, 0.13, [0.16, 0.165, 0.17], 14); solid('scrap', 5 * k, x, y, z, 1, 2, 7, 0.05, 0.14, [0.20, 0.17, 0.13], 14);
     chips(18 * k, x, y, z, 1, 5, 14, 0.012, 0.035, [0.2, 0.2, 0.2], 1.6);
     ember({ pos: p, count: 26, speed: 2.4, spread: 1.4 * k });
     if (low) decals.add(x, f, z, 0, 1, 0, 'scorch', r(3.4, 4.2) * k, 45, 0.95, 0.25);
@@ -377,7 +428,7 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
     const m = some(n), turn = rng() * 6.2832;
     for (let i = 0; i < m; i++) {
       const a = turn + (i + r(-0.3, 0.3)) / m * 6.2832; cx = Math.cos(a); cy = r(0.01, 0.05); cz = Math.sin(a);
-      plume(i % 3 ? S.dust : S.wisp, 5, x + cx * 0.3 * k, f + 0.12, z + cz * 0.3 * k, reach * r(0.6, 1.1) * k, 1.75 * k, r(0.9, 1.6), op, [0.40, 0.385, 0.36], 0, 5, 0.03);
+      plume(i % 3 ? S.puff : S.wisp, 5, x + cx * 0.3 * k, f + 0.12, z + cz * 0.3 * k, reach * r(0.6, 1.1) * k, 1.75 * k, r(0.9, 1.6), op, [0.40, 0.385, 0.36], 0, 5, 0.03);
     }
   }
 
@@ -394,18 +445,18 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
     solid('scrap', 5 * k, x, y, z, 0.95, 1.5, 4, 0.05, 0.14, [0.20, 0.17, 0.13], 6);
     chips(48 * k, x, y, z, 0.95, 2, 5, 0.014, 0.045, [0.22, 0.22, 0.215], 1.3);
     sparks(6, x, y, z, 0.95, 3, 8, 0.45, 1.0, 0.007, f);
-    for (let i = 0; i < 4; i++) { cone(0.8); plume(S.dust, 4, x, f + 0.1, z, r(0.7, 1.1) * k, 0.8 * k, r(0.6, 0.9), 0.7, DUST, 0, 6, 0); }
+    for (let i = 0; i < 4; i++) { cone(0.8); plume(S.puff, 4, x, f + 0.1, z, r(0.7, 1.1) * k, 0.8 * k, r(0.6, 0.9), 0.6, DUST, 0, 6, 0); }
   }
 
   /** A splash of slag or scalding air: a ring of short licks, sparks and embers. */
   function flare(x, y, z, f, k) {
     glow(x, y, z, 2.6 * k, 1.1, 0.07, 0.8);
-    lights.flash(x, y + 0.4, z, FURNACE, 90 * k, 9 * k + 3, 0.03, 0.09);
+    lights.flash(x, y + 0.9, z, FURNACE, 90 * k, 9 * k + 3, 0.05, 0.05);
     const n = some(9), turn = rng() * 6.2832;
     for (let i = 0; i < n; i++) {
       const a = turn + (i + r(-0.35, 0.35)) / n * 6.2832; cx = Math.cos(a); cy = r(0.10, 0.45); cz = Math.sin(a);
       jetFlame(x, y - 0.15 * k, z, cx, cy, cz, r(0.7, 1.5) * k, r(0.3, 0.5) * k, r(1.2, 1.5), r(0.06, 0.12));
-      if (i % 3 === 0) plume(S.billow, 3, x, y - 0.1 * k, z, r(0.8, 1.3) * k, 0.7 * k, r(0.4, 0.7), 0.4, SOOT, 1.5, 6, 0.4);
+      if (i % 3 === 0) plume(S.puff, 3, x, y - 0.1 * k, z, r(0.8, 1.3) * k, 0.7 * k, r(0.4, 0.7), 0.4, SOOT, 1.5, 6, 0.4);
     }
     frame(0, 1, 0);
     sparks(22 * k, x, y, z, 0.95, 4, 12, 0.8, 1.4, 0.009, f); molten(5 * k, x, y, z, 0.9, 2, 5, 0.04, 5);
@@ -434,19 +485,25 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
     solid('shardB', n * 0.35, p.x, p.y, p.z, spread, v * 0.5, v * 1.3, 0.07 * k, 0.15 * k, glaze, 6, heat * 0.8);
     solid('shardC', n * 0.9, p.x, p.y, p.z, spread, v * 0.6, v * 1.6, 0.025 * k, 0.08 * k, glaze, 5, heat * 0.6);
     chips(n * 1.2, p.x, p.y, p.z, spread, v * 0.6, v * 1.8, 0.008, 0.028, [0.74, 0.71, 0.63], 1.2);
-    for (let i = 0; i < 4; i++) { cone(0.85); plume(i & 1 ? S.dust : S.wisp, 5, p.x, p.y, p.z, r(0.4, 0.8) * k, 1.15 * k, r(0.6, 1.1), 0.42, POWDER, 0, 6, 0); }
-    if (heat > 0) { star(p.x, p.y, p.z, 0.4 * k, 1.1, 0.03, 1.5); sparks(10 * k, p.x, p.y, p.z, spread, 3, 9, 0.6, 1.15, 0.008); lights.flash(p.x, p.y, p.z, FURNACE, 16 * k, 5, 0.02, 0.07); }
+    // A single plate (few shards) must not hide whoever wore it: only a whole body coming apart raises a cloud.
+    const body = Math.min(Math.max((n - 8) / 12, 0), 1);
+    for (let i = body < 1 ? 1 : 4; i--;) { cone(0.85); plume(i & 1 ? S.puff : S.wisp, 5, p.x, p.y, p.z, r(0.4, 0.8) * k, (0.35 + 0.65 * body) * k, r(0.6, 1.1), 0.12 + 0.18 * body, POWDER, 0, 6, 0); }
+    if (heat > 0) { star(p.x, p.y, p.z, 0.4 * k, 1.1, 0.03, 1.5); sparks(10 * k, p.x, p.y, p.z, spread, 3, 9, 0.6, 1.15, 0.008); // Held off the surface along the blow, or the piece next to it bleaches white.
+      lights.flash(p.x + nx * 0.45, p.y + ny * 0.45 + 0.2, p.z + nz * 0.45, FURNACE, (3 + 9 * body) * k, 5, 0.02, 0.025); }
   }
 
   function coreBurst(p, o) {
     const k = (o && o.scale) || 1, f = floorAt(p.x, p.z);
     frame(0, 1, 0);
     glow(p.x, p.y, p.z, 4.2 * k, 1.35, 0.07, 1.1); star(p.x, p.y, p.z, 1.7 * k, 1.7, 0.045, 2.2);
-    lights.flash(p.x, p.y + 0.3, p.z, 0xff9040, 170 * k, 12 * k, 0.03, 0.14);
+    lights.flash(p.x, p.y + 0.7, p.z, 0xff9040, 170 * k, 12 * k, 0.05, 0.10);
     for (let i = some(6); i--;) { cone(1); jetFlame(p.x, p.y, p.z, cx, cy, cz, r(0.8, 1.5) * k, r(0.3, 0.5) * k, 1.6, r(0.05, 0.10)); }
-    ball(12, p.x, p.y, p.z, 0.62 * k, 2.0, 1.15, 6.5, 1.2);
+    // The clips burst off a floor; in the air five narrow ones stand back to back, each hiding the flat side of the others.
+    const m = camera.matrixWorld.elements, turn = r(-0.3, 0.3);
+    for (let i = 0; i < 5; i++) { const a = turn + i * 1.257, c = Math.cos(a), s = Math.sin(a); cx = m[4] * c + m[0] * s; cy = m[5] * c + m[1] * s; cz = m[6] * c + m[2] * s; const P = stand(i & 1 ? S.blast : S.blastB, p.x - cx * 0.16 * k, p.y - cy * 0.16 * k, p.z - cz * 0.16 * k, r(1.3, 1.6) * k, 1.15, 1.1, 1, SOOT, BLAST_PACE, i * 0.012); P.heat = 2.0; P.cool = 3.4; P.gain = 1.15; P.fout = 0.9; P.erode = 0.4; P.soft = 0.25 * k; core.emit(); }
+    ball(6, p.x, p.y + 0.2 * k, p.z, 0.7 * k, 0, 1.3, 5, 0.9, 0.16);
     frame(0, 1, 0);
-    for (let i = 0; i < 6; i++) { cone(1); if (i & 1) cy *= -0.4; plume(i & 1 ? S.dust : S.billow, 4, p.x, p.y, p.z, r(0.9, 1.5) * k, 0.6 * k, r(0.7, 1.2), 0.7, SOOT, 1.8, 6, 0.9); }
+    for (let i = 0; i < 6; i++) { cone(1); if (i & 1) cy *= -0.4; plume(S.puff, 4, p.x, p.y, p.z, r(0.9, 1.5) * k, 0.6 * k, r(0.7, 1.2), 0.7, SOOT, 1.8, 6, 0.9); }
     frame(0, 1, 0);
     molten(13 * k, p.x, p.y, p.z, 0.95, 2.5, 6.5, 0.06, 6);
     sparks(34 * k, p.x, p.y, p.z, 1, 4, 14, 1.1, 1.5, 0.009, f);
@@ -466,41 +523,27 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
     for (let s = -1; s <= 1; s += 2) {
       jetFlame(p.x, p.y, p.z, sx * s - dx * 0.35, sy * s - dy * 0.35 + 0.15, sz * s - dz * 0.35, r(0.8, 1.2), 0.24, 1.5, 0.06);
       frame(sx * s - dx * 0.3, sy * s - dy * 0.3 + 0.25, sz * s - dz * 0.3); sparks(26, p.x, p.y, p.z, 0.45, 5, 18, 0.8, 1.8, 0.010);
-      for (let i = some(6); i--;) { cone(0.7); puff(i % 3 ? S.wisp : S.dust, p.x, p.y, p.z, r(0.4, 5.5), 0.16, r(0.5, 1.05), r(0.4, 0.9), 0.34, [0.40, 0.40, 0.39], 6, 0.4); }
+      for (let i = some(6); i--;) { cone(0.7); puff(i % 3 ? S.wisp : S.puff, p.x, p.y, p.z, r(0.4, 5.5), 0.16, r(0.5, 1.05), r(0.4, 0.9), 0.34, [0.40, 0.40, 0.39], 6, 0.4); }
     }
     frame(dx, dy + 0.3, dz);
     solid('shardA', 3, p.x, p.y, p.z, 0.7, 3, 7, 0.10, 0.2, CERAMIC, 7, 1.0); solid('shardC', 9, p.x, p.y, p.z, 0.8, 3, 9, 0.03, 0.09, CERAMIC, 5, 0.8);
     chips(14, p.x, p.y, p.z, 0.8, 4, 10, 0.008, 0.026, [0.74, 0.71, 0.63], 1.1);
     molten(5, p.x, p.y, p.z, 0.7, 2, 6, 0.04, 5);
-    lights.flash(p.x - dx * 0.3, p.y + 0.2, p.z - dz * 0.3, AMBER, 34, 7, 0.015, 0.05);
+    lights.flash(p.x - dx * 0.3, p.y + 0.2, p.z - dz * 0.3, AMBER, 34, 7, 0.025, 0.02);
   }
 
-  /** Clean Vent: a bright, short, very legible flare, then steam. */
-  function ventClean(o) {
-    const p = o.pos, d = o.dir;
-    frame(d.x, d.y, d.z);
-    const ux = ax, uy = ay, uz = az, sx = bx, sy = by, sz = bz;
-    glow(p.x, p.y, p.z, 1.5, 1.25, 0.12, 0.8);
-    for (let s = -1; s <= 1; s += 2) {
-      const vx = sx * s + ux * 0.25, vy = sy * s + uy * 0.25, vz = sz * s + uz * 0.25;
-      jetFlame(p.x, p.y, p.z, vx, vy, vz, 0.75, 0.26, 1.7, 0.075); jetFlame(p.x, p.y, p.z, vx, vy, vz, 0.5, 0.16, 2.1, 0.12);
-      frame(vx, vy, vz); sparks(9, p.x, p.y, p.z, 0.25, 4, 12, 0.5, 1.5, 0.006);
-      // Each vent drives one torn sheet of steam, still rooted at the port as it thins.
-      for (let j = 0; j < 2; j++) {
-        cone(0.10);
-        const J = at(core.begin(), p.x, p.y, p.z); J.vx = cx; J.vy = cy; J.vz = cz; J.mode = AXIS; J.sprite = S.jet; J.s0 = 0.16; J.s1 = r(0.34, 0.48); J.grow = 4; J.stretch = r(2.4, 3.2); J.delay = j * 0.07; J.life = r(0.45, 0.65);
-        J.op = 0.42; J.fout = 1.1; J.erode = 0.35; J.soft = 0.08; J.r = 0.62; J.g = 0.66; J.b = 0.68; core.emit();
-      }
-      cone(0.12); plume(S.wisp, 7, p.x, p.y, p.z, r(1.0, 1.4), 0.55, r(1.3, 1.8), 0.34, [0.62, 0.66, 0.68], 0, 6, 0.5, 0.02);
-    }
-    lights.flash(p.x, p.y + 0.1, p.z, 0xffc36b, 38, 7, 0.05, 0.09);
+  /** The gun has gone cold: the louvres breathe out one last small cloud. */
+  function ventCold(o) {
+    const p = o.pos;
+    frame(0, 1, 0);
+    for (let i = 0; i < 4; i++) { cone(0.7); puff(S.puff, p.x, p.y, p.z, r(0.5, 1.1), 0.06, r(0.28, 0.45), r(0.7, 1.1), 0.26, STEAM, 4, 0.5); }
+    drops(4, p.x, p.y, p.z, 0.8, 0.5, 1.4, 0.007, 0.6);
   }
-
   function footstep(p, o) {
     const k = (o && o.strength) || 1;
     frame(0, 1, 0);
     if (o && o.dry) { cone(0.8); puff(S.wisp, p.x, p.y + 0.03, p.z, 0.5, 0.1, 0.42 * k, 0.7, 0.2, DUST, 4, 0); return; }
-    for (let i = 0; i < 2; i++) splash(p.x + r(-0.07, 0.07), p.y, p.z + r(-0.09, 0.09), r(0.16, 0.26) * k, r(0.20, 0.28));
+    for (let i = 0; i < 2; i++) splash(p.x + r(-0.07, 0.07), p.y, p.z + r(-0.09, 0.09), r(0.20, 0.32) * k, r(0.22, 0.30), 0.7, i ? BURST : SLAP);
     drops(7 * k, p.x, p.y + 0.02, p.z, 0.85, 0.9, 2.6, 0.009, 0.45);
     ripple(p.x, p.y, p.z, 0.5 * k, 0.55); ripple(p.x, p.y, p.z, 0.36 * k, 0.7, 0.1);
   }
@@ -514,7 +557,7 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
       frame(0, -1, 0); chips(16, p.x, top, p.z, 0.6, 0.5, 3, 0.01, 0.035, [0.30, 0.17, 0.10], 1.8); sparks(10, p.x, top, p.z, 0.7, 1, 5, 1.1, 1.1, 0.007, f);
       frame(0, 1, 0); star(p.x, y + 0.1, p.z, 0.7, 0.9, 0.03);
       groundDust(p.x, p.z, y, 0.7, 8, 2.6, 0.36);
-      splash(p.x, y, p.z, 1.5, 0.42); for (let i = 0; i < 3; i++) { cone(0.98); splash(p.x + cx * 0.9, y, p.z + cz * 0.9, r(0.12, 0.5), r(0.24, 0.42)); }
+      splash(p.x, y, p.z, 1.5, 0.42, 0.85, CROWN); for (let i = 0; i < 3; i++) { cone(0.98); splash(p.x + cx * 0.9, y, p.z + cz * 0.9, r(0.12, 0.5), r(0.24, 0.42)); }
       drops(20, p.x, y + 0.1, p.z, 0.9, 2.5, 6, 0.016); sparks(16, p.x, y + 0.05, p.z, 0.95, 4, 10, 0.6, 1.15); solid('stone', 7, p.x, y + 0.05, p.z, 0.8, 2, 5, 0.03, 0.07, [0.18, 0.185, 0.19], 5);
       ring(p.x, y + 0.08, p.z, 0, 1, 0, 0.4, 3.4, 0.24, 0.35, 0, [0.6, 0.6, 0.58]); decals.add(p.x, y, p.z, 0, 1, 0, 'crater', 1.3, 45, 0.9, 0.2);
       return;
@@ -522,12 +565,12 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
     frame(d.x, 0.15, d.z);
     const dx = nx, dz = nz, sx = -dz, sz = dx;
     if (o.kind === 'kiln') {
-      lights.flash(p.x + dx * 0.6, y + 1.5, p.z + dz * 0.6, FURNACE, 150, 13, 0.35, 0.5, 0, 0.3);
+      lights.flash(p.x + dx * 0.6, y + 1.5, p.z + dz * 0.6, FURNACE, 150, 13, 0.35, 0.20, 0, 0.3);
       glow(p.x, y + 1.5, p.z, 4.5, 0.75, 0.35, 0.5);
       for (let i = some(24); i--;) {
         cone(0.38);
         const w = r(-1.1, 1.1), P = go(at(core.begin(), p.x + dx * 0.8 + sx * w, y + r(0.4, 2.4), p.z + dz * 0.8 + sz * w), r(3, 8));
-        P.sprite = i % 3 ? S.billow : S.billowB; P.s0 = 0.5; P.s1 = r(1.2, 2.2); P.grow = 4; P.life = r(0.8, 1.7); P.delay = r(0, 0.22); P.drag = 3; P.grav = -2; P.turb = 0.35; P.heat = r(1.4, 1.9); P.cool = P.life * 3.6; P.gain = 1.2;
+        P.sprite = S.puff; P.cycles = PUFF_PACE; P.s0 = 0.7; P.s1 = r(1.2, 2.2); P.grow = 4; P.life = r(0.8, 1.7); P.delay = r(0, 0.22); P.drag = 3; P.grav = -2; P.turb = 0.35; P.heat = r(1.4, 1.9); P.cool = P.life * 3.6; P.gain = 1.2;
         P.op = 1; P.fin = 0.05; P.fout = 1.2; P.erode = 0.3; P.soft = 0.3; P.spin = r(-0.4, 0.4); P.r = SOOT[0]; P.g = SOOT[1]; P.b = SOOT[2]; core.emit();
       }
       frame(dx, 0.35, dz); sparks(28, p.x, y + 1.2, p.z, 0.6, 4, 12, 1.2, 1.4, 0.009, f); ember({ pos: _p(p.x + dx, y + 1, p.z + dz), count: 26, speed: 2.4, spread: 1 });
@@ -562,10 +605,10 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
         }
         cone(0.13);
         const P = go(at(core.begin(), p.x + cx * 0.3, p.y + cy * 0.3, p.z + cz * 0.3), r(10, 14) * k);
-        P.sprite = i & 1 ? S.billow : S.billowB; P.s0 = 0.20; P.s1 = r(1.2, 2.0) * k; P.grow = 1.4; P.life = r(0.55, 0.95); P.drag = 1.9; P.grav = -2.2; P.turb = 0.35; P.heat = r(1.5, 2.0); P.cool = 2.4; P.gain = 1.05;
+        P.sprite = S.puff; P.cycles = PUFF_PACE; P.s0 = 0.30; P.s1 = r(1.2, 2.0) * k; P.grow = 1.4; P.life = r(0.55, 0.95); P.drag = 1.9; P.grav = -2.2; P.turb = 0.35; P.heat = r(1.5, 2.0); P.cool = 2.4; P.gain = 1.05;
         P.op = 0.5; P.fin = 0.04; P.fout = 1; P.erode = 0.35; P.soft = 0.4; P.floor = floorAt(p.x + cx * 4, p.z + cz * 4) + 0.25; P.spin = r(-1.5, 1.5); P.r = SOOT[0]; P.g = SOOT[1]; P.b = SOOT[2]; core.emit();
         if (i % 4 === 0) sparks(1, p.x + cx * 0.5, p.y + cy * 0.5, p.z + cz * 0.5, 0.25, 8, 17, 0.9, 1.4, 0.009);
-        if (i % 7 === 0) { cone(0.1); puff(S.billow, p.x + cx * 5 * k, p.y + cy * 5 * k + 0.6, p.z + cz * 5 * k, 2.5, 0.9, r(1.8, 2.6), r(1, 1.8), 0.35, [0.1, 0.095, 0.09], 2, 1.4, 0.35, 0.2); }
+        if (i % 7 === 0) { cone(0.1); puff(S.puff, p.x + cx * 5 * k, p.y + cy * 5 * k + 0.6, p.z + cz * 5 * k, 2.5, 0.9, r(1.8, 2.6), r(1, 1.8), 0.35, [0.1, 0.095, 0.09], 2, 1.4, 0.35, 0.2); }
       },
     },
     /** Pressurised steam vent. */
@@ -573,18 +616,39 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
       rate: 38,
       emit(e, i) {
         const p = e.pos, k = e.level; frame(e.dir.x, e.dir.y, e.dir.z);
-        if (i % 4 === 0) {
-          const P = at(core.begin(), p.x, p.y, p.z); cone(0.04);
-          P.vx = cx; P.vy = cy; P.vz = cz; P.mode = AXIS; P.sprite = S.flame; P.s0 = 0.24 * k; P.s1 = 0.36 * k; P.stretch = 3.4; P.life = 0.36; P.cycles = -1.2; P.op = 0.22; P.fin = 0.25; P.fout = 0.8; P.soft = 0.1; P.r = 0.85; P.g = 0.88; P.b = 0.9; core.emit();
+        // The jet itself is one looping clip, handed over before it ends; loose clouds drift off its tip.
+        if (i % 16 === 0) { cone(0.02); const J = stand(S.steam, p.x, p.y, p.z, 1.9 * k, 1.15, 0.85, 0.7, STEAM, -4); J.fin = 0.35; J.fout = 0.5; core.emit(); }
+        if (i % 4 === 0) { cone(0.10); puff(S.puff, p.x + cx * 1.3 * k, p.y + cy * 1.3 * k, p.z + cz * 1.3 * k, r(1.5, 2.6) * k, 0.45 * k, r(1.0, 1.7) * k, r(1.1, 1.9), 0.22, STEAM, 2, 0.8, 0, 0.25); }
+      },
+    },
+    /**
+     * A held vent. dir is where the gun points and level the heat left, 0..1. Two low jets fork round the line of aim and
+     * break up 2 m out, which is as far as the steam bites; the middle stays open for the reticle.
+     */
+    vent: {
+      rate: 60,
+      emit(e, i) {
+        const p = e.pos, k = Math.min(e.level, 1), reach = 1.75 + 0.35 * k, thick = (0.35 + 0.65 * k) * e.ramp, s = i & 1 ? 1 : -1;
+        frame(e.dir.x, e.dir.y, e.dir.z);
+        const dx = nx + bx * s * 0.62 - ax * 0.20, dy = ny + by * s * 0.62 - ay * 0.20, dz = nz + bz * s * 0.62 - az * 0.20;
+        frame(dx, dy, dz);
+        if (i % 10 < 2) {
+          // The jet moves with the gun, so it is relayed by short sprites that all show the same moment of one clip.
+          cx = nx; cy = ny; cz = nz; const J = stand(S.steam, p.x, p.y, p.z, 1.15, reach * 1.12 / 1.15, 0.42, thick, STEAM, -0.42 / 0.36);
+          J.phase = (core.now / 0.36) % 1; J.fin = 0.45; J.fout = 0.8; J.soft = 0.10; core.emit();
         }
-        cone(0.14); puff(i % 3 ? S.dust : S.wisp, p.x + nx * 0.06, p.y + ny * 0.06, p.z + nz * 0.06, r(3.4, 6.2) * k, 0.12, r(0.7, 1.4) * k, r(0.7, 1.5), 0.30, [0.85, 0.88, 0.9], 2.4, 0.9);
+        // Travelling gas carries the jet when it is seen end on. Its speed dies at the reach, where it piles up and curls.
+        cone(0.10); const P = go(at(core.begin(), p.x, p.y, p.z), reach * r(0.75, 1.05) * 5.5);
+        P.sprite = S.puff; P.first = TORN; P.cycles = PUFF_PACE; P.stretch = 2; P.s0 = 0.05; P.s1 = r(0.45, 0.70); P.grow = 2.2; P.life = r(0.5, 0.8); P.drag = 5.5; P.grav = -0.5; P.turb = 0.10; P.floor = floorAt(p.x, p.z) + 0.15;
+        P.op = 0.70 * thick; P.fin = 0.06; P.fout = 1; P.erode = 0.15; P.soft = 0.15; P.r = STEAM[0]; P.g = STEAM[1]; P.b = STEAM[2]; core.emit();
+        if (i % 5 === 0) drops(1, p.x, p.y, p.z, 0.2, 4, 8, 0.008, 0.4);
       },
     },
     slag: {
       rate: 3.2,
       emit(e) {
         const p = e.pos; frame(0, -1, 0);
-        molten(1, p.x + r(-1, 1) * e.radius, p.y, p.z + r(-1, 1) * e.radius, 0.1, 0.1, 0.5, 0.045 * e.level, 4.5);
+        molten(1, p.x + r(-1, 1) * e.radius, p.y, p.z + r(-1, 1) * e.radius, 0.1, 0.1, 0.5, 0.045 * e.level, 7);
         const f = floorAt(p.x, p.z), t = Math.sqrt(Math.max(p.y - f, 0) / 4.9);
         frame(0, 1, 0);
         for (let i = some(4); i--;) { cone(0.9); const P = go(at(core.begin(), p.x, f + 0.02, p.z), r(1, 3.5)); P.sprite = S.spark; P.mode = STREAK; P.stretch = 0.02; P.s0 = 0.007; P.s1 = 0.003; P.life = r(0.2, 0.5); P.delay = t; P.heat = 1.3; P.cool = 1.6; P.gain = 2.4; P.op = 0; P.grav = 9.8; P.bounce = 0.4; P.floor = f + 0.006; P.soft = 0.02; core.emit(); }
@@ -604,15 +668,15 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
       emit(e, i) {
         const a = rng() * 6.2832, w = rng() * e.radius, x = e.pos.x + Math.cos(a) * w, z = e.pos.z + Math.sin(a) * w, k = e.level * (1.25 - 0.6 * w / Math.max(e.radius, 0.05));
         const P = at(core.begin(), x, e.pos.y - 0.05 - 0.14 * k, z);
-        P.vx = r(-0.12, 0.12); P.vy = 1; P.vz = r(-0.12, 0.12); P.mode = AXIS; P.sprite = S.flame; P.s0 = r(0.55, 0.95) * k; P.s1 = P.s0 * 0.8; P.stretch = r(1.2, 1.9); P.life = r(0.4, 0.75); P.cycles = -1.1; P.heat = r(1.05, 1.4); P.cool = 0.7;
-        P.op = 0.12; P.r = P.g = P.b = 0.05; P.fin = 0.25; P.fout = 0.8; P.gain = 1.1; P.soft = 0.15; core.emit();
+        P.vx = r(-0.10, 0.10); P.vy = 1; P.vz = r(-0.10, 0.10); P.mode = AXIS; P.sprite = S.flame; P.s0 = r(1.3, 2.0) * k; P.s1 = P.s0 * 0.95; P.stretch = r(1.0, 1.35); P.life = r(0.9, 1.3); P.cycles = -P.life / 0.62; P.heat = r(1.6, 1.95);
+        P.op = 0.75; P.r = P.g = P.b = 0.03; P.fin = 0.25; P.fout = 0.6; P.gain = 1.3; P.soft = 0.12; if (i % 4 === 0) core.emit();
         if (i % 4 === 0) {
           // Coals under the flames: overlapping glowing crusts that hold the fire to the ground.
           const Q = at(core.begin(), e.pos.x + (x - e.pos.x) * 0.6, e.pos.y - 0.07, e.pos.z + (z - e.pos.z) * 0.6);
           Q.vy = 1; Q.mode = PLANE; Q.sprite = S.slag; Q.variant = (rng() * 4) | 0; Q.s0 = Q.s1 = e.radius * r(0.7, 1.2); Q.life = 2.4; Q.heat = r(1.0, 1.25); Q.gain = 1.2; Q.op = 0.35; Q.fin = 0.2; Q.fout = 0.8; Q.soft = 0.004; Q.r = Q.g = Q.b = 0.05; core.emit();
         }
         if (i % 3 === 0) STREAMS.embers.emit(e);
-        if (i % 5 === 0) { frame(0, 1, 0); cone(0.3); puff(S.billow, x, e.pos.y + 0.8 * k, z, r(0.8, 1.6), 0.3 * k, r(0.9, 1.6) * k, r(1.6, 2.8), 0.22, [0.09, 0.09, 0.09], 0.8, 0.8, 0, 0.25); }
+        if (i % 5 === 0) { frame(0, 1, 0); cone(0.3); puff(S.puff, x, e.pos.y + 0.8 * k, z, r(0.8, 1.6), 0.3 * k, r(0.9, 1.6) * k, r(1.6, 2.8), 0.22, [0.09, 0.09, 0.09], 0.8, 0.8, 0, 0.25); }
       },
     },
     drip: {
@@ -621,7 +685,7 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
         const x = e.pos.x + r(-1, 1) * e.radius, z = e.pos.z + r(-1, 1) * e.radius, f = floorAt(x, z), t = Math.sqrt(Math.max(e.pos.y - f, 0) / 4.9), P = at(core.begin(), x, e.pos.y, z);
         P.sprite = S.drop; P.variant = 0; P.mode = STREAK; P.stretch = 0.02; P.s0 = P.s1 = r(0.008, 0.013); P.grav = 9.8; P.life = t; P.fout = 0; P.soft = 0.01; P.r = P.g = P.b = 1.8; core.emit();
         const size = r(0.07, 0.13), Q = at(core.begin(), x, f, z);
-        Q.vy = 1; Q.mode = AXIS; Q.sprite = S.splash; Q.s0 = size * 0.8; Q.s1 = size; Q.life = 0.24; Q.delay = t; Q.op = 0.85; Q.fout = 0.4; Q.soft = 0.01; Q.r = Q.g = Q.b = 1.4; core.emit();
+        Q.vy = 1; Q.mode = AXIS; Q.sprite = SPLASHES[(rng() * 4) | 0]; Q.s0 = size * 0.8; Q.s1 = size; Q.life = 0.24; Q.delay = t; Q.op = 0.85; Q.fout = 0.4; Q.soft = 0.01; Q.r = Q.g = Q.b = 1.4; core.emit();
         ripple(x, f, z, size * 3, 0.7, t);
       },
     },
@@ -634,10 +698,26 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
         const back = r(0.15, 0.75), ix = x - e.dir.x * back, iz = z - e.dir.z * back;
         if (i % 6 === 0) splash(ix, y, iz, r(0.14, 0.26), r(0.2, 0.3), 0.3);
         frame(e.dir.x * 0.7, 1, e.dir.z * 0.7);
-        for (let j = 0; j < 2; j++) { cone(0.7); puff(S.dust, ix + e.dir.z * r(-0.3, 0.3), y + 0.05, iz - e.dir.x * r(-0.3, 0.3), r(0.8, 2.6), 0.14, r(0.35, 0.85), r(0.4, 0.8), 0.36, [0.72, 0.78, 0.79], 3, -1.2); }
-        if (i % 3 === 0) { cone(0.7); puff(S.wisp, x, y + 0.1, z, r(0.5, 1.6), 0.3, r(1.0, 1.9), r(1.4, 2.8), 0.15, [0.85, 0.92, 0.93], 1.3, 0.05, 0, 0.15); }
+        for (let j = 0; j < 2; j++) { cone(0.7); puff(S.puff, ix + e.dir.z * r(-0.3, 0.3), y + 0.05, iz - e.dir.x * r(-0.3, 0.3), r(1.0, 3.2), 0.22, r(0.5, 0.95), r(0.5, 1.0), 0.24, [0.72, 0.78, 0.79], 3, -1.0); }
+        if (i % 3 === 0) { cone(0.7); puff(S.wisp, x, y + 0.1, z, r(0.6, 1.9), 0.35, r(1.2, 2.3), r(1.6, 3.0), 0.22, [0.85, 0.92, 0.93], 1.3, 0.05, 0, 0.15); }
         drops(2, ix, y + 0.05, iz, 0.75, 1.5, 4, 0.013, 0.7);
         if (i % 4 === 0) ripple(x + e.dir.x * r(0, 0.9), y, z + e.dir.z * r(0, 0.9), r(0.6, 1.2), 1.0);
+      },
+    },
+    /** Sea breaking on the broken wall: a wave every five seconds or so runs along the gap, then only mist is left. */
+    breaker: {
+      rate: 12,
+      emit(e, i) {
+        const beat = i % 60, strike = beat < 12, w = (strike ? beat / 5.5 - 1 : r(-1, 1)) * e.radius;
+        const x = e.pos.x - e.dir.z * w, z = e.pos.z + e.dir.x * w, y = e.pos.y;
+        frame(e.dir.x * 0.5, 1, e.dir.z * 0.5);
+        if (strike) {
+          const k = r(0.7, 1.15);
+          // Torn plumes carry the shape; overlapping gas from the same foot fills between them so no single puff reads.
+          splash(x, y, z, r(1.8, 2.8) * k, r(0.8, 1.1), 0.7);
+          for (let j = 0; j < 5; j++) { cone(0.30); puff(j === 1 ? S.puff : S.wisp, x + r(-0.5, 0.5), y + 0.1, z + r(-0.3, 0.3), (1.2 + j * 1.3) * k, 0.9, r(2.0, 2.9) * k, r(1.0, 1.7), j === 1 ? 0.16 : 0.34, [0.74, 0.80, 0.81], 2.2, -2.4, j * 0.03, 0.10); }
+          drops(8, x, y, z, 0.4, 4, 8.5 * k, 0.018, 1.2);
+        } else if (i % 5 === 0) { cone(0.8); puff(S.wisp, x, y + 0.3, z, r(0.4, 1.2), 0.8, r(2.0, 3.2), r(2.2, 3.6), 0.14, [0.80, 0.87, 0.88], 1.2, 0.05, 0, 0.3); }
       },
     },
     /** Big, faint, slow cards. `radius` is the area they drift in. */
@@ -652,5 +732,5 @@ export function createEffects({ camera, core, debris, decals, lights, rng, floor
 
   const warm = () => { for (const s of Object.values(S)) { const P = at(core.begin(), 0, -60, 0); P.sprite = s; P.life = 0.05; core.emit(); } };
 
-  return { muzzle, tracer, impact, explosion, ember, shatter, coreBurst, melee, ventClean, footstep, spawn, slagMark, STREAMS, warm };
+  return { muzzle, tracer, impact, explosion, ember, shatter, coreBurst, melee, ventCold, footstep, spawn, slagMark, STREAMS, warm };
 }

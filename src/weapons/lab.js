@@ -4,12 +4,13 @@
  * ?view=   right | left | shoulder | macro | rear | front | top | under | lineup | range
  * ?gun=    tidebreaker (default) | hullgate | deepline | flask | harpoon
  * ?heat=   0..1 holds the heat glow at a level (1 is glowing hot)
- * ?phase=  0..1 holds the vent animation at a point (0.55 is the bright pulse). Add &with=physics,vfx for its steam.
+ * ?vent=   0..1 holds the louvres open
  * ?wedge=  0..1 extends the splitter wedge
  * ?spin=1  slow turntable
  *
  * `range` puts the gun in a stand-in shooter's hands behind the aim camera, facing a wall and a row of targets. Drive
- * it with __cw.systems.weapons (fire, vent, equip, throwHold, throwRelease) or hold __bench.trigger = true.
+ * it with __cw.systems.weapons (fire, vent, equip, throwHold, throwRelease) or set __bench.trigger or
+ * __bench.vent to true to hold them down.
  * __bench.hits collects what was struck.
  */
 import * as THREE from 'three';
@@ -38,7 +39,7 @@ export async function lab(ctx, api) {
   ctx.systems.render.setGrade({ dof: 0 });
 
   const bench = {
-    guns: [], hits: [], trigger: false, heat: num('heat'), phase: num('phase'), wedge: num('wedge'), spin: p.has('spin'),
+    guns: [], hits: [], trigger: false, heat: num('heat'), open: num('vent'), vent: false, wedge: num('wedge'), spin: p.has('spin'),
     /** Swaps the gun and camera without reloading: __bench.show('left', 'hullgate'). */
     show(view, name) {
       stand.clear();
@@ -63,8 +64,9 @@ export async function lab(ctx, api) {
     get stats() { return api.stats(); },
     update(dt) {
       if (bench.trigger) api.fire();
+      if (bench.vent) api.vent();
       for (const g of bench.guns) {
-        if (bench.phase !== null) api.poseVent(g, bench.phase);
+        if (bench.open !== null) api.poseVent(g, bench.open);
         if (bench.heat !== null) api.poseHeat(g, bench.heat);
         if (bench.wedge !== null) api.poseWedge(g, bench.wedge);
         if (g.name === 'flask') g.userData.heat.w += dt * 0.03;

@@ -265,11 +265,11 @@ export class Kit {
 
   /**
    * A recording from the library, scaled so that gain 1 means a peak of 1. i picks the take (random if left out),
-   * skip and len trim it in seconds; the other options are those of a strip.
+   * skip and len trim it in seconds, lead starts it that long before its loudest moment; the rest are strip options.
    */
   clip(group, o = {}) {
     const c = this.lib.get(group, o.i ?? Math.floor(this.r() * this.lib.count(group)));
-    const t = o.t ?? 0, rate = o.rate ?? 1, skip = o.skip ?? 0, used = Math.min(o.len ?? 99, c.len - skip), span = used / rate;
+    const t = o.t ?? 0, rate = o.rate ?? 1, skip = o.lead === undefined ? o.skip ?? 0 : Math.max(0, c.peakAt - o.lead), used = Math.min(o.len ?? 99, c.len - skip), span = used / rate;
     const a = o.a ?? 0.0003, d = o.d ?? Math.min(0.08, span * 0.3), h = o.h ?? Math.max(0, span - a - d);
     const s = this.ac.createBufferSource();
     s.buffer = c.buffer;

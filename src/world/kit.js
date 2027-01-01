@@ -36,6 +36,19 @@ const TUNE = {
   verdigrisCopper: { scale: 1.8, wear: 0.22 }, moltenSlag: { scale: 2.2, heat: 0.8 }, blackIron: { wear: 0.4 },
 };
 
+/** Gives a merged mesh of boards `grainDir`: xyz the world direction of each board's length, w a random 0..1 per board. */
+function addGrain(g, parts) {
+  const out = new Float32Array(g.attributes.position.count * 4), d = new THREE.Vector3(), size = new THREE.Vector3();
+  let o = 0;
+  for (const it of parts) {
+    if (!it.g.boundingBox) it.g.computeBoundingBox();
+    it.g.boundingBox.getSize(size);
+    d.set(0, 0, 0).setComponent(size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2, 1).transformDirection(it.m);
+    for (let i = it.g.attributes.position.count; i > 0; i--) { out[o++] = d.x; out[o++] = d.y; out[o++] = d.z; out[o++] = it.ou / 7; }
+  }
+  g.setAttribute('grainDir', new THREE.BufferAttribute(out, 4));
+}
+
 export function createKit(ctx, group) {
   const batches = new Map(), instances = new Map(), stack = [new THREE.Matrix4()], tinted = new Map();
   const rng = ctx.rng.fork(11);
@@ -110,6 +123,7 @@ export function createKit(ctx, group) {
       for (const b of batches.values()) {
         const g = merge(b.parts, true);
         g.computeBoundingSphere();
+        if (b.mat === 'charredWood') addGrain(g, b.parts);
         const mesh = new THREE.Mesh(g, material(b.mat));
         mesh.castShadow = b.shadow; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
         group.add(mesh);

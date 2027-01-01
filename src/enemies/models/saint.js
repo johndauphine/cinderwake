@@ -1,8 +1,8 @@
 /**
  * The Crucible Saint: 5 m. A furnace column walled in staggered slabs and carried on six arched limbs, a cleft blade
  * cowl over an empty niche, a broken halo of firing cones, and a trough of slag held out on a yoke, bolted together
- * from what armour was left. Three shield plates cover the windows of its core; all three must break before the body
- * takes full damage.
+ * from what armour was left. Three shield plates cover the windows of its core, each with a burning sight ring that
+ * nothing else on it resembles; all three must break, leaving black pits, before the body takes full damage.
  */
 import { Rig } from '../pose.js';
 import { mix, smooth } from '../kit.js';
@@ -21,6 +21,7 @@ export const rig = new Rig()
   .bone('coreF', 'body', [0, 0, 0], { hp: 900, part: 'core0' })
   .bone('coreL', 'body', [0, 0, 0], { hp: 900, part: 'core1' })
   .bone('coreR', 'body', [0, 0, 0], { hp: 900, part: 'core2' })
+  .bone('pit0', 'body').bone('pit1', 'body').bone('pit2', 'body')
   .bone('yokeRam', 'body', [0, 0.36, 0.62])
   .bone('yokeRod', 'yoke', [0, -0.03, 0.42]);
 LEGS.forEach((a, i) => {
@@ -92,9 +93,27 @@ export function sculpt(s) {
       [[-0.17, -0.02, 0.9], [0.0, -0.1, 0.99], [0.17, -0.02, 0.9]],
       [[-0.37, 0.24, 0.78], [0.0, 0.26, 0.98], [0.37, 0.24, 0.78]],
       [[-0.36, 0.54, 0.73], [0.0, 0.56, 0.92], [0.36, 0.54, 0.73]],
-      [[-0.16, 0.78, 0.76], [0.0, 0.88, 0.82], [0.16, 0.78, 0.76]]], { ...big, pitch: 0.07, snap: { l: i === 1 ? 0.05 : 0, r: i === 2 ? 0.05 : 0 }, mark: { u: 0.5, v: 0.5, size: 0.2 } });
+      [[-0.16, 0.78, 0.76], [0.0, 0.88, 0.82], [0.16, 0.78, 0.76]]], { ...big, pitch: 0.07, snap: { l: i === 1 ? 0.05 : 0, r: i === 2 ? 0.05 : 0 } });
+    // Sight ring: bright slag in an iron bezel, held by uneven claws round a cold stud.
+    s.at({ p: [0, 0.31, 0.985], r: [HALF - 0.1, 0, 0] }, () => {
+      s.use('iron').lathe([[0, -0.2], [0.27, -0.2], [0.285, 0.02], [0.27, 0.06], [0.235, 0.06], [0.225, 0.0], [0.105, 0.0], [0.1, 0.05], [0.07, 0.075], [0, 0.075]], { segs: 48, bevel: 0.008 });
+      s.use('molten').lathe([[0.11, -0.01], [0.222, -0.01], [0.216, 0.03], [0.166, 0.046], [0.116, 0.03], [0.11, -0.01]], { segs: 48 });
+      s.use('iron');
+      for (const a of [0.3, 1.25, 2.9, 3.6, 5.05]) s.at({ r: [0, a, 0] }, () => s.loft([{ p: [0, 0.05, 0.08], w: 0.02, h: 0.018, e: 5 }, { p: [0, 0.062, 0.166], w: 0.014, h: 0.016, e: 5 }, { p: [0, 0.05, 0.265], w: 0.024, h: 0.022, e: 5 }], { segs: 8, steps: 3, up: [0, 1, 0] }));
+      s.use('brass').at({ p: [0, 0.075, 0] }, () => s.bolt(0.03));
+    });
     s.use('brass'); for (const [x, y, z] of [[0, 0.76, 0.86], [0, 0.02, 0.97], [0.27, 0.4, 0.8], [-0.27, 0.4, 0.8]]) s.at({ p: [x, y, z], r: [HALF - 0.1, 0, 0] }, () => { s.lathe([[0, -0.16], [0.022, -0.16], [0.022, 0], [0.044, 0], [0.044, 0.018], [0, 0.018]], { segs: 14 }); s.at({ p: [0, 0.018, 0] }, () => s.bolt(0.022)); });
   }));
+
+  // Behind each plate the window is a burnt-out pit with the stumps of its rim still in it.
+  for (let i = 0; i < 3; i++) b(`pit${i}`, 'iron').at({ r: [0, i * THIRD, 0] }, () => {
+    s.at({ p: [0, 0.375, 0], r: [HALF, 0, 0] }, () => s.lathe([[0, 0.55], [0.18, 0.555], [0.3, 0.61], [0.37, 0.72], [0.34, 0.725], [0.27, 0.64], [0.16, 0.58], [0, 0.575]], { segs: 36 }));
+    s.use('armature');
+    for (const [a, l] of [[0.5, 0.16], [1.5, 0.09], [2.3, 0.2], [3.6, 0.11], [4.7, 0.17], [5.6, 0.08]]) {
+      const at = (r, t) => [Math.cos(a + t) * r, 0.375 + Math.sin(a + t) * r, 0.735 - r * 0.06];
+      s.slab([[at(0.35, 0.26), at(0.36, 0), at(0.35, -0.26)], [at(0.34 - l * 0.6, 0.13), at(0.34 - l, 0), at(0.34 - l * 0.5, -0.16)]], { t: 0.03, pitch: 0.05, chip: 0.008 });
+    }
+  });
 
   hood(s, b, big);
   halo(s, b);

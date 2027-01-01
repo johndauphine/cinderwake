@@ -173,6 +173,7 @@ export function createVoices(mixer, bank, env = {}) {
   function release(v, fade = 0.012, t = ac.currentTime) {
     if (v.dead) return;
     v.dead = true;
+    if (v.swell) t = Math.max(t, v.start);
     v.amp.gain.cancelScheduledValues(t);
     v.amp.gain.setTargetAtTime(0, t, fade / 4);
     try { v.src.stop(t + fade * 2); } catch { /* already stopped */ }
@@ -291,16 +292,24 @@ export function createVoices(mixer, bank, env = {}) {
         amp.connect(out).connect(verb.outdoor.input);
       }
     }
-    amp.gain.setValueAtTime(o.fade ? 0 : level, start);
+    amp.gain.setValueAtTime(o.fade || o.swell ? 0 : level, start);
     if (o.fade) amp.gain.linearRampToValueAtTime(level, start + o.fade);
-    src.start(start);
+    if (o.swell) {
+      // Can be cut short or re-levelled at any moment without a jump. The zero above needs a moment of its own: Chrome
+      // skips an event that shares its time with the next one.
+      v.swell = true;
+      v.start = start + 0.006;
+      amp.gain.setTargetAtTime(level, v.start, o.swell / 3);
+      src.start(v.start, Math.random() * take.buffer.duration);
+    } else src.start(start);
     voices.push(v);
     stats.played++;
     stats.peak = Math.max(stats.peak, voices.length);
     return {
       get playing() { return !v.dead && (v.loop || ac.currentTime < v.start + v.len); },
       stop: (fade = 0.05) => release(v, fade),
-      level: (g, time = 0.05) => { if (!v.dead) amp.gain.setTargetAtTime(level * g, ac.currentTime, time); },
+      rate: (r, time = 0.05) => { if (!v.dead) src.playbackRate.setTargetAtTime(rate * r, ac.currentTime, time); },
+      level: (g, time = 0.05) => { if (!v.dead) amp.gain.setTargetAtTime(level * g, v.swell ? Math.max(ac.currentTime, v.start) : ac.currentTime, time); },
     };
   }
 

@@ -34,14 +34,14 @@ export function createLibrary() {
     const shift = offset(buffer, info.marker);
     for (const [name, [start, len]] of Object.entries(info.clips)) {
       const at = Math.max(0, start + shift);
-      let peak = 1e-4;
+      let peak = 1e-4, top = Math.floor(at * SR);
       for (let c = 0; c < buffer.numberOfChannels; c++) {
         const d = buffer.getChannelData(c), end = Math.min(d.length, Math.floor((at + len) * SR));
-        for (let i = Math.floor(at * SR); i < end; i++) peak = Math.max(peak, Math.abs(d[i]));
+        for (let i = Math.floor(at * SR); i < end; i++) if (Math.abs(d[i]) > peak) { peak = Math.abs(d[i]); top = i; }
       }
       const group = name.replace(/\.\d+$/, '');
       if (!groups.has(group)) groups.set(group, []);
-      groups.get(group).push({ buffer, at, len, peak });
+      groups.get(group).push({ buffer, at, len, peak, peakAt: Math.max(0, top / SR - at) });
     }
   }
 

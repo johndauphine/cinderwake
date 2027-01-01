@@ -3,12 +3,13 @@
  * from age. Every frame the CPU depth-sorts the live records with a counting sort and uploads them compacted, so
  * smoke, fire, sparks and water share ONE premultiplied draw call and still layer correctly.
  *
- * Gas sprites must never read as separate balls: they stretch along their motion, and all are torn by the same noise
- * field in world space, so neighbours share holes and edges and look like one cloud.
+ * Gas plays flipbooks from the fluid solver. Between two frames each is pushed along its own baked motion and the pair is
+ * blended, so sixteen frames play smoothly over seconds. Loose gas is also torn by one noise field in world space, so
+ * neighbouring sprites share holes and edges and look like one cloud.
  */
 import * as THREE from 'three';
 import { RAMP, sceneBridge } from './glsl.js';
-import { SPRITE } from './atlas.js';
+import { SPRITE, CLIP_LAYERS } from './atlas.js';
 
 const STRIDE = 36;
 const BINS = 1024;
@@ -21,16 +22,25 @@ export const FACE = 0, STREAK = 1, AXIS = 2, PLANE = 3;
 const within = (s) => `(l >= ${s.base}.0 && l < ${s.base + s.count}.0)`;
 const GAS = /* glsl */`
 vec2 gasKind(float l){
-  if (${within(SPRITE.billow)} || ${within(SPRITE.billowB)}) return vec2(0.86, 0.58);
-  if ${within(SPRITE.dust)} return vec2(0.62, 0.60);
+  if ${within(SPRITE.puff)} return vec2(0.45, 2.0);
+  if ${within(SPRITE.dust)} return vec2(0.40, 2.0);
   if ${within(SPRITE.wisp)} return vec2(0.70, 0.40);
-  if ${within(SPRITE.jet)} return vec2(0.60, 2.0);
   return vec2(0.0, 2.0);
 }`;
+/** Full scale of the baked motion for the clip a layer belongs to; 0 for sprites without motion. */
+const REACH = (reach) => /* glsl */`
+float reachOf(float l){
+  if (l >= ${CLIP_LAYERS}.0) return 0.0;
+  ${reach.slice().reverse().map(([base, r]) => `if (l >= ${base}.0) return ${r.toFixed(5)};`).join('\n  ')}
+  return 0.0;
+}
+/** Coloured light greys out a little inside thick gas, and sky blue never tints it. */
+vec3 calm(vec3 c, float keep){ return mix(vec3(dot(c, vec3(0.30, 0.55, 0.15))), c, keep); }`;
 
-const vert = (bridge) => /* glsl */`
+const vert = (bridge, reach) => /* glsl */`
 ${bridge.vertex}
 ${GAS}
+${REACH(reach)}
 attribute vec4 iPos, iVel, iSize, iPhys, iCol, iFrame, iMisc, iFade, iExt;
 uniform float uTime;
 uniform vec3 uSunDir, uSunCol, uSky, uGround;
@@ -43,7 +53,7 @@ flat varying vec4 vFrame;   // layer a, layer b, mix, heat
 flat varying vec4 vTint;    // rgb, coverage
 flat varying vec3 vFx;      // emission gain, erosion, soft distance
 flat varying vec4 vFog;
-flat varying vec2 vTear;    // strength, window start
+flat varying vec3 vTear;    // strength, window start, reach of the baked motion
 varying vec3 vGas;
 varying float vViewZ;
 
@@ -133,7 +143,7 @@ void main(){
   }
 
   float n = iFrame.y, cyc = iFrame.z, f;
-  if (cyc > 0.0) f = min(u * cyc, 1.0) * (n - 1.0); else f = fract(iExt.w * 7.31 - u * cyc) * n;
+  if (cyc > 0.0) f = pow(u, cyc) * (n - 1.0); else f = fract(iExt.w * 7.31 - u * cyc) * n;
   float f0 = floor(f);
   vFrame = vec4(iFrame.x + f0, iFrame.x + (cyc > 0.0 ? min(f0 + 1.0, n - 1.0) : mod(f0 + 1.0, n)), n > 1.5 ? fract(f) : 0.0,
                 iMisc.x * exp(-iExt.y * u));
@@ -145,7 +155,7 @@ void main(){
   vTint = vec4(iCol.rgb, iCol.a * fade * dim);
   vFx = vec3(iExt.z * fade * dim, iFade.w * u, iFade.z);
   vec2 gas = gasKind(iFrame.x);
-  vTear = vec2(gas.x * mix(0.45, 1.0, smoothstep(0.0, 0.6, u)), gas.y);
+  vTear = vec3(gas.x * mix(0.3, 1.0, smoothstep(0.0, 0.6, u)), gas.y, n > 1.5 ? reachOf(iFrame.x) : 0.0);
   // Octave steps of the size, so everything thrown by one burst is torn by the same field.
   vGas = wp * 0.62 / exp2(floor(log2(max(iSize.y, 0.05)) + 0.5)) - vec3(0.0, uTime * 0.10, 0.0);
 
@@ -159,9 +169,9 @@ void main(){
   vec3 ax[3]; ax[0] = R; ax[1] = U; ax[2] = F;
   for (int i = 0; i < 3; i++) {
     float s = dot(ax[i], uSunDir), y = ax[i].y;
-    vec3 sun = uSunCol * shade;
-    L[i * 2] += sun * max(s, 0.0) + mix(uGround, uSky, 0.5 + 0.5 * y) * 0.36;
-    L[i * 2 + 1] += sun * max(-s, 0.0) + mix(uGround, uSky, 0.5 - 0.5 * y) * 0.36;
+    vec3 sun = calm(uSunCol, 0.28) * shade;
+    L[i * 2] += sun * max(s, 0.0) + calm(mix(uGround, uSky, 0.5 + 0.5 * y), 0.3) * 0.40;
+    L[i * 2 + 1] += sun * max(-s, 0.0) + calm(mix(uGround, uSky, 0.5 - 0.5 * y), 0.3) * 0.40;
   }
   for (int j = 0; j < ${MAX_GLOWS}; j++) {
     if (uGlowPos[j].w <= 0.0) continue;
@@ -181,7 +191,7 @@ void main(){
 }`;
 
 const frag = (bridge) => /* glsl */`
-uniform sampler2DArray uA, uB;
+uniform sampler2DArray uA, uB, uM;
 uniform highp sampler3D uNoise;
 ${bridge.fragment}
 ${RAMP}
@@ -190,17 +200,23 @@ flat varying vec3 vL0, vL1, vL2, vL3, vL4, vL5;
 flat varying vec4 vFrame, vTint;
 flat varying vec3 vFx;
 flat varying vec4 vFog;
-flat varying vec2 vTear;
+flat varying vec3 vTear;
 varying vec3 vGas;
 varying float vViewZ;
 void main(){
-  vec4 a = texture(uA, vec3(vUv, vFrame.x)), b = texture(uB, vec3(vUv, vFrame.x));
+  vec2 uv0 = vUv, uv1 = vUv;
+  if (vTear.z > 0.0) {
+    uv0 -= texture(uM, vec3(vUv, vFrame.x)).rg * vTear.z * vFrame.z;
+    uv1 += texture(uM, vec3(vUv, vFrame.x)).rg * vTear.z * (1.0 - vFrame.z);
+  }
+  vec4 a = texture(uA, vec3(uv0, vFrame.x)), b = texture(uB, vec3(uv0, vFrame.x));
   if (vFrame.z > 0.004) {
-    a = mix(a, texture(uA, vec3(vUv, vFrame.y)), vFrame.z);
-    b = mix(b, texture(uB, vec3(vUv, vFrame.y)), vFrame.z);
+    a = mix(a, texture(uA, vec3(uv1, vFrame.y)), vFrame.z);
+    b = mix(b, texture(uB, vec3(uv1, vFrame.y)), vFrame.z);
   }
   float cover = clamp((b.a - vFx.y) / max(1.0 - vFx.y, 0.05), 0.0, 1.0);
   float hot = b.b, tone = 1.0;
+  cover = max(cover, 0.92 * smoothstep(0.06, 0.45, hot));   // burning gas hides what is behind it, soot or not
   if (vTear.x > 0.0 && cover + hot > 0.004) {
     vec4 n = texture(uNoise, vGas);
     float left = 1.0 - vTear.x * smoothstep(0.66, 0.34, n.r * 0.55 + n.b * 0.45);
@@ -222,8 +238,8 @@ void main(){
 const DEFAULTS = {
   x: 0, y: 0, z: 0, delay: 0, vx: 0, vy: 0, vz: 0, life: 1,
   s0: 0.1, s1: 0.1, grow: 0, rot: 0, drag: 0, grav: 0, turb: 0, bounce: 0,
-  r: 1, g: 1, b: 1, op: 1, sprite: SPRITE.billow, first: 0, variant: -1, cycles: 1, stretch: 1,
-  heat: 0, mode: FACE, floor: -1000, sun: 1, fin: 0, fout: 1, soft: 0.3, erode: 0, spin: 0, cool: 0, gain: 1,
+  r: 1, g: 1, b: 1, op: 1, sprite: SPRITE.puff, first: 0, variant: -1, cycles: 1, stretch: 1,
+  phase: -1, heat: 0, mode: FACE, floor: -1000, sun: 1, fin: 0, fout: 1, soft: 0.3, erode: 0, spin: 0, cool: 0, gain: 1,
 };
 const KEYS = Object.keys(DEFAULTS);
 
@@ -254,7 +270,7 @@ export class ParticleCore {
     this.range = { start: 0, count: 0 };   // reused: addUpdateRange would allocate
 
     this.uniforms = {
-      uA: { value: atlas.a }, uB: { value: atlas.b }, uNoise: { value: atlas.noise }, uTime: { value: 0 },
+      uA: { value: atlas.a }, uB: { value: atlas.b }, uM: { value: atlas.motion }, uNoise: { value: atlas.noise }, uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.4, 0.5, 0.6).normalize() }, uSunCol: { value: new THREE.Color(1, 0.82, 0.66) },
       uSky: { value: new THREE.Color(0.20, 0.29, 0.33) }, uGround: { value: new THREE.Color(0.055, 0.06, 0.06) },
       uRes: { value: new THREE.Vector2(1920, 1080) },
@@ -263,7 +279,7 @@ export class ParticleCore {
     };
     const bridge = sceneBridge();
     this.material = new THREE.ShaderMaterial({
-      name: 'vfx-particles', vertexShader: vert(bridge), fragmentShader: frag(bridge), uniforms: this.uniforms,
+      name: 'vfx-particles', vertexShader: vert(bridge, atlas.reach), fragmentShader: frag(bridge), uniforms: this.uniforms,
       transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
@@ -284,7 +300,7 @@ export class ParticleCore {
   }
 
   emit() {
-    if (!this.freeCount) return;
+    if (!this.freeCount) return -1;
     const P = this.P, i = this.free[--this.freeCount], d = this.src, sp = P.sprite;
     this.live[this.count++] = i;
     let o = i * STRIDE;
@@ -299,8 +315,15 @@ export class ParticleCore {
     d[o++] = base; d[o++] = n; d[o++] = P.cycles; d[o++] = P.stretch;
     d[o++] = P.heat; d[o++] = P.mode; d[o++] = P.floor; d[o++] = P.sun;
     d[o++] = P.fin; d[o++] = P.fout; d[o++] = P.soft; d[o++] = P.erode;
-    d[o++] = P.spin; d[o++] = P.cool; d[o++] = P.gain; d[o++] = this.rng();
+    d[o++] = P.spin; d[o++] = P.cool; d[o++] = P.gain;
+    // A looping clip starts anywhere, unless the caller says where: sprites that relay one jet must stay in step.
+    d[o++] = P.phase >= 0 ? P.phase / 7.31 : this.rng();
+    return i;
   }
+
+  /** Lets a record fade out within `seconds`, provided the slot still holds the one born at `birth`. */
+  hasten(i, birth, seconds) { const o = i * STRIDE; if (i >= 0 && this.src[o + 3] === birth) this.src[o + 7] = Math.min(this.src[o + 7], this.now - birth + seconds); }
+  birthOf(i) { return this.src[i * STRIDE + 3]; }
 
   /** Retire dead records, sort the rest far to near, upload. Called once per frame just before drawing. */
   flush(camera) {

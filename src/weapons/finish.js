@@ -18,13 +18,15 @@ const SIZE = 1024;
  * base is only used while the materials system is missing.
  */
 const FINISH = {
-  blackIron: { hue: [0.05, 0.055, 0.06], hold: 0.96, rough: 0.46, mottle: 0.12, flat: 0.86, lift: 1.5, bare: [0.36, 0.355, 0.35], bareRough: 0.3, grain: 0.4, brush: 0.35, wear: 0.3, layers: 0, stencil: 0, ink: [0.5, 0.49, 0.46], base: { color: 0x2b2f31, metalness: 0.85, roughness: 0.5 } },
-  brass: { hue: [0.46, 0.29, 0.1], hold: 0.8, rough: 0.27, mottle: 0.16, flat: 0.9, bare: [0.86, 0.66, 0.34], bareRough: 0.17, grain: 0.1, brush: 0.55, wear: 0.4, layers: 0, stencil: 0, ink: [0.06, 0.045, 0.03], base: { color: 0x9a7238, metalness: 1, roughness: 0.36 } },
-  verdigrisCopper: { hue: [0.33, 0.2, 0.13], hold: 0.25, rough: 0.5, mottle: 0.3, flat: 0.85, bare: [0.8, 0.42, 0.27], bareRough: 0.28, grain: 0.35, brush: 0.4, wear: 0.42, layers: 0, stencil: 0, ink: [0.04, 0.04, 0.03], base: { color: 0x6d6a55, metalness: 0.75, roughness: 0.55 } },
-  paintedSteel: { hold: 0, rough: 0.42, mottle: 0.08, flat: 0.75, lift: 1.55, bare: [0.42, 0.41, 0.4], bareRough: 0.32, grain: 0.14, brush: 0.5, wear: 0.33, layers: 1, stencil: 1, ink: [0.78, 0.7, 0.55], base: { color: 0x43585a, metalness: 0.05, roughness: 0.48 } },
-  rubber: { hue: [0.022, 0.022, 0.021], hold: 0.7, rough: 0.8, mottle: 0.1, flat: 0.5, lift: 1.35, bare: [0.075, 0.075, 0.072], bareRough: 0.62, grain: 0.7, brush: 0.12, wear: -0.7, layers: 0, stencil: 0, ink: [0.02, 0.02, 0.02], base: { color: 0x191b1c, metalness: 0, roughness: 0.78 } },
-  charredWood: { hue: [0.06, 0.034, 0.02], hold: 1, rough: 0.55, mottle: 0, flat: 1, bare: [0.19, 0.11, 0.062], bareRough: 0.42, grain: 0, brush: 0.15, wear: 0.24, layers: 0, stencil: 0, ink: [0.02, 0.015, 0.01], base: { color: 0x3a2418, metalness: 0, roughness: 0.62 } },
-  suitPlate: { hold: 0, rough: 0.5, mottle: 0.1, flat: 0.3, bare: [0.4, 0.39, 0.37], bareRough: 0.32, grain: 0.4, brush: 0.4, wear: 0.45, layers: 1, stencil: 1, ink: [0.72, 0.5, 0.2], base: { color: 0x34393a, metalness: 0.4, roughness: 0.52 } },
+  // Blued steel: cool, smooth and plainly metal.
+  blackIron: { hue: [0.135, 0.15, 0.172], hold: 0.97, rough: 0.3, mottle: 0.07, flat: 0.88, lift: 1.1, bare: [0.56, 0.57, 0.58], bareRough: 0.24, grain: 0.22, brush: 0.4, wear: 0.3, layers: 0, stencil: 0, ink: [0.62, 0.61, 0.57], base: { color: 0x2b2f31, metalness: 0.85, roughness: 0.5 } },
+  brass: { hue: [0.62, 0.4, 0.13], hold: 0.88, rough: 0.2, mottle: 0.12, flat: 0.92, bare: [0.92, 0.72, 0.38], bareRough: 0.13, grain: 0.06, brush: 0.5, wear: 0.4, layers: 0, stencil: 0, ink: [0.06, 0.045, 0.03], base: { color: 0x9a7238, metalness: 1, roughness: 0.36 } },
+  verdigrisCopper: { hue: [0.4, 0.21, 0.13], hold: 0.35, rough: 0.42, mottle: 0.24, flat: 0.85, bare: [0.86, 0.44, 0.28], bareRough: 0.24, grain: 0.25, brush: 0.4, wear: 0.42, layers: 0, stencil: 0, ink: [0.04, 0.04, 0.03], base: { color: 0x6d6a55, metalness: 0.75, roughness: 0.55 } },
+  // Yard enamel: no metal in it at all, but a hard gloss.
+  paintedSteel: { hold: 0, rough: 0.36, mottle: 0.06, flat: 0.8, lift: 1.5, bare: [0.5, 0.505, 0.51], bareRough: 0.28, grain: 0.1, brush: 0.45, wear: 0.33, layers: 1, stencil: 1, ink: [0.78, 0.7, 0.55], base: { color: 0x43585a, metalness: 0.05, roughness: 0.48 } },
+  // Dead matt and blue-black, so it can never be taken for the steel beside it.
+  rubber: { hue: [0.0095, 0.0112, 0.0135], hold: 0.95, rough: 0.9, mottle: 0.05, flat: 0.6, lift: 1, bare: [0.036, 0.04, 0.044], bareRough: 0.74, grain: 0.8, brush: 0.08, wear: -0.7, layers: 0, stencil: 0, ink: [0.02, 0.02, 0.02], base: { color: 0x191b1c, metalness: 0, roughness: 0.78 } },
+  charredWood: { hue: [0.06, 0.034, 0.02], hold: 1, rough: 0.55, mottle: 0, flat: 1, bare: [0.2, 0.115, 0.064], bareRough: 0.42, grain: 0, brush: 0.12, wear: 0.24, layers: 0, stencil: 0, ink: [0.02, 0.015, 0.01], base: { color: 0x3a2418, metalness: 0, roughness: 0.62 } },
 };
 
 /* ------------------------------------------------------------------ generated textures */
@@ -79,8 +81,8 @@ function put(out, layer, n, x, y, ch, v) {
 }
 
 /* Marks sheet: 4 x 4 cells. Letterforms are stroked on a small grid so they read as invented yard stamps. */
-/** Special surfaces, stored where a mark's cell number would be: grain along Y instead of Z, coated lens, molten glass. */
-export const LOOK = { grainUp: -1, lens: -2, ember: -3 };
+/** Special surfaces, stored where a mark's cell number would be: grain along Y instead of Z, coated lens, molten glass, laid rope. */
+export const LOOK = { grainUp: -1, lens: -2, ember: -3, rope: -4 };
 export const MARK = { crest: 0, serialT: 1, chevron: 2, dial: 3, crestH: 4, serialH: 5, crestL: 6, serialL: 7, glyphs: 8, bar: 9, vent: 10, band: 11, flask: 12, seal: 13, tally: 14, note: 15 };
 
 function drawMarks(rng) {
@@ -205,7 +207,7 @@ const FRAG_HEAD = /* glsl */`
 precision highp sampler2DArray; precision highp sampler3D;
 varying vec4 vWpFx; varying vec4 vWpMark; varying vec3 vWpPos; varying vec3 vWpNrm; varying vec2 vWpUv;
 uniform sampler2DArray wpSheet; uniform sampler3D wpDensity;
-uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpA, wpB, wpHeat, wpHue; uniform vec3 wpC;
+uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpA, wpB, wpHeat, wpHue; uniform vec3 wpC; uniform float wpSoak, wpRain, wpDrink;
 float wpAo = 1.0; vec3 wpGlow = vec3(0.0);
 
 /* Furnace range only: dull red, then #ff5a14, then #ffc36b. */
@@ -220,6 +222,15 @@ vec2 wpTilt(vec2 c, vec3 N) {
   float det = dot(p1, r1);
   vec3 gx = (r1 * dFdx(c.x) + r2 * dFdy(c.x)) / det, gy = (r1 * dFdx(c.y) + r2 * dFdy(c.y)) / det;
   return vec2(dot(gx, V), dot(gy, V)) / max(abs(dot(N, V)), 0.3);
+}
+float wpHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+/* Standing drops on a grid of cells: xy is the slope of the dome, z its cover. Dissolves before a drop gets under a pixel. */
+vec3 wpBeads(vec2 p, float fill) {
+  vec2 id = floor(p), c = fract(p) - 0.5;
+  float a = wpHash(id), size = mix(0.13, 0.4, a * a), seen = 1.0 - smoothstep(0.25, 0.6, max(length(dFdx(p)), length(dFdy(p))));
+  c -= (vec2(wpHash(id + 3.7), wpHash(id + 9.1)) - 0.5) * (1.0 - 2.0 * size);
+  float d = length(c) / size, in_ = smoothstep(1.0, 0.86, d) * step(wpHash(id + 21.3), fill) * seen;
+  return vec3(c / size * d, 1.0) * in_;
 }
 float wpMarkAt(vec2 m, float cell) {
   float c = cell - 1.0;
@@ -255,29 +266,31 @@ const FRAG_BODY = /* glsl */`
   float lum = dot(diffuseColor.rgb, vec3(0.3333)) / max(dot(wpHue.rgb, vec3(0.3333)), 1e-3);
   vec3 col = mix(diffuseColor.rgb, wpHue.rgb * mix(1.0, clamp(lum, 0.6, 1.5), 0.25), wpHue.a);
   col *= wpB.w * (1.0 + wpC.y * (n1.r - 0.5) * 2.0) * mix(0.86, 1.12, tone);
-  col = mix(col, col * vec3(0.6, 0.56, 0.52), smoothstep(0.52, 0.8, n2.g) * wpC.y * 2.0);
+  col = mix(col, col * vec3(0.6, 0.6, 0.6), smoothstep(0.52, 0.8, n2.g) * wpC.y * 2.0);
   col = mix(col, vec3(0.19, 0.075, 0.035), primer * 0.85);
   col = mix(col, wpBare.rgb * mix(0.72, 1.1, n2.r), bare);
 
-  float rough = mix(roughnessFactor, wpC.x, max(0.65, wpHue.a * 0.92)) + (n2.g - 0.5) * 0.2 + (n1.r - 0.5) * 0.16 + (tone - 0.5) * 0.1;
+  float rough = mix(roughnessFactor, wpC.x, max(0.65, wpHue.a * 0.92)) + (n2.g - 0.5) * 0.14 + (n1.r - 0.5) * 0.12 + (tone - 0.5) * 0.08;
   rough = mix(rough, wpBare.a + (n3.r - 0.5) * 0.28, bare);
   /* Rust in the library also dulls the metal, so that is held back by the same amount as its colour. */
   float metal = mix(mix(metalnessFactor, 0.9 * wpB.z, wpHue.a * wpHue.a), wpB.z, bare) * (1.0 - primer);
 
 #ifdef WP_WOOD
   {
-    /* Quarter-sawn timber: growth layers run dead straight along the part, dark latewood between pale earlywood. */
+    /* Quarter-sawn timber: growth layers run the length of the part, each fading up to a hard dark line of latewood. */
     float along = vWpMark.z < -0.5 ? vWpPos.y : vWpPos.z, over = vWpMark.z < -0.5 ? vWpPos.z : vWpPos.y;
-    float drift = (texture(wpSheet, vec3(along * 0.7, tone, 0.0)).r - 0.5) * 0.0035;
-    float layer = vWpPos.x * 0.55 + over + drift;
-    float broad = texture(wpSheet, vec3(along * 0.5, layer * 9.0, 0.0)).r, fine = texture(wpSheet, vec3(along * 1.6, layer * 46.0, 0.0)).g;
-    float late = smoothstep(0.45, 0.8, fine), pore = smoothstep(0.62, 0.85, texture(wpSheet, vec3(along * 5.0, layer * 120.0, 0.0)).r);
-    vec3 wood = mix(vec3(0.15, 0.078, 0.038), vec3(0.075, 0.036, 0.018), broad) * mix(1.15, 0.5, late) * (1.0 - 0.45 * pore);
+    float drift = (texture(wpSheet, vec3(along * 0.45, tone, 0.0)).r - 0.5) * 0.006 + (texture(wpSheet, vec3(along * 1.7, over * 2.0 + tone, 0.0)).r - 0.5) * 0.0016;
+    float layer = vWpPos.x * 0.4 + over + drift, ring = layer * 230.0 + 2.2 * texture(wpSheet, vec3(0.3, layer * 5.0, 0.0)).r, fr = fract(ring), px = fwidth(ring);
+    float late = smoothstep(0.3, 0.9, fr) * (1.0 - smoothstep(1.0 - max(px, 0.05), 1.0, fr));
+    late = mix(late, 0.38, smoothstep(0.35, 0.9, px));
+    float broad = texture(wpSheet, vec3(along * 0.12, layer * 7.0, 0.0)).r, seen = 1.0 - smoothstep(0.5, 1.6, fwidth(layer) * 1400.0);
+    float pore = smoothstep(0.62, 0.8, texture(wpSheet, vec3(along * 0.9, layer * 26.0, 0.0)).g) * seen;
+    vec3 wood = mix(vec3(0.17, 0.088, 0.042), vec3(0.09, 0.043, 0.021), broad) * mix(1.2, 0.36, late) * (1.0 - 0.4 * pore);
     /* Char: a soft scorch that runs with the grain and deepens in every recess. */
-    float scorch = texture(wpSheet, vec3(along * 1.1 + 0.4, layer * 3.0, 0.0)).r;
+    float scorch = texture(wpSheet, vec3(along * 0.8 + 0.4, layer * 3.0, 0.0)).r;
     wood *= mix(1.0, 0.34, clamp(smoothstep(0.35, 1.0, scorch) * 0.6 + cav, 0.0, 1.0));
     col = mix(wood, wpBare.rgb * mix(1.1, 0.7, late), bare);
-    rough = 0.5 + 0.16 * late + 0.14 * pore - 0.1 * bare;
+    rough = 0.46 + 0.2 * late + 0.16 * pore - 0.1 * bare;
     float hgt = -(late * 0.00005 + pore * 0.00006);
     vec3 p1 = dFdx(-vViewPosition), p2 = dFdy(-vViewPosition), r1 = cross(p2, normal), r2 = cross(normal, p1);
     float det = dot(p1, r1);
@@ -286,10 +299,17 @@ const FRAG_BODY = /* glsl */`
   }
 #endif
 
+  if (vWpMark.z < -3.5) {
+    float lay = (vWpUv.x + vWpUv.y) * 430.0, yarn = sin((vWpUv.x - vWpUv.y * 0.3) * 5200.0);
+    float seen = 1.0 - smoothstep(0.8, 2.6, fwidth(lay)), crease = mix(0.7, smoothstep(-1.0, -0.1, sin(lay)), seen);
+    col = mix(vec3(0.15, 0.115, 0.078), mix(vec3(0.36, 0.3, 0.205), vec3(0.46, 0.395, 0.285), n2.r), crease) * (0.92 + 0.08 * yarn * seen);
+    rough = 0.86; metal = 0.0; wpAo *= mix(0.55, 1.0, crease);
+  }
+
   /* Oil and soot settle where nobody can wipe. */
   float grime = clamp(cav * 0.75 + smoothstep(0.6, 0.9, n1.g) * 0.25, 0.0, 1.0) * wpA.w;
-  col = mix(col, vec3(0.022, 0.019, 0.016), grime);
-  rough = mix(rough, 0.72, grime * 0.7);
+  col = mix(col, vec3(0.015, 0.0155, 0.016), grime);
+  rough = mix(rough, 0.7, grime * 0.55);
   metal *= 1.0 - grime * 0.6;
 
   /* Temper colours: straw, then violet, then blue, fixed into metal that has been hot many times. */
@@ -313,6 +333,21 @@ const FRAG_BODY = /* glsl */`
       bump += slope * mix(0.75, 0.06, wpB.y);
     }
   }
+
+  /* Rain. Hard finishes hold a broken film and standing drops; timber and rope drink it and only darken. */
+  float drink = vWpMark.z < -3.5 ? 1.0 : wpDrink;
+  float upward = inverseTransformDirection(normal, viewMatrix).y;
+  float reach = wpRain * smoothstep(-0.5, 0.45, upward) * (1.0 - 0.7 * occ);
+  float film = reach * smoothstep(0.3, 0.62, n1.r * 0.65 + n2.g * 0.35 + 0.16 * upward);
+  col *= mix(1.0, 0.55, reach * drink);
+  rough = mix(rough, 0.42, reach * drink * 0.8);
+  rough = mix(rough, min(rough, 0.13), film * 0.75 * (1.0 - drink));
+  vec3 fine = wpBeads(vWpUv * 470.0, 0.6 * reach), big = wpBeads(vWpUv * 205.0 + 0.37, 0.3 * reach);
+  vec3 bead = mix(fine, big, big.z) * (1.0 - drink);
+  /* A drop shades its upper rim and gathers light at its foot, so it reads even where nothing bright is reflected. */
+  col *= 1.0 - 0.3 * bead.z;
+  rough = mix(rough, 0.05, bead.z);
+  bump = mix(bump * (1.0 - 0.5 * film), bead.xy * 1.15, bead.z);
 
   /* Tangent frame from the metre-scaled UVs. */
   vec3 dp1 = dFdx(-vViewPosition), dp2 = dFdy(-vViewPosition);
@@ -339,15 +374,23 @@ const FRAG_BODY = /* glsl */`
   roughnessFactor = clamp(rough, 0.08, 1.0);
   metalnessFactor = clamp(metal, 0.0, 1.0);
 
-  /* The pulse is a surge of temperature, not added paint, so it climbs the same colours and keeps the part's gradient. */
-  float surge = wpHeat.y * min(vWpFx.w, 1.0) * step(vWpFx.w, 1.0) * 0.3 * (0.35 + 0.65 * vWpFx.z);
-  float t = clamp((wpHeat.x * vWpFx.z + surge) * mix(0.93, 1.05, n2.r), 0.0, 1.05);
-  wpGlow = wpBlackBody(t) * wpHeat.z * (0.45 + 0.6 * ndv) + vec3(1.0, 0.36, 0.07) * max(vWpFx.w - 1.0, 0.0);
+  /* Heat creeps out from the hottest spot, so vWpFx.z says how soon a point catches rather than how bright it is painted.
+     Thin places follow the gun's heat at once; thick ones lag behind it, and stay lit in patches as the rest goes dark. */
+  float core = vWpFx.z, lag = smoothstep(0.34, 0.66, n1.r * 0.6 + n2.g * 0.4);
+  float level = mix(wpHeat.x, wpSoak, lag);
+  float t = level * (1.12 + 0.16 * cav) - (1.0 - core) * 0.95 + (n1.g - 0.5) * 0.2 * level;
+  /* Banked heat gathers at the heart of the coils or the bore: hotter and brighter there, and nowhere else. */
+  float heart = wpHeat.y * smoothstep(0.45, 0.95, core);
+  t += heart * 0.25;
+  /* Eased off at the top, or the hottest metal would lose its shape in one flat patch. */
+  t = clamp(t, 0.0, 1.3) * smoothstep(0.02, 0.2, core);
+  t /= 1.0 + 0.36 * t * t;
+  wpGlow = wpBlackBody(t) * wpHeat.z * (1.0 + 0.9 * heart) * (0.45 + 0.6 * ndv) + vec3(1.0, 0.36, 0.07) * vWpFx.w;
   /* Light thrown by hot metal onto its neighbours. */
-  float near = texture(wpDensity, q).g, fire = wpHeat.x + wpHeat.y * 0.22;
+  float near = texture(wpDensity, q).g, fire = wpHeat.x;
   wpGlow += (col * 1.6 + 0.012) * vec3(1.0, 0.27, 0.05) * near * fire * fire * 2.4;
 
-  if (vWpMark.z < -2.5) {
+  if (vWpMark.z < -2.5 && vWpMark.z > -3.5) {
     /* Molten slag behind thick glass: crust plates drift at three depths, bright where they part, hotter towards the foot. */
     normal = nonPerturbedNormal;
     vec2 k = wpTilt(vWpUv, normal);
@@ -378,7 +421,10 @@ reflectedLight.directSpecular *= mix(1.0, wpAo, 0.6);
 export function createFinisher(ctx) {
   const sheet = buildSheet(ctx.rng.fork(41));
 
-  /** heat is the instance's shared uniform: x heat 0..1, y pulse, z gain, w slag drift. paint is the CSS colour of painted parts. */
+  /**
+   * heat is the instance's shared uniform: x heat 0..1, y banked heat 0..1, z gain, w slag drift. heat.soak is a second one, the heat
+   * still held by the thick parts. paint is the CSS colour of painted parts.
+   */
   function material(name, density, heat, paint) {
     const lib = ctx.systems.materials, f = FINISH[name];
     // The library's own wear is turned down because the edge tags here know exactly where the bevels are.
@@ -392,6 +438,7 @@ export function createFinisher(ctx) {
       wpInk: { value: new THREE.Vector3(...f.ink) }, wpBare: { value: new THREE.Vector4(...f.bare, f.bareRough) },
       wpA: { value: new THREE.Vector4(f.grain, f.brush, f.wear, name === 'rubber' ? 0.35 : 0.8) },
       wpB: { value: new THREE.Vector4(f.layers, f.stencil, name === 'rubber' || name === 'charredWood' ? 0 : 1, f.lift || 1) }, wpHeat: heat,
+      wpSoak: heat.soak, wpRain: { value: 1 }, wpDrink: { value: name === 'charredWood' ? 1 : 0 },
       wpHue: { value: new THREE.Vector4(...(f.hue || [0.2, 0.2, 0.2]), f.hold) }, wpC: { value: new THREE.Vector3(f.rough, f.mottle, f.flat) },
     };
     m.onBeforeCompile = (shader, renderer) => {
@@ -403,6 +450,8 @@ export function createFinisher(ctx) {
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += wpGlow;')
         .replace('#include <aomap_fragment>', `#include <aomap_fragment>\n${AO_BODY}`);
       base.onBeforeCompile?.call(m, shader, renderer);
+      // The library's rain is lost under this finish, so the guns wet themselves from the same live amount.
+      if (shader.uniforms.mtRain) shader.uniforms.wpRain = shader.uniforms.mtRain;
       // The library chips every bevel alike. Guns chip where they are handled (Kit.contact), so theirs is held back here.
       const lay = shader.uniforms.mtPat;
       if (f.layers && lay) shader.uniforms.mtPat = { value: lay.value.clone().setW(lay.value.w - 0.42) };

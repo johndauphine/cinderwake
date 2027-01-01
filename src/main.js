@@ -1,5 +1,5 @@
 import { createContext } from './core/context.js';
-import { loadSystem, createLoop, bindResize, watchPerformance } from './core/loop.js';
+import { fetchSystem, loadSystem, createLoop, bindResize, watchPerformance } from './core/loop.js';
 
 const SYSTEMS = [
   ['input', './input.js'],
@@ -20,17 +20,28 @@ const boot = document.getElementById('boot');
 const ctx = createContext(document.getElementById('view'));
 window.__cw = ctx;
 
+// render patches three's shaders when its files run, so they go first; the rest can arrive while it starts.
+fetchSystem('../render/index.js').then(() => SYSTEMS.forEach(([, path]) => fetchSystem(path)));
+
+const lampsDone = SYSTEMS.findIndex(([name]) => name === 'vfx');
+const warmUp = () => { try { ctx.renderer.compile(ctx.scene, ctx.camera); } catch (e) { console.error('warm-up:', e); } };
+
 for (let i = 0; i < SYSTEMS.length; i++) {
-  await loadSystem(ctx, ...SYSTEMS[i]);
+  const [name, path] = SYSTEMS[i], system = await loadSystem(ctx, name, path);
+  // Shaders depend on the number of lamps, so the world's must be in the scene before anything compiles for it.
+  if (name === 'world' && system.group && !system.group.parent) ctx.scene.add(system.group);
+  // The driver compiles on its own threads while the next system loads.
+  if (i >= lampsDone) warmUp();
   boot.querySelector('b').style.width = `${((i + 1) / (SYSTEMS.length + 1)) * 100}%`;
   await new Promise((r) => setTimeout(r));
 }
-if (ctx.systems.world.group && !ctx.systems.world.group.parent) ctx.scene.add(ctx.systems.world.group);
 
 const loop = createLoop(ctx, SYSTEMS.map((s) => s[0]));
 ctx.loop = loop;
 const fit = bindResize(ctx);
-try { await ctx.renderer.compileAsync(ctx.scene, ctx.camera); } catch (e) { console.error('warm-up:', e); }
+await ctx.systems.render.compiled();
+// The first picture builds shadow proxies and uploads textures, so draw it behind the loading screen.
+ctx.systems.render.render(0);
 
 const shot = ctx.params.get('shot');
 if (shot) {

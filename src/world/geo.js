@@ -186,7 +186,7 @@ export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, 
     const r = g.attributes.position, nr = g.attributes.normal, sh = new Float32Array(r.count);
     for (let i = 0; i < r.count; i++) {
       const side = Math.min(1, Math.max(0, 1.25 - Math.abs(nr.getZ(i)) * 1.8));
-      sh[i] = Math.max(0.1, Math.min(1, 1 - (d / 2 - Math.abs(r.getZ(i)) - 0.035) * 14) * (1 - side * 0.86));
+      sh[i] = Math.max(0.1, Math.min(1, 1 - (d / 2 - Math.abs(r.getZ(i)) - 0.035) * 9) * (1 - side * 0.62));
     }
     g.setAttribute('shade', new THREE.BufferAttribute(sh, 1));
     // The back half is buried in the wall, except where the top has come off.
@@ -434,26 +434,23 @@ export function sagPath(a, b, sag, n = 14) {
 
 /** One stadium-shaped chain link along Y, pitch = 2 * half. */
 export function chainLink(half = 0.075, w = 0.045, r = 0.016) {
-  const path = [], n = 5, s = half - w + r * 0.9;
+  const path = [], n = 3, s = half - w + r * 0.9;
   for (let i = 0; i <= n; i++) { const a = (i / n) * Math.PI; path.push(V(Math.cos(a) * w, s + Math.sin(a) * w, 0)); }
   for (let i = 0; i <= n; i++) { const a = Math.PI + (i / n) * Math.PI; path.push(V(Math.cos(a) * w, -s + Math.sin(a) * w, 0)); }
   path.push(path[0].clone());
-  return tube(path, r, 5, false);
+  return tube(path, r, 4, false);
 }
 
 /** Domed rivet head on +Y. */
-export const rivetHead = (r = 0.022) => lathe([[r * 1.1, 0], [r * 0.88, r * 0.5], [0, r * 0.82]], 7);
+export const rivetHead = (r = 0.022) => lathe([[r * 1.1, 0], [r * 0.88, r * 0.5], [0, r * 0.82]], 6);
 
 /** Hex nut with a stud end on +Y. */
 export function hexBolt(r = 0.03) {
-  const src = new THREE.CylinderGeometry(r, r, r * 0.9, 6);
-  const p = src.attributes.position;
-  for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + r * 0.45);
-  return merge([crease(src, 0.3), lathe([[r * 0.55, r * 0.9], [r * 0.55, r * 1.35], [r * 0.45, r * 1.45], [0, r * 1.45]], 7)]);
+  return merge([crease(lathe([[r, 0], [r, r * 0.9], [0, r * 0.9]], 6), 0.3), lathe([[r * 0.52, r * 0.9], [r * 0.5, r * 1.45], [0, r * 1.45]], 5)]);
 }
 
 /** Pipe flange about Y: two bolted plates with a gasket gap. */
-export function flange(r, w = 0.09, seg = 20) {
+export function flange(r, w = 0.09, seg = r > 0.15 ? 20 : r > 0.09 ? 18 : 12) {
   const R = r * 1.5 + 0.025, h = w / 2, g = 0.006;
   return lathe([[r, -h - 0.03], [r * 1.12, -h - 0.02], [r * 1.18, -h], [R - 0.008, -h], [R, -h + 0.008], [R, -g - 0.004], [R - 0.012, -g],
     [R - 0.012, g], [R, g + 0.004], [R, h - 0.008], [R - 0.008, h], [r * 1.18, h], [r * 1.12, h + 0.02], [r, h + 0.03]], seg);
@@ -513,34 +510,48 @@ export function splitPoly(poly, p, d) {
   return [A, B].filter((x) => x.length > 2);
 }
 
-/** Roof sheet in XZ, torn and buckled; the material supplies the corrugation. Both faces are modelled. */
+/**
+ * Rigid corrugated panel in XZ, ribs along X; the material supplies the corrugation. It only bends along straight
+ * creases across the ribs, peels at a corner and tears off rib by rib. Both faces are modelled.
+ */
 export function roofSheet(w, len, rng, tear = 0.4) {
-  const nx = Math.round(w / 0.16), nz = Math.round(len / 0.15), s = rng() * 500;
-  const pos = [], idx = [], at = (i, j, k) => (k * (nz + 1) + j) * (nx + 1) + i;
-  for (let k = 0; k < 2; k++) for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
-    const x = (i / nx - 0.5) * w, z = (j / nz - 0.5) * len;
-    const edge = Math.max(0, Math.abs(z) / (len / 2) - 0.55) / 0.45;
-    const curl = edge * edge * (noise3(x * 1.4 + s, z > 0 ? 5 : 9, s) - 0.35) * 0.9 * tear;
-    // Ragged outline: edge points wander along the tear.
-    const jx = (noise3(x * 9 + s, z * 9, 1) - 0.5) * 0.09, jz = (noise3(x * 9, z * 9 + s, 2) - 0.5) * 0.11;
-    pos.push(x + jx, (fbm3(x * 0.8 + s, 0, z * 0.8, 2) - 0.5) * 0.12 + curl - k * 0.006, z + jz);
-  }
-  const gone = (i, j) => {
-    const x = i / nx - 0.5, z = j / nz - 0.5, e = Math.max(Math.abs(x), Math.abs(z)) * 2;
-    return fbm3(x * w * 1.1 + s, 3, z * len * 1.1, 3) + Math.max(0, e - 0.7) * 1.1 * tear > 0.77;
+  const nz = Math.round(len / 0.15), nx = 7, pos = [], idx = [], ends = [];
+  // Creases: position along the ribs, skew across them and the change of slope.
+  const folds = Array.from({ length: rng() < 0.35 + tear * 0.4 ? rng.int(1, 2) : 0 }, () => [rng.range(-0.3, 0.3) * w, rng.range(-0.3, 0.3), rng.range(-0.22, 0.12) * tear]);
+  const peel = rng() < tear * 0.7 ? { x: rng.pick([-1, 1]), z: rng.pick([-1, 1]), at: rng.range(0.62, 0.85), k: rng.range(0.35, 1.1) * rng.pick([1, 1, -1]) } : null;
+  const lift = (x, z) => {
+    let y = 0;
+    for (const [c, skew, k] of folds) y += Math.max(0, (x - c - skew * z) * Math.sign(c || 1)) * k;
+    if (peel) y += Math.max(0, ((x * peel.x) / (w / 2)) * 0.62 + ((z * peel.z) / (len / 2)) * 0.62 - peel.at) * peel.k;
+    return y;
   };
-  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
-    if (gone(i, j)) continue;
-    let a = at(i, j, 0), b = at(i + 1, j, 0), c = at(i, j + 1, 0), d = at(i + 1, j + 1, 0);
-    idx.push(a, c, b, b, c, d);
-    a = at(i, j, 1); b = at(i + 1, j, 1); c = at(i, j + 1, 1); d = at(i + 1, j + 1, 1);
-    idx.push(a, b, c, b, d, c);
+  // Each end is a factory edge with a few rips in it: slanted runs that start and finish on the edge.
+  for (const s of [-1, 1]) {
+    const back = new Float32Array(nz + 1);
+    for (let n = rng() < tear ? rng.int(1, 2) : 0; n > 0; n--) {
+      const mid = rng.range(0, nz), wide = rng.range(0.12, 0.4) * nz, deep = rng.range(0.1, 0.42) * w * tear, lean = rng.range(0.15, 0.85);
+      for (let j = 0; j <= nz; j++) {
+        const t = (j - mid) / wide + lean;
+        if (t > 0 && t < 1) back[j] = Math.max(back[j], deep * Math.min(t / lean, (1 - t) / (1 - lean)) * rng.range(0.86, 1));
+      }
+    }
+    ends.push(Array.from({ length: nz }, (_, j) => [s * (w / 2 - back[j]), s * (w / 2 - back[j + 1])]));
+  }
+  for (let j = 0; j < nz; j++) for (let k = 0; k < 2; k++) {
+    const z0 = (j / nz - 0.5) * len, z1 = ((j + 1) / nz - 0.5) * len, b = pos.length / 3;
+    for (const [z, e] of [[z0, 0], [z1, 1]]) for (let i = 0; i <= nx; i++) {
+      const x = ends[0][j][e] + (ends[1][j][e] - ends[0][j][e]) * (i / nx);
+      pos.push(x, lift(x, z) - k * 0.006, z);
+    }
+    for (let i = 0; i < nx; i++) {
+      const p = b + i, q = p + 1, r = p + nx + 1, t = r + 1;
+      if (k) idx.push(p, q, r, q, t, r); else idx.push(p, r, q, q, r, t);
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
-  g.computeVertexNormals();
-  return boxUV(g);
+  return crease(g, 0.12);
 }
 
 // ---------------------------------------------------------------- merging

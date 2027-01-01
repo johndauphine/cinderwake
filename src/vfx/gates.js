@@ -48,50 +48,59 @@ const WATER_FRAG = (b) => /* glsl */`
 uniform highp sampler3D uNoise; uniform float uTime, uDrop;
 ${b.fragment}
 varying vec3 vW, vAmb, vKey; varying vec2 vX; varying float vTau, vRise; flat varying vec4 vLayer;
-float film(vec2 q, out vec4 n, out vec4 m){
-  n = texture(uNoise, vec3(q.x * 1.05, q.y * 1.15, vLayer.z));
-  m = texture(uNoise, vec3(q.x * 3.9 + n.b * 0.16, q.y * 2.3, vLayer.z + 0.37));
-  return (n.r - 0.5) * 1.5 + (m.r - 0.5) * 0.8;
+/** Two scales of surface. The broad one left the lip with the water and stretches as it falls; the finer one scrolls at the
+ *  mean speed of the fall, skewed by the first, so the sheet folds and clumps instead of combing into straight lines. */
+float film(vec2 q, float down, out vec4 n, out vec4 m){
+  n = texture(uNoise, vec3(q.x * 0.62, q.y * 0.50, vLayer.z));
+  m = texture(uNoise, vec3(q.x * 1.45 + (n.b - 0.5) * 0.60, down * 0.30 - uTime * 1.15 + (n.g - 0.5) * 0.35, vLayer.z + 0.37));
+  return (n.r - 0.5) * 1.5 + (m.r - 0.5) * 1.1;
+}
+/** What lies behind, bent by the surface: last frame at half size, which is blurred enough to hide that it is a frame old. */
+vec3 behind(vec2 bend){
+  ${b.on ? 'if (cwOn > 0.5) { vec2 uv = clamp(gl_FragCoord.xy * cwRes.zw + bend, vec2(0.004), vec2(0.996)); return min(textureLod(cwPrev, uv, 1.0).rgb, vec3(4.0)); }' : ''}
+  return vec3(0.02, 0.03, 0.03);
 }
 void main(){
-  vec4 n, m, n1, m1; float a, foam, slope, lift;
+  vec4 n, m, n1, m1; float a, foam, slope, lift, clear = 0.0;
   if (vLayer.w > 0.0) {
-    float k = vX.y; vec2 q = vec2(vX.x, vTau);
-    float h = film(q, n, m), hx = film(q + vec2(0.022, 0.0), n1, m1), ht = film(q + vec2(0.0, 0.012), n1, m1);
+    float k = vX.y, down = k * uDrop; vec2 q = vec2(vX.x, vTau);
+    float h = film(q, down, n, m), hx = film(q + vec2(0.05, 0.0), down, n1, m1), ht = film(q + vec2(0.0, 0.03), down - 0.10, n1, m1);
     // Slow surges: whole armfuls of water arrive together, then the sheet thins.
-    float surge = texture(uNoise, vec3(q.x * 0.24, q.y * 0.55, vLayer.z + 0.7)).r - 0.5;
-    h += surge * 1.9;
-    // A solid lip that tears into ropes and gaps on the way down.
-    float tear = mix(-1.0, -0.40, smoothstep(0.0, 0.9, k)) + (vLayer.y - 0.45) * mix(0.15, 1.05, k);
-    a = smoothstep(tear - 0.05, tear + 0.20, h);
-    float rag = vLayer.w - abs(vX.x) + (n.g - 0.66) * (0.20 + 0.95 * k) + (m.g - 0.5) * 0.12 * k;
-    a *= smoothstep(0.0, 0.07, rag);
+    float surge = texture(uNoise, vec3(q.x * 0.24, q.y * 0.55, vLayer.z + 0.7)).r - 0.5, lip = smoothstep(0.34, 0.04, k);
+    // An unbroken lip that tears into folds and gaps on the way down.
+    float body = h + surge * 1.9, tear = mix(-1.6, -0.42, smoothstep(0.05, 0.9, k)) + (vLayer.y - 0.45) * mix(0.0, 1.05, k);
+    a = smoothstep(tear - 0.05, tear + 0.30, body);
+    float rag = vLayer.w - abs(vX.x) + (n.g - 0.66) * (0.10 + 0.95 * k) + (m.g - 0.5) * 0.16 * k;
+    a *= smoothstep(0.0, 0.10, rag);
     a *= 1.0 - smoothstep(0.92 + (m.r - 0.5) * 0.25, 1.02, k + (n.g - 0.5) * 0.10);
-    foam = clamp(smoothstep(0.05, 0.9, k) * 0.50 + smoothstep(0.54, 0.80, m.g) * (0.25 + 0.6 * k) + smoothstep(0.22, 0.0, h - tear) * 0.35, 0.0, 1.0);
-    slope = clamp((hx - h + surge * 1.9) * 3.2, -1.0, 1.0); lift = clamp((ht - h + surge * 1.9) * 2.4, -1.0, 1.0);
-    a *= mix(0.70, 0.96, foam);
+    // Air gets in where the sheet is torn or folded, in clumps that grow on the way down.
+    float clump = smoothstep(0.58, 0.80, n.g * 0.50 + m.g * 0.60 + 0.16 * k);
+    foam = clamp((clump * (0.20 + 0.70 * k) + smoothstep(0.30, 0.0, body - tear) * 0.30 * k + smoothstep(0.78, 1.0, k) * 0.40) * (1.0 - lip), 0.0, 1.0);
+    slope = clamp((hx - h) * 2.2 * (1.0 - 0.6 * lip), -1.0, 1.0); lift = clamp((ht - h) * 2.0, -1.0, 1.0);
+    clear = 1.0 - foam;
   } else {
     float s = vX.y; vec2 q = vec2(vX.x, s * abs(vLayer.y) - uTime * 0.55);
-    n = texture(uNoise, vec3(q * 0.55, uTime * 0.30)); m = texture(uNoise, vec3(q * 2.3 + n.rb * 0.45, uTime * 0.60));
-    n1 = texture(uNoise, vec3((q + vec2(0.03, 0.0)) * 2.3 + n.rb * 0.45, uTime * 0.60));
-    float body = m.b * 0.75 + n.r * 0.55 + vRise * 0.45;
-    float edge = smoothstep(0.0, 0.16, s) * (1.0 - s) * smoothstep(0.0, 0.35, -vLayer.w - abs(vX.x));
-    a = smoothstep(0.92 - edge * 0.75, 1.18 - edge * 0.55, body + 0.18) * smoothstep(0.0, 0.12, edge) * 0.92;
+    n = texture(uNoise, vec3(q * 0.55, uTime * 0.30)); m = texture(uNoise, vec3(q * 1.7 + n.rb * 0.55, uTime * 0.60));
+    n1 = texture(uNoise, vec3((q + vec2(0.04, 0.0)) * 1.7 + n.rb * 0.55, uTime * 0.60));
+    float body = m.b * 0.95 + n.r * 0.80 - 0.26 + vRise * 0.30;
+    float edge = smoothstep(0.0, 0.16, s) * (1.0 - s) * smoothstep(0.0, 0.8, -vLayer.w - abs(vX.x) + (n.g - 0.5) * 0.9);
+    a = smoothstep(0.92 - edge * 0.75, 1.18 - edge * 0.55, body + 0.18) * smoothstep(0.0, 0.35, edge) * 0.72;
     foam = clamp(0.70 + (m.b - 0.5) * 1.4 + (n.r - 0.5) * 0.8, 0.0, 1.0);
     slope = clamp((n1.b - m.b) * 4.0, -1.0, 1.0); lift = (m.b - 0.5) * 1.6;
   }
   a *= softness((viewMatrix * vec4(vW, 1.0)).z, 0.10);
   if (a < 0.004) discard;
-  // Aerated water scatters like milk; clear water is dark with a tight highlight off its ribs.
-  float shade = 0.62 + 0.38 * slope + 0.30 * lift;
-  vec3 lit = vAmb * (0.55 + 0.25 * lift) + vKey * max(shade, 0.08);
-  vec3 col = mix(vec3(0.05, 0.085, 0.085), vec3(0.82, 0.88, 0.87), foam * (0.35 + 0.65 * foam)) * lit;
-  col += (vKey * 0.9 + vAmb * 0.7) * pow(clamp(0.5 + 0.5 * slope + 0.25 * lift, 0.0, 1.0), 7.0) * (1.0 - foam * 0.7) * 0.6;
-  gl_FragColor = vec4(cwFogOver(col, vW) * a, a);
+  // Aerated water scatters like milk. Clear water shows what is behind it, bent and darkened, under a tight highlight.
+  vec3 sun = mix(vec3(dot(vKey, vec3(0.3, 0.55, 0.15))), vKey, 0.55), sky = mix(vec3(dot(vAmb, vec3(0.3, 0.55, 0.15))), vAmb, 0.5);
+  float shade = 0.60 + 0.34 * slope + 0.30 * lift, edgeOn = pow(clamp(0.18 + 0.8 * abs(slope) + 0.25 * abs(lift), 0.0, 1.0), 1.6);
+  vec3 white = vec3(0.60, 0.66, 0.66) * (sky * (0.70 + 0.5 * lift) + sun * max(shade, 0.08) * 0.7);
+  vec3 glass = behind(vec2(slope, lift) * 0.028) * vec3(0.46, 0.58, 0.57) + sky * (0.04 + 0.55 * edgeOn);
+  glass += (sun * 1.1 + sky * 0.8) * pow(clamp(0.5 + 0.5 * slope + 0.30 * lift, 0.0, 1.0), 6.0) * 0.42;
+  vec3 col = mix(white, glass, clear);
+  gl_FragColor = vec4(mix(cwFogOver(col, vW), col, clear * 0.5) * a, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
-
 /** Sheets from back to front, then the foam ridge: index order is draw order for anyone standing in the arena. */
 function waterGeometry(half) {
   const uv = [], layer = [], idx = [];
@@ -136,11 +145,12 @@ vec2 flame(vec3 p){
   // Each patch of the bed burns to its own height.
   float tall = 1.1 + 3.0 * texture(uNoise, vec3(p.x * 0.21, t * 0.045, p.z * 0.21 + 0.5)).g;
   float h = p.y / tall, wall = smoothstep(0.0, 0.30, min(p.x - uMin.x, uMax.x - p.x));
-  float f = (n.r - 0.5) * 2.7 + (m.r - 0.5) * 1.1 + 0.24 - h * 0.90 - (1.0 - wall) * 0.4 - smoothstep(0.16, 0.0, deep) * 0.5;
-  // Clear just above the bed, hottest a little higher, dull red at the torn tips.
-  float d = smoothstep(0.0, 0.30, f) * smoothstep(0.02, 0.35, p.y);
-  // Only the thick heart of a tongue runs amber; its skin and tip stay deep orange to red.
-  return vec2(d, 0.42 + 0.52 * smoothstep(0.10, 0.95, f) - 0.16 * smoothstep(0.2, 0.9, h) + (m.b - 0.5) * 0.30);
+  float f = (n.r - 0.5) * 2.7 + (m.r - 0.5) * 1.1 + 0.40 - h * 0.95 - (1.0 - wall) * 0.4 - smoothstep(0.16, 0.0, deep) * 0.5;
+  // Every tongue starts in the coals: a continuous skirt of flame at the bed, torn only higher up.
+  float foot = smoothstep(0.40, 0.0, p.y); f += foot * 0.55;
+  float d = smoothstep(0.0, 0.24, f) * smoothstep(0.0, 0.05, p.y);
+  // White-amber heart low in the tongue, deep orange skin, dull red tips.
+  return vec2(d, 0.44 + 0.66 * smoothstep(0.10, 0.90, f) * (1.0 - 0.45 * smoothstep(0.1, 0.8, h)) + 0.16 * foot - 0.18 * smoothstep(0.3, 0.9, h) + (m.b - 0.5) * 0.30);
 }
 void main(){
   vec3 dir = vP - uEye; float len = length(dir); dir /= len;
@@ -160,14 +170,14 @@ void main(){
     vec2 f = flame(uEye + dir * t);
     if (f.x > 0.002) {
       // Thick enough that near tongues hide far ones: that occlusion is what gives the fire its depth.
-      float gone = 1.0 - exp(-f.x * 2.8 * ds);
+      float gone = 1.0 - exp(-f.x * 7.0 * ds);
       sum += keep * gone * heatColor(f.y) * 0.85; keep *= 1.0 - gone;
       if (keep < 0.03) break;
     }
     t += ds;
   }
-  // Flame gives light more than it blocks it, so it never reads as smoke against hot brick.
-  float a = (1.0 - keep) * 0.6;
+  // Thick fire hides the wall behind it; only its thin edges let brick through.
+  float a = (1.0 - keep) * (0.75 + 0.25 * (1.0 - keep));
   if (a < 0.004) discard;
   gl_FragColor = vec4(sum, a);
   #include <tonemapping_fragment>
@@ -179,7 +189,6 @@ void main(){
 export class Gates {
   constructor(core, atlas, group, tier) {
     this.group = group;
-    this.spots = [];
     this.shared = { ...core.uniforms, uNoise: { value: atlas.noise } };
     const b = this.bridge = sceneBridge();
     this.fogOver = b.on ? 'vec3 cwFogOver(vec3 c, vec3 p){ return cwApplyFog(c, p, 1.0, 0.0); }' : 'vec3 cwFogOver(vec3 c, vec3 p){ return c; }';
@@ -226,22 +235,13 @@ export class Gates {
     return this.place(mesh, { pos, yaw }, 3);
   }
 
-  /** Fills the gates of the arena. The world's own water cards are switched off; its kiln chambers are kept. */
-  adopt(world, list, wall, onWall) {
-    const falls = world.group.getObjectByName('falls');
-    if (falls) falls.visible = false;
+  /** Fills the gates of the arena: water in the sluices, fire in the kiln chambers the world has built. */
+  adopt(list, wall, onWall) {
     list.forEach((g, i) => {
       const w = wall[g.wall], [x, z] = onWall(w, g.at, 0), pos = new THREE.Vector3(x, g.y, z);
-      this.spots.push(pos);
       // The gate leaf hides the top 0.6 m of a sluice opening; a kiln's fire stays behind the mouth of its chamber, which is wider than the opening.
       if (g.kind === 'sluice') this.water({ pos, yaw: w.yaw, w: g.w - 0.12, h: g.h - 0.45 });
       else this.fire({ pos, yaw: w.yaw, w: g.w + 0.8, h: g.h + 0.4, front: -g.depth - 0.04, back: -g.depth - 2.45, seed: 0.31 * i });
     });
-  }
-
-  /** True for fire and steam sources standing in a gate, where these meshes and the spray already do the job. */
-  covers(source) {
-    if (source.kind !== 'fire' && source.kind !== 'steam') return false;
-    return this.spots.some((p) => Math.hypot(p.x - source.pos.x, p.z - source.pos.z) < 5 && (source.kind === 'fire' || Math.hypot(p.x - source.pos.x, p.z - source.pos.z) < 2.2));
   }
 }

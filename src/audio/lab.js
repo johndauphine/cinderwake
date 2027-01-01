@@ -7,6 +7,7 @@
  *        mix      a scripted fight, a quiet minute and a worst case through the real mixer
  *        table    all measurements
  *        gun      the Tidebreaker as the player hears it, single, automatic and in a fight, against the raw recording
+ *        vent     the gun cooling, driven through gunheat.js: held to cold, tapped, long hold, overheat, banked
  *        duck     the score alone, with and without the player firing
  * Click a cell to hear it. window.__AUDIO holds the full report, window.__AUDIO_DONE is set when it is drawn.
  */
@@ -14,12 +15,13 @@ import { SR, createMixer, createVoices, renderImpulses, toDb } from './engine.js
 import { loudness } from './kit.js';
 import { createScore, STATES } from './music.js';
 import { createLibrary } from './samples.js';
+import { createGunHeat } from './gunheat.js';
 import { createRng } from '../core/context.js';
 
 const INK = '#d9d6c8', DIM = '#8fa09f', PANEL = '#141b1e', LINE = '#2a3438', WAVE = '#9fb8a6', BAD = '#ff7a5c';
 
 const GROUPS = {
-  weapons: ['tidebreaker', 'hullgate', 'deepline', 'potter_shot', 'heavy_shot', 'bellows_gout', 'dry_click', 'vent_open', 'vent_steam', 'vent_close', 'vent_clean', 'vent_scald', 'weapon_swap', 'splitter', 'flask_throw', 'flask_bounce', 'explosion'],
+  weapons: ['tidebreaker', 'hullgate', 'deepline', 'potter_shot', 'heavy_shot', 'bellows_gout', 'dry_click', 'vent_open', 'vent_steam', 'vent_close', 'vent_cold', 'overheat', 'heat_sizzle', 'weapon_swap', 'splitter', 'flask_throw', 'flask_bounce', 'explosion'],
   distant: ['tidebreaker_far', 'hullgate_far', 'deepline_far', 'potter_shot_far', 'heavy_shot_far', 'explosion_far', 'thunder', 'tidebreaker_tail', 'hullgate_tail', 'deepline_tail', 'near_miss', 'shell'],
   impacts: ['impact_stone', 'impact_metal', 'impact_ceramic', 'impact_water', 'impact_wood', 'impact_suit', 'ceramic_crack_s', 'ceramic_crack_m', 'ceramic_crack_l', 'ceramic_shatter_s', 'ceramic_shatter_m', 'ceramic_shatter_l'],
   voices: ['shard_voice', 'shard_hurt', 'shard_death', 'potter_voice', 'potter_hurt', 'potter_death', 'bellows_voice', 'bellows_hurt', 'bellows_death', 'lantern_voice', 'lantern_hurt', 'lantern_death'],
@@ -143,7 +145,7 @@ function difference(a, b) {
 const ORDER = [
   ['hullgate', 'tidebreaker'], ['deepline', 'tidebreaker'], ['tidebreaker', 'explosion'], ['tidebreaker', 'potter_shot'], ['explosion', 'heavy_shot'],
   ['tidebreaker', 'ceramic_crack_m'], ['ceramic_shatter_l', 'ceramic_shatter_m'], ['ceramic_shatter_m', 'ceramic_shatter_s'],
-  ['ceramic_shatter_s', 'impact_stone'], ['vent_clean', 'vent_steam'], ['cover_slam', 'step_stone'], ['impact_stone', 'step_metal'],
+  ['ceramic_shatter_s', 'impact_stone'], ['vent_cold', 'vent_steam'], ['overheat', 'vent_cold'], ['vent_steam', 'heat_sizzle'], ['cover_slam', 'step_stone'], ['impact_stone', 'step_metal'],
   ['step_stone', 'rain_loop'], ['potter_voice', 'step_stone'], ['saint_voice', 'bellows_voice'], ['bellows_voice', 'shard_voice'],
 ];
 
@@ -312,7 +314,7 @@ export async function lab(ctx, api) {
     v.play('furnace_loop', { at: 0, pos: { x: 0, y: 1.4, z: -8 } });
   };
   let irs = null;
-  if (['score', 'mix', 'gun', 'duck'].includes(view)) irs = await renderImpulses();
+  if (['score', 'mix', 'gun', 'duck', 'vent'].includes(view)) irs = await renderImpulses();
 
   if (GROUPS[view] || view === 'instruments') {
     const names = GROUPS[view] || Object.keys(api.instruments);
@@ -327,12 +329,12 @@ export async function lab(ctx, api) {
     })), 4);
   } else if (view === 'loops') {
     header('loop joins (join at centre)');
-    grid(GROUPS.place.slice(0, 4).flatMap((n) => [2, 0.02].map((s) => {
+    grid([...GROUPS.place.slice(0, 4), 'vent_steam', 'heat_sizzle'].flatMap((n) => [2, 0.02].map((s) => {
       const x = mono(all[n].takes[0].buffer), h = Math.floor((s * SR) / 2), o = new Float32Array(h * 2);
       o.set(x.subarray(x.length - h)); o.set(x.subarray(0, h), h);
       const j = report.sounds[n].join;
       return [`${n}, ${s * 1000} ms around the join`, o, `step ${j.step.toFixed(2)} of the 99.9th percentile step, level change ${f1(j.diff)} dB`];
-    })), 2);
+    })), 4);
   } else if (view === 'score') {
     const items = [];
     report.score = {};
@@ -362,7 +364,7 @@ export async function lab(ctx, api) {
       shots(voices, 'tidebreaker', 1, 12, 0.1, gun);
       shots(voices, 'impact_ceramic', 1.04, 12, 0.1, { x: 2, y: 1.3, z: -14 });
       voices.play('ceramic_shatter_m', { at: 2.3, pos: { x: 2, y: 1, z: -14 } });
-      voices.play('vent_open', { at: 2.8, pos: gun }); voices.play('vent_steam', { at: 2.9, pos: gun }); voices.play('vent_clean', { at: 3.7, pos: gun });
+      voices.play('vent_open', { at: 2.8, pos: gun }); voices.play('overheat', { at: 3.1, pos: gun }); voices.play('vent_cold', { at: 3.7, pos: gun });
       shots(voices, 'hullgate', 4.5, 3, 0.8, gun);
       voices.play('explosion', { at: 7.2, pos: { x: -4, y: 0.2, z: -11 } });
       voices.play('ceramic_shatter_l', { at: 7.3, pos: { x: -5, y: 1, z: -12 } });
@@ -440,6 +442,68 @@ export async function lab(ctx, api) {
       ['raw shot.carbine, first 30 ms', raws[0].slice(0, 1440), 'one recording'], ['Tidebreaker, first 30 ms', cut(single, one[0], 0.025), 'one shot'],
       ['30 rounds at 600 rpm', mono(auto), `peaks within ${report.gun.auto.peakSpread} dB, level between shots ${report.gun.auto.gapFirst}, ${report.gun.auto.gapMid}, ${report.gun.auto.gapLast} dB`],
       ['same gun in a fight', mono(fight), `${tell(report.gun.fight)}`],
+    ], 2);
+  } else if (view === 'vent') {
+    /**
+     * Runs gunheat.js at 60 frames a second against a stand-in gun, on a clock of its own, before rendering starts.
+     * script: [[time, step(heat, gun, play)], ...]; only keeps one sound.
+     */
+    const cool = (seconds, heat0, script, { fall = 1 / 1.6, only } = {}) => {
+      const gun = { hud: { heat: heat0, banked: 0, vent: null } };
+      return through(seconds, ({ ac, mixer }) => {
+        let clock = 0;
+        const timed = new Proxy(ac, { get: (o, k) => (k === 'currentTime' ? clock : typeof o[k] === 'function' ? o[k].bind(o) : o[k]) });
+        const voices = createVoices({ ...mixer, ac: timed }, api.bank);
+        const play = (name, o) => (only && name !== only ? null : voices.play(name, o));
+        const heat = createGunHeat({ play, now: () => clock, weapons: () => gun, body: () => null });
+        const todo = script.slice();
+        for (let n = 1; n < seconds * 60; n++) {
+          clock = n / 60;
+          if (gun.hud.vent && gun.hud.heat > 0) { gun.hud.heat = Math.max(0, gun.hud.heat - fall / 60); if (!gun.hud.heat) heat.cold({}); }
+          while (todo.length && todo[0][0] <= clock) todo.shift()[1](heat, gun, play);
+          heat.update();
+          voices.update();
+        }
+      }, 0.81);
+    };
+    const near = { x: 0.3, y: 1.4, z: -2.2 };
+    const open = (h, g) => { g.hud.vent = { from: g.hud.heat }; h.start({ pos: near, heat: g.hud.heat }); };
+    const shut = (h, g) => { g.hud.vent = null; h.end({ pos: near, heat: g.hud.heat }); };
+    const shot = (h, g, play) => { play('tidebreaker', { own: true }); h.fired(); };
+    const db10 = (b, a, z) => { let q = 0; const x = mono(b), i0 = Math.floor(a * SR), i1 = Math.floor(z * SR); for (let i = i0; i < i1; i++) q += x[i] ** 2; return +(10 * Math.log10(q / (i1 - i0) + 1e-12)).toFixed(1); };
+    /** Seconds after t until 10 ms blocks stay `down` dB under the level just before t. */
+    const gone = (b, t, down) => { const from = db10(b, t - 0.06, t); let last = 0; for (let u = 0; u < 1; u += 0.01) if (db10(b, t + u, t + u + 0.01) > from - down) last = u + 0.01; return +last.toFixed(2); };
+    const held = [[0.5, open], [2.4, shut]], tapped = [[0.5, open], [0.58, shut]], part = [[0.5, open], [1.2, shut]];
+    const [full] = await cool(4, 1, held), [steamed] = await cool(4, 1, held, { only: 'vent_steam' });
+    const [tap] = await cool(2, 0.7, tapped), [tapSteam] = await cool(2, 0.7, tapped, { only: 'vent_steam' });
+    const [partial] = await cool(3, 1, part), [partSteam] = await cool(3, 1, part, { only: 'vent_steam' });
+    const [long] = await cool(15, 1, [[0.5, open]], { only: 'vent_steam', fall: 1e-6 });
+    const [swapped] = await cool(3, 1, [[0.5, open], [1, (h, g) => { g.hud.vent = null; }]], { only: 'vent_steam' });
+    const burst = Array.from({ length: 6 }, (_, i) => [0.5 + i * 0.1, shot]);
+    const [jam] = await cool(3, 1, [...burst, [1.0, (h) => h.locked({ pos: near })]]);
+    const bank = [[0.1, (h, g) => { g.hud.banked = 1; }], ...Array.from({ length: 6 }, (_, i) => [2.5 + i * 0.1, shot])];
+    const [rest] = await cool(6, 0.95, bank), [sizzle] = await cool(6, 0.95, bank, { only: 'heat_sizzle' });
+    const blocks = Array.from({ length: 130 }, (_, i) => db10(long, 1.5 + i * 0.1, 1.6 + i * 0.1));
+    report.vent = {
+      steamByTime: [0.6, 0.9, 1.2, 1.5, 1.8, 2].map((t) => db10(steamed, t, t + 0.08)),
+      offAfterRelease: gone(partSteam, 1.2, 25), offAfterTap: gone(tapSteam, 0.58, 25), offAfterCold: db10(steamed, 2.5, 2.6),
+      steadyFor13s: +(Math.max(...blocks) - Math.min(...blocks)).toFixed(1), afterSwap: db10(swapped, 1.6, 1.8),
+      /** First 60 ms against the settled level: a swell must not start with a burst. */
+      burst: { steam: +(db10(long, 0.5, 0.56) - db10(long, 2, 3)).toFixed(1), sizzle: +(db10(sizzle, 0.1, 0.16) - db10(sizzle, 1.5, 2.4)).toFixed(1) },
+      shutPeakAfter: +(punch(mono(partial).slice(Math.floor(1.2 * SR), Math.floor(1.45 * SR)), 0.2).attack).toFixed(0),
+      lock: { lastShot: db10(jam, 1, 1.05), between: db10(jam, 1.08, 1.1), latch: Math.max(db10(jam, 1.11, 1.16), db10(jam, 1.2, 1.25)), later: db10(jam, 2, 2.1) },
+      sizzle: { rest: db10(sizzle, 1.5, 2.4), firing: db10(sizzle, 2.6, 3.1), back: db10(sizzle, 4.6, 5.6) },
+    };
+    if (report.vent.offAfterRelease > 0.12 || report.vent.offAfterTap > 0.12) report.fails.push('steam hangs on after release');
+    if (Math.max(report.vent.burst.steam, report.vent.burst.sizzle) > 2) report.fails.push('a swell starts with a burst');
+    if (report.vent.steadyFor13s > 4) report.fails.push('held steam is uneven');
+    if (report.vent.sizzle.firing > -80) report.fails.push('sizzle heard during fire');
+    header('vent');
+    const V = report.vent;
+    grid([
+      ['held from red line to cold, then released', mono(full), `steam ${V.steamByTime.join(', ')} dB over the vent`], ['released part way', mono(partial), `steam down 25 dB after ${V.offAfterRelease} s`],
+      ['80 ms tap', mono(tap), `steam down 25 dB after ${V.offAfterTap} s`], ['steam alone, held 14 s', mono(long), `100 ms levels within ${V.steadyFor13s} dB`],
+      ['six rounds, then the lock', mono(jam), `last shot ${V.lock.lastShot}, gap ${V.lock.between}, latch ${V.lock.latch} dB`], ['banked heat at rest, six rounds, rest', mono(rest), `sizzle ${V.sizzle.rest}, firing ${V.sizzle.firing}, back ${V.sizzle.back} dB`],
     ], 2);
   } else if (view === 'duck') {
     // The score alone, then the same bars with 12 rounds' worth of side-dip. Outside the dip they must be the same samples.

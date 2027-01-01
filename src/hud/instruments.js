@@ -1,5 +1,6 @@
 /** Canvas-drawn gauge faces. Each redraws only when the value it shows has moved by a visible amount. */
-import { el, canvas, setText, setTransform, setOpacity, play } from './dom.js';
+import { BANK } from '../weapons/specs.js';
+import { el, canvas, setText, setTransform, setOpacity, setClass, play } from './dom.js';
 
 const INK = '#e9e5d6', BRASS = '#d9ac5c', EMBER = '#ff8436', HOT = '#ffc36b', GLASS = 'rgba(13,18,20,.62)';
 const TAU = Math.PI * 2;
@@ -20,62 +21,72 @@ const disc = (g, r) => { g.fillStyle = GLASS; g.beginPath(); g.arc(0, 0, r, 0, T
 
 const A0 = -2.36, A1 = 2.36, angle = (v) => A0 + (A1 - A0) * v;
 
+/** Pieces of the ring on the overheated face. */
+const BLOCKS = 14;
+
 /**
- * Heat dial. The needle climbs with heat. During a vent it falls back, and the clean window is a bright notch cut
- * into the scale that the needle passes through, so the timing is read off the same instrument.
+ * Heat dial. The needle shows heat. A fixed brass band, thicker toward the top, marks the heat worth keeping: inside it
+ * the needle glows and the tag below gives the damage it adds. An overheated gun has a face of its own, a ring of blocks
+ * around a shut valve, and the blocks go out one by one as it cools.
  */
 export function createDial(parent) {
   const root = el('div', 'dial', parent);
   el('div', 'back', root);
   const face = el('div', 'faces', root), c = canvas(face, '', 5.8);
-  const needle = el('div', 'needle', face, '<i></i>'), flash = el('div', 'flash', root), cue = el('div', 'cue', root), key = el('b', '', cue);
+  const needle = el('div', 'needle', face, '<i></i><i class="glow"></i>'), glow = needle.lastChild;
+  const flash = el('div', 'flash', root), cue = el('div', 'cue', root), key = el('b', '', cue), tag = el('div', 'tag', root);
   let px = 0, shown = '';
+
+  function wedge(g, a0, a1, r, w0, w1, style) {
+    g.fillStyle = style;
+    g.beginPath();
+    for (let i = 0; i <= 20; i++) { const a = a0 + ((a1 - a0) * i) / 20; g.lineTo(Math.sin(a) * r, -Math.cos(a) * r); }
+    for (let i = 20; i >= 0; i--) { const a = a0 + ((a1 - a0) * i) / 20, q = r - w0 - ((w1 - w0) * i) / 20; g.lineTo(Math.sin(a) * q, -Math.cos(a) * q); }
+    g.fill();
+  }
+  function drawLocked(g, lit) {
+    g.fillStyle = 'rgba(112,24,4,.86)'; g.beginPath(); g.arc(0, 0, 2.66, 0, TAU); g.fill();
+    const step = (A1 - A0) / BLOCKS;
+    for (let i = 0; i < BLOCKS; i++) arc(g, 2.1, A0 + step * i + 0.045, A0 + step * (i + 1) - 0.045, 0.66, i < lit ? HOT : 'rgba(12,8,6,.6)');
+    g.fillStyle = '#fff3d6'; g.fillRect(-0.95, -0.2, 1.9, 0.4);
+  }
   return {
     root,
     scale(p) { px = p; shown = ''; },
+    /** `cold` when a hot gun has been vented right down, `lock` when it overheats. */
     burst(kind, calm) {
-      flash.style.borderColor = kind === 'clean' ? HOT : EMBER;
-      play(flash, [{ opacity: calm ? 0.5 : 1, transform: 'scale(1)' }, { opacity: 0, transform: `scale(${kind === 'clean' ? 1.45 : 0.85})` }], { duration: 420 });
+      flash.style.borderColor = kind === 'cold' ? '#b6d8c2' : EMBER;
+      play(flash, [{ opacity: calm ? 0.5 : 1, transform: 'scale(1)' }, { opacity: 0, transform: `scale(${kind === 'cold' ? 1.4 : 1.2})` }], { duration: 420 });
     },
     /** @param hidden true while something else needs the space */
     update(st, usingPad, hidden = false) {
       setOpacity(root, hidden ? 0 : 1);
-      const v = st.vent, pos = v ? v.from * (1 - v.t) : st.heat;
-      const inside = v && !v.missed && v.t >= v.a && v.t <= v.b;
-      setTransform(needle, `rotate(${angle(pos).toFixed(3)}rad)`);
+      const { heat, locked, banked } = st, open = !!st.vent;
+      setTransform(needle, `rotate(${angle(heat).toFixed(3)}rad)`);
+      setOpacity(needle, locked ? 0 : 1);
+      setOpacity(glow, banked > 0 ? 0.45 + 0.55 * banked : 0);
       // At rest the linework dims, but the dark backing stays, so the dial can always be found.
-      setOpacity(face, v || st.heat > 0.02 || st.boost > 0 ? 1 : 0.72);
+      setOpacity(face, open || heat > 0.02 ? 1 : 0.72);
       setText(key, usingPad ? 'RB' : 'R');
-      // Prompt to vent when hot, and again inside the window.
-      setOpacity(cue, inside ? 1 : !v && st.heat > 0.72 ? 0.9 : 0);
-      const sig = `${Math.round(st.heat * 120)}|${v ? `${v.a}${v.b}${v.from.toFixed(2)}${v.missed}${inside}` : ''}|${Math.round(st.boost * 40)}|${px}`;
+      setOpacity(cue, !open && (locked || heat > 0.8) ? 1 : 0);
+      setText(tag, locked ? 'Overheated' : open ? 'Venting' : banked > 0 ? `Banked +${Math.round(banked * BANK.gain * 100)}%` : '');
+      setClass(tag, 'bad', locked);
+      setOpacity(tag, locked || open || banked > 0 ? 1 : 0);
+      const sig = `${locked ? `L${Math.ceil(heat * BLOCKS)}` : Math.round(heat * 120)}|${open}|${banked > 0}|${px}`;
       if (sig === shown) return;
       shown = sig;
       const g = c.g;
       c.fit(px); c.clear();
-      ticks(g, 2.4, 30, A0, A1, 0.2, 0.36, 5);
-      // Red-line sector: the last fifth of the scale.
-      arc(g, 2.4, angle(0.8), A1, 0.1, EMBER);
-      if (!v && st.heat > 0.005) {
+      if (locked) { drawLocked(g, Math.ceil(heat * BLOCKS)); return; }
+      ticks(g, 2.5, 30, A0, A1, 0.16, 0.3, 5);
+      wedge(g, angle(BANK.from), angle(BANK.full), 2.66, 0.1, 0.5, banked > 0 ? '#f0cf8e' : 'rgba(217,172,92,.62)');
+      arc(g, 2.4, angle(BANK.full) + 0.05, A1, 0.5, EMBER);
+      if (heat > 0.005) {
         const grad = g.createLinearGradient(-2, 1.5, 2, 1.5);
         grad.addColorStop(0, '#b9582a'); grad.addColorStop(1, HOT);
-        arc(g, 1.86, A0, angle(st.heat), 0.24, grad);
+        // Cooling reads in the pale green of the suit, so an open vent never looks like rising heat.
+        arc(g, 1.72, A0, angle(heat), 0.24, open ? '#b6d8c2' : grad);
       }
-      if (v) {
-        const a = angle(v.from * (1 - v.b)), b = angle(v.from * (1 - v.a));
-        arc(g, 1.86, A0, angle(v.from), 0.1, 'rgba(233,229,214,.4)');
-        if (v.missed) arc(g, 1.86, a, b, 0.14, 'rgba(255,111,60,.55)');
-        else {
-          arc(g, 1.86, a, b, inside ? 0.62 : 0.4, inside ? '#fff3d6' : HOT);
-          for (const t of [a, b]) {
-            const s = Math.sin(t), k = -Math.cos(t);
-            g.strokeStyle = '#fff3d6'; g.lineWidth = 0.08;
-            g.beginPath(); g.moveTo(s * 1.45, k * 1.45); g.lineTo(s * 2.5, k * 2.5); g.stroke();
-          }
-        }
-      }
-      // Clean Vent bonus: a thin brass ring that runs out.
-      if (st.boost > 0) arc(g, 2.66, 0, TAU * st.boost, 0.11, BRASS);
       g.fillStyle = INK; g.beginPath(); g.arc(0, 0, 0.13, 0, TAU); g.fill();
     },
   };
@@ -100,15 +111,16 @@ export function createPressure(parent) {
       setTransform(needle, `rotate(${(H0 + (H1 - H0) * shown).toFixed(3)}rad)`);
       setOpacity(face, st.hp > 0.98 && awake <= 0 ? 0.72 : 1);
       setText(n, `${Math.round(st.hp * 100)}`);
-      const s = `${st.hp < 0.3}|${Math.round(shown * 60)}|${px}`;
+      setClass(root, 'low', st.hp < 0.34 && st.hp > 0);
+      const s = `${st.hp < 0.34}|${Math.round(shown * 60)}|${px}`;
       if (s === sig) return;
       sig = s;
       const g = c.g;
       c.fit(px); c.clear();
       ticks(g, 3.95, 40, H0, H1, 0.28, 0.54, 5);
-      const low = H0 + (H1 - H0) * 0.3;
+      const low = H0 + (H1 - H0) * 0.34;
       arc(g, 3.95, H0, low, 0.14, EMBER);
-      if (shown > 0) arc(g, 3.05, H0, H0 + (H1 - H0) * shown, 0.32, st.hp < 0.3 ? EMBER : '#b6d8c2');
+      if (shown > 0) arc(g, 3.05, H0, H0 + (H1 - H0) * shown, st.hp < 0.34 ? 0.6 : 0.32, st.hp < 0.34 ? EMBER : '#b6d8c2');
       g.fillStyle = INK; g.beginPath(); g.arc(0, 0, 0.2, 0, TAU); g.fill();
     },
   };
@@ -152,7 +164,7 @@ export function createWavePlate(parent) {
   };
 }
 
-/** Build-phase clock at the top centre, with what to do next written under it. */
+/** Build-phase clock at the top centre, with what to do next written under it. The untimed first build has no face. */
 export function createClock(parent, span = 30) {
   const root = el('div', 'clock', parent), face = el('div', 'face', root), c = canvas(face, '', 5.6), n = el('div', 'n', face), t = el('div', 't', root);
   let px = 0, sig = '';
@@ -163,6 +175,8 @@ export function createClock(parent, span = 30) {
       const on = st.phase === 'build';
       setOpacity(root, on ? 1 : 0);
       if (!on) return;
+      setClass(root, 'free', st.untimed);
+      if (st.untimed) return;
       setText(n, String(Math.ceil(st.timer)));
       const s = `${Math.round(st.timer * 4)}|${px}`;
       if (s === sig) return;

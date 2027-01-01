@@ -2,7 +2,7 @@
  * Hard-surface geometry kit for the weapons.
  *
  * Every solid leaves here with real bevels, flat faces that shade flat, UVs in metres, and an `aFx` attribute
- * (edge wear, cavity, heat glow, vent pulse) that the finish shader uses for chipped edges, grime and hot metal.
+ * (edge wear, cavity, heat glow, lamp) that the finish shader uses for chipped edges, grime and hot metal.
  *
  * Weapon space: +Z forward, +Y up, right-hand side at -X, origin in the middle of the firing grip.
  */
@@ -262,13 +262,14 @@ function safeInset(loops, from, want) {
 
 /**
  * Turned part around the Z axis. profile is [[z, radius, cornerRadius?], ...]; walk the outside from back to front,
- * then the face, then back down the bore for a hollow part.
+ * then the face, then back down the bore for a hollow part. fade: false leaves out the strips that keep edge wear narrow,
+ * which small stacked parts do not need.
  */
 export function turn(profile, o = {}) {
   const { round = 0.0012, arc = TAU } = o, rMax = Math.max(...profile.map((p) => p[1]));
   // Facets are judged by their size on screen, so thin parts need fewer. `fine` is for parts held up to the lens.
-  const segs = o.fine ? o.segs : Math.min(o.segs ?? 28, Math.round(8 + rMax * 480));
-  const c = contour(profile, { round, segs: o.fine ? 5 : 2, closed: false, fade: segs > 16 ? FADE : 0 });
+  const segs = o.fine ? o.segs : Math.min(o.segs ?? 28, Math.round(12 + rMax * 780));
+  const c = contour(profile, { round, segs: o.fine ? 5 : 2, closed: false, fade: o.fade === false || segs <= 16 ? 0 : FADE });
   const buf = new Buf();
   // contour() normals are right-handed to travel; outside faces of a back-to-front walk need the left-hand one.
   c.forEach((p) => { p.nx = -p.nx; p.ny = -p.ny; const w = p.wear; p.wear = p.cav; p.cav = w; });
@@ -383,20 +384,21 @@ function finish(g, m) {
 const cache = new Map();
 const once = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
 
-export const rivet = (r) => once(`rv${r}`, () => turn([[0, r], [r * 0.34, r * 0.86, r * 0.5], [r * 0.6, r * 0.44, r * 0.5], [r * 0.64, 0]], { segs: 8, round: 0 }));
-export const washer = (r) => turn([[0, r], [r * 0.16, r], [r * 0.16, 0]], { segs: 12, round: 0 });
+export const rivet = (r) => once(`rv${r}`, () => turn([[0, r], [r * 0.34, r * 0.86, r * 0.5], [r * 0.62, r * 0.4], [r * 0.64, 0]], { segs: 8, round: 0 }));
+/** Sides of a round fastener: large ones sit where the camera gets close, small ones never cover many pixels. */
+const sides = (r) => (r > 0.0041 ? 24 : 12);
+export const washer = (r, n = 12) => turn([[0, r], [r * 0.16, r], [r * 0.16, 0]], { segs: n, round: 0, fine: true });
 export const hexBolt = (r) => once(`hx${r}`, () => join([
-  washer(r * 1.42),
+  washer(r * 1.42, sides(r)),
   plate(ngon(0, 0, r * 1.08, 6, 0.3), r * 0.8, { plane: 'front', bevel: r * 0.13, seat: true }).translate(0, 0, r * 0.56),
-  turn([[r * 0.9, r * 0.62], [r * 1.04, r * 0.56], [r * 1.04, 0]], { segs: 7, round: 0 }),
 ]));
 export const socketBolt = (r) => once(`sk${r}`, () => join([
-  plate(circle(0, 0, r, 10), r * 0.8, { plane: 'front', holes: [ngon(0, 0, r * 0.52, 6)], bevel: r * 0.14, seat: true }).translate(0, 0, r * 0.4),
-  turn([[r * 0.15, r * 0.56], [r * 0.16, 0]], { segs: 6, round: 0 }),
+  plate(circle(0, 0, r, sides(r)), r * 0.8, { plane: 'front', holes: [ngon(0, 0, r * 0.52, 6)], bevel: r * 0.14, seat: true }).translate(0, 0, r * 0.4),
+  turn([[r * 0.15, r * 0.56], [r * 0.16, 0]], { segs: 6, round: 0, fine: true }),
 ]));
 export const slotScrew = (r) => once(`sl${r}`, () => join([
-  plate(circle(0, 0, r, 11), r * 0.5, { plane: 'front', holes: [rect(-r * 0.78, -r * 0.13, r * 0.78, r * 0.13, 0.0001)], bevel: r * 0.1, seat: true }).translate(0, 0, r * 0.25),
-  turn([[r * 0.12, r * 0.85], [r * 0.13, 0]], { segs: 6, round: 0 }),
+  plate(circle(0, 0, r, sides(r)), r * 0.5, { plane: 'front', holes: [rect(-r * 0.78, -r * 0.13, r * 0.78, r * 0.13, 0.0001)], bevel: r * 0.1, seat: true }).translate(0, 0, r * 0.25),
+  turn([[r * 0.12, r * 0.85], [r * 0.13, 0]], { segs: 6, round: 0, fine: true }),
 ]));
 /** Hydraulic union: hex nut between two collars. */
 export const fitting = (r) => once(`ft${r}`, () => join([
@@ -454,11 +456,12 @@ export class Kit {
     return name;
   }
 
-  node(name, pos) { this.nodes[name] = pos; }
+  /** o: up (its +Y, with +Z always along the barrel), and data copied to the node's userData, such as { radius, kind }. */
+  node(name, pos, o = {}) { this.nodes[name] = { pos, ...o }; }
 
   /**
-   * o: at, rot (XYZ radians), dir (points +Z that way), scale, mirror (x), bone, glow, pulse, tone, wear, micro, look.
-   * glow and pulse are 0..1 or a function of the final position; pulse above 1 is a lamp that is always lit.
+   * o: at, rot (XYZ radians), dir (points +Z that way), scale, mirror (x), bone, glow, lamp, tone, wear, micro, look.
+   * glow is 0..1 or a function of the final position, and says how near the heart of the heat a point is. lamp is always lit.
    * wear overrides the contact map. look picks a special surface from LOOK in finish.js.
    */
   add(geo, mat, o = {}) {
@@ -484,7 +487,7 @@ export class Kit {
     for (let i = 0; i < P.count; i++) {
       F.setX(i, F.getX(i) * (o.wear ?? this.rub(P.getX(i), P.getY(i), P.getZ(i))));
       if (o.glow) F.setZ(i, val(o.glow, i));
-      if (o.pulse) F.setW(i, val(o.pulse, i));
+      if (o.lamp) F.setW(i, val(o.lamp, i));
       if (o.look && !M.getZ(i)) M.setZ(i, o.look);
       M.setW(i, tone);
     }
@@ -495,6 +498,21 @@ export class Kit {
     if (g.userData.bone < 0) throw new Error(`unknown bone ${o.bone}`);
     if (!this.buckets.has(mat)) this.buckets.set(mat, []);
     this.buckets.get(mat).push(g);
+  }
+
+  /** Brass bar the left hand hauls back to vent: `at` is the middle of the bar, `up` points out of the gun, `reach` down to its rail. */
+  ventBar(at, up, reach) {
+    this.bone('ventBar', at);
+    const [ux, uy] = up, l = Math.hypot(ux, uy), foot = (z) => [at[0] - (ux / l) * reach, at[1] - (uy / l) * reach, at[2] + z], roll = Math.atan2(-ux, uy);
+    const ends = [[-0.05, 0], [-0.05, 0.0058], [-0.044, 0.0072], [0.044, 0.0072], [0.05, 0.0058], [0.05, 0]];
+    this.add(turn(ends, { segs: 24, fine: true, round: 0.0008 }), 'brass', { at, bone: 'ventBar', tone: 0.8, wear: 0.9 });
+    for (const z of [-0.034, 0.034]) {
+      const arm = plate([[-0.006, -reach, 0.002], [0.006, -reach, 0.002], [0.0098, 0, 0.004], [0.006, 0.0092, 0.004], [-0.006, 0.0092, 0.004], [-0.0098, 0, 0.004]], 0.008, { plane: 'front', bevel: 0.0014 });
+      this.add(arm, 'blackIron', { at: [at[0], at[1], at[2] + z], rot: [0, 0, roll], bone: 'ventBar', tone: 0.6 });
+      // Dovetail rail that the foot of each arm slides along.
+      this.add(plate(rect(-0.0075, -0.0035, 0.0075, 0.0035, 0.001), 0.074, { plane: 'front', bevel: 0.0014 }), 'blackIron', { at: foot(z - 0.022), rot: [0, 0, roll], tone: 0.3 });
+    }
+    this.node('ventGrip', at, { up, data: { radius: 0.0072, kind: 'bar' } });
   }
 
   /** Bolt-type fastener: seated at `at`, pointing along `dir`. */

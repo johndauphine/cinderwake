@@ -5,7 +5,7 @@ const KEYS = {
   KeyV: 'shoulder',
 };
 const MOUSE = { 0: 'fire', 2: 'aim', 1: 'melee' };
-const PAD = { 0: 'evade', 1: 'melee', 2: 'use', 3: 'swap', 4: 'throw', 5: 'vent', 6: 'aim', 7: 'fire', 8: 'scores', 9: 'pause', 10: 'run', 11: 'shoulder', 12: 'weapon1', 13: 'skip', 14: 'weapon2', 15: 'weapon3' };
+const PAD = { 0: 'evade', 1: 'melee', 2: 'use', 3: 'swap', 4: 'throw', 5: 'vent', 6: 'aim', 7: 'fire', 8: 'scores', 9: 'pause', 10: 'run', 11: 'crouch', 12: 'shoulder', 13: 'skip', 14: 'weapon2', 15: 'weapon3' };
 const DEAD = 0.16;
 
 export async function create(ctx) {

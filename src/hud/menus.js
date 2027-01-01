@@ -20,14 +20,14 @@ const LOGO = `<svg class="logo" viewBox="0 0 736 147" role="img" aria-label="CIN
 
 const CONTROLS = [
   ['Move', 'W A S D', 'Left stick'], ['Look', 'Mouse', 'Right stick'], ['Aim', 'Right mouse', 'LT'], ['Fire', 'Left mouse', 'RT'],
-  ['Vent heat, then again for a Clean Vent', 'R', 'RB'], ['Cover, roll and vault', 'Space', 'A'], ['Run', 'Left Shift', 'Press left stick'],
+  ['Cool your gun (hold)', 'R', 'RB'], ['Cover, roll and vault', 'Space', 'A'], ['Run', 'Left Shift', 'Press left stick'],
   ['Splitter wedge', 'F|middle mouse', 'B'], ['Build, buy or repair (hold)', 'E', 'X'], ['Previous and next in a list', 'Z X|mouse wheel', 'D-pad left, right'],
-  ['Throw ember flask', 'G', 'LB'], ['Swap weapon', 'Q|1 2 3', 'Y|D-pad'], ['Swap shoulder', 'V', 'Press right stick'],
-  ['Crouch', 'C', '-'], ['Start the wave early', 'Enter', 'D-pad down'], ['Run record', 'Tab', 'View'], ['Pause', 'Esc', 'Menu'],
+  ['Throw ember flask (hold to aim)', 'G', 'LB'], ['Swap weapon', 'Q|1 2 3', 'Y|D-pad left, right'], ['Swap shoulder', 'V', 'D-pad up'],
+  ['Crouch, and stand again', 'C', 'Press right stick'], ['Start the wave early', 'Enter', 'D-pad down'], ['Run record', 'Tab', 'View'], ['Pause', 'Esc', 'Menu'],
 ];
-/** Single keys and buttons get a key cap; `|` separates alternatives and `-` means there is none. */
-const caps = (s, pad) => (s === '-' ? 'Keyboard only' : s.split('|').map((part) => part.split(' ').every((k) => k.length < 3) || /^(Space|Enter|Tab|Esc|View|Menu)$/.test(part)
-  ? part.split(' ').map((k) => `<i class="key ${pad ? 'pad' : ''}">${k}</i>`).join('') : part).join('<span> or </span>'));
+/** Single keys and buttons get a key cap; `|` separates alternatives. */
+const caps = (s, pad) => s.split('|').map((part) => part.split(' ').every((k) => k.length < 3) || /^(Space|Enter|Tab|Esc|View|Menu)$/.test(part)
+  ? part.split(' ').map((k) => `<i class="key ${pad ? 'pad' : ''}">${k}</i>`).join('') : part).join('<span> or </span>');
 const time = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 export function createMenus(ctx, root, settings, hooks) {
@@ -145,11 +145,14 @@ export function createMenus(ctx, root, settings, hooks) {
   const quit = button(pp, 'Leave for the title', () => confirm(quit, 'Leave for the title', () => hooks.title()));
   /** Two presses for anything that throws a run away. */
   function confirm(b, label, act) {
-    if (b._sure) { b._sure = false; setText(b, label); act(); return; }
+    const sure = b._sure;
+    disarm();
+    if (sure) { act(); return; }
     b._sure = true;
-    setText(b, 'Lose this run? Press again');
+    setText(b, `${label}? Press again`);
   }
-  pause.opened = () => { again._sure = quit._sure = false; setText(again, 'Restart run'); setText(quit, 'Leave for the title'); };
+  function disarm() { again._sure = quit._sure = false; setText(again, 'Restart run'); setText(quit, 'Leave for the title'); }
+  pause.opened = disarm;
   pause.back = () => hooks.resume(); pause.leave = 'Resume';
 
   // ---------------------------------------------------------------- settings
@@ -161,7 +164,11 @@ export function createMenus(ctx, root, settings, hooks) {
     el('div', '', b, `${r.label}${r.note ? `<small>${r.note}</small>` : ''}`);
     const mid = el('div', '', b), val = el('div', 'val', b), get = () => settings.values[r.key];
     let draw, act, turn;
-    if (r.from !== undefined) {
+    if (r.run) {
+      const t = el('b', 'run', mid);
+      draw = () => setText(t, r.button);
+      act = () => { hooks[r.run](); setText(t, r.done); };
+    } else if (r.from !== undefined) {
       const s = el('div', 'sl', mid), i = el('i', '', s);
       const put = (v) => settings.set(r.key, +Math.min(r.to, Math.max(r.from, Math.round(v / r.step) * r.step)).toFixed(3));
       draw = () => { i.style.transform = `translateX(${((get() - r.from) / (r.to - r.from)) * 100}%)`; setText(val, r.show(get())); };
@@ -267,7 +274,7 @@ export function createMenus(ctx, root, settings, hooks) {
     setText(oh, s.goal ? 'The foundry outlasted you' : 'The foundry is lost');
     setText(big, `${s.record ? 'A new best. ' : ''}You held ${s.cleared} ${s.cleared === 1 ? 'wave' : 'waves'} and went down on wave ${s.wave}.${!s.record && best.wave ? ` Your best is ${best.wave}.` : ''}`);
     const line = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-    cols.innerHTML = `<dl>${line('Kilnborn broken', t.kills)}${line('Executions', t.executions)}${line('Clean Vents', t.cleanVents)}${
+    cols.innerHTML = `<dl>${line('Kilnborn broken', t.kills)}${line('Executions', t.executions)}${line('Hot kills', t.hotKills)}${
       s.accuracy === null ? '' : line('Shots on target', `${Math.round(s.accuracy * 100)}%`)}${line('Alloy earned', t.earned)}${line('Works raised', t.built)}${
       line('Times down', t.downs)}${line('Time held', time(t.time))}</dl><div class="took">${
       s.perks.length ? s.perks.map((p) => `<div>${stamp(p.glyph)}<span>${escapeHtml(p.name)}</span></div>`).join('') : '<div>No perks taken</div>'}</div>`;

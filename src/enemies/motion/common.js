@@ -35,6 +35,16 @@ export function spring(e, i, target, hz, ratio, dt) {
   }
   return s[k];
 }
+/** Shares of the Shard's leap: coiled until `go`, then in the air for `air`. */
+export const LEAP = { go: 0.4, air: 0.26 };
+
+const shock = { x: 0, z: 0, pitch: 0, roll: 0 };
+/** What the last hit adds to the pose for 0.15 s: a unit shove away from the shot, in the world (x, z) and as a tilt. */
+export function jolted(e) {
+  const h = e.knock, k = h.t < 0.025 ? h.t / 0.025 : Math.max(0, 1 - (h.t - 0.025) / 0.125), w = ease(k) * h.k, c = Math.cos(e.yaw), s = Math.sin(e.yaw);
+  shock.x = (h.x * c + h.z * s) * w; shock.z = (h.z * c - h.x * s) * w; shock.pitch = h.z * w; shock.roll = -h.x * w;
+  return shock;
+}
 export const kick = (e, i, v) => { e.springs[i * 2 + 1] += v; };
 export const settle = (e, i, v) => { e.springs[i * 2] = v; e.springs[i * 2 + 1] = 0; };
 

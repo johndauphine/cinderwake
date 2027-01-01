@@ -35,9 +35,18 @@ shards and expose glowing cores. They arrive by sluice gate, by drop from the ga
 - **Lantern**: floating kiln-drone that shields allies with a heat veil. 180 hp.
 - **Crucible Saint** (boss, every 5th wave): 5 m, six-limbed, pours molten slag; three core plates to break. 6000 hp.
 
-**Weapons (heat, not magazines).** Guns build heat. **Vent** (R) dumps it: while venting, a flare pulses at the
-muzzle vents; a second R press at the bright pulse gives a *Clean Vent* (instant finish, +15% damage for 6 s);
-a miss scalds and slows the vent. Shown on the weapon itself and by a round HUD dial, never a sliding bar.
+**Weapons (heat, not magazines).** Guns build heat, and the player chooses how much to keep (approved by the user;
+it replaces the timed "Clean Vent", so never bring back a second press, a window or a miss).
+- **Vent: hold R.** The louvres open and heat falls for as long as R is held; the gun cannot fire meanwhile. Let go
+  at any point and it shuts and fires again within 0.12 s. Red line to cold takes about 1.6 s, set per gun.
+- **Banked heat.** Heat left in the gun adds damage: none at or below 40% heat, rising evenly to +25% at 95%. It fades
+  as the gun cools. The price is fewer shots before the gun overheats. Total damage over a wave stays as it was.
+- **Overheated** at 100%: the gun locks and must go all the way to cold, by venting, or by waiting about three times
+  as long. Letting go early keeps it locked. Venting an overheated gun is slower than venting at the red line
+  (Tidebreaker 2.3 s, Hullgate 3.2 s, Deepline 3.4 s), so overheating on purpose never pays best.
+- **Steam** from an open vent staggers and pushes back Kilnborn within about 2 m in front, at most once per second
+  each; never the Saint.
+- Shown on the weapon itself and by a round HUD dial with a fixed "Banked" band, never a sliding bar.
 - **Tidebreaker**: rivet carbine, default, 600 rpm, with a hydraulic *splitter wedge* for melee executions.
 - **Hullgate**: twin-bore scatter gun, brutal inside 8 m.
 - **Deepline**: single-shot harpoon rail, pins light enemies to walls.
@@ -99,8 +108,13 @@ Shared shapes:
 - spawn `{ kind:'sluice'|'gantry'|'kiln', pos, dir }`; fortSpot `{ pos, yaw }`.
 - hit `{ point, normal, dir, damage, part, weapon, source }`; masks: 1 world, 2 enemies, 4 player, 8 debris.
 
-Events: `shot`, `hit`, `kill`, `player:damage`, `player:down`, `vent:start`, `vent:clean`, `vent:miss`, `cover:enter`,
-`cover:exit`, `melee`, `explosion`, `wave:start`, `wave:clear`, `phase`, `alloy`, `fort:built`, `game:over`.
+Events: `shot`, `hit`, `kill`, `player:damage`, `player:down`, `vent:start`, `vent:end`, `vent:cold`, `overheat`,
+`cover:enter`, `cover:exit`, `melee`, `explosion`, `wave:start`, `wave:clear`, `phase`, `alloy`, `fort:built`, `game:over`.
+
+Vent contract (weapons emits; all carry `{ weapon, pos, dir, heat }`): `vent:start` when R opens the louvres; `vent:end`
+when they shut, with `from` and `heat` left; `vent:cold` once when a vent reaches zero, with `from`. `overheat` when the
+gun locks. `shot`, `hit` and `kill` by the player's guns carry `banked` 0..1. `weapons.hud` has `vent: { from } | null`,
+`banked` 0..1 and `locked`. `vent:clean` and `vent:miss` no longer exist.
 
 ## 5. Test hooks
 `lab.html?sys=<name>` loads the core plus one system's `lab.js` turntable. `index.html?shot=<name>` stages fixed

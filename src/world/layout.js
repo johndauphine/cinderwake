@@ -9,6 +9,8 @@ import * as THREE from 'three';
 
 export const HALF_X = 32, HALF_Z = 24, DECK = 2.4, BED = -1.2, WATER = -0.78, WALL_H = 10;
 export const BREACH = { x0: -13, x1: 15 };
+/** Stretch of the breach that is gone down to the footings: open to the sea, closed to bodies. */
+export const GAP = { x0: -3, x1: 7 };
 
 /** Raised terrace and its three ways up. `rise` runs from the low end (h0) to the high end (h1) along `axis`. */
 export const TERRACE = { x0: -32, x1: -24, z0: -3, z1: 17 };
@@ -20,6 +22,17 @@ export const RAMPS = [
   { id: 'chanNE', kind: 'stone', x0: 24.4, x1: 28, z0: -21, z1: -17.5, axis: 'x', h0: BED, h1: 0 },
   { id: 'chanSE', kind: 'stone', x0: 24.4, x1: 28, z0: 5, z1: 8, axis: 'x', h0: BED, h1: 0 },
   { id: 'chanS', kind: 'stone', x0: 20, x1: 28, z0: 12.4, z1: 16, axis: 'z', h0: BED, h1: 0 },
+  { id: 'castN', kind: 'stone', x0: -14, x1: -11, z0: 4.9, z1: 8.4, axis: 'z', h0: 0, h1: 1 },
+  { id: 'castE', kind: 'stone', x0: -6, x1: -2.5, z0: 10.4, z1: 13.4, axis: 'x', h0: 1, h1: 0 },
+  { id: 'castS', kind: 'stone', x0: -13.6, x1: -10.6, z0: 15.6, z1: 19.1, axis: 'z', h0: 1, h1: 0 },
+  { id: 'scaleW', kind: 'stone', x0: 1.9, x1: 5.4, z0: -18.6, z1: -15.6, axis: 'x', h0: 0, h1: 1 },
+  { id: 'scaleS', kind: 'stone', x0: 9.2, x1: 12.2, z0: -13.6, z1: -10.1, axis: 'z', h0: 1, h1: 0 },
+];
+/** Half-levels in the hall: chest-high from the floor, so their edges are cover too. */
+export const STAGE_H = 1;
+export const STAGES = [
+  { id: 'casting', x0: -14.4, x1: -6, z0: 8.4, z1: 15.6 },
+  { id: 'scales', x0: 5.4, x1: 13, z0: -20.4, z1: -13.6 },
 ];
 export const CHANNEL = { x0: 20, x1: 28, z0: -24, z1: 16 };
 export const BRIDGE = { z0: -1, z1: 3 };
@@ -65,14 +78,18 @@ export const PROP = {
 
 const P = (type, x, z, yaw = 0, o = {}) => ({ type, x, z, yaw, ...PROP[type], ...o });
 export const PROPS = [
-  // Casting hall, defended south half.
-  P('ruin', -4.8, 12, 0.16), P('cart', 3.9, 13.1, -0.22), P('ingots', 11.4, 11.4, 0.5), P('reel', -9.6, 9.2, -0.35),
-  P('blower', -11.4, 15.2, 0.12), P('conveyor', 9.6, 17.6, 1.32), P('tank', -5.6, 19.8, 0.05), P('wreck', -9.9, 2.2, 1.44),
-  P('pier', 10.4, 5.4, -0.3), P('rubble', -0.6, 7.4, 0.1),
-  // Casting hall, seaward half.
-  P('conveyor', -7.7, -5.6, 0.28), P('reel', 6.6, -6, -0.6), P('ruin', -1.8, -10.4, 0.12, { tall: 3, d: 1 }), P('wreck', 5, -13, -0.12, { l: 4 }),
-  P('cart', -8.8, -12.6, 0.42), P('stack', 11.4, -12.2, 0.32), P('rubble', -0.2, -18, 0.06, { l: 3.6 }),
-  P('mould', -9.8, -18.6, 1.18), P('launder', 9.6, -18.4, 0.85), P('launder', 9.8, -1, 1.35),
+  // Casting stage: the raised position west of the doors.
+  P('conveyor', -8.5, 9.1, 0, { y: STAGE_H, l: 4.4 }), P('mould', -13.4, 12, 1.57, { y: STAGE_H }), P('ruin', -8, 14.9, 0.03, { y: STAGE_H, l: 3.4 }),
+  P('tank', -6.2, 20.4, 0.05),
+  // Press court: the defended yard in front of the doors.
+  P('cart', 4.4, 13.4, -0.22), P('ingots', 10.2, 10.6, 0.3), P('mould', 13, 13.2, 1.35), P('conveyor', 9.6, 17.6, 1.32), P('rubble', -0.9, 13.6, 0.2),
+  // Crucible ring: tight cover round the landmark.
+  P('rubble', -4.6, 5.4, 0.7), P('pier', 9.4, 4.2, -0.3), P('launder', 8.4, -1.4, 1.35), P('reel', 5.6, -5.4, -0.6), P('wreck', -7.4, -5, 0.5),
+  P('blower', -12.2, -1.6, 1.4),
+  // Scale floor: the raised position over the breach.
+  P('stack', 11.4, -18.9, 0.04, { y: STAGE_H }), P('launder', 7.4, -14.4, 0, { y: STAGE_H, l: 3.2 }), P('ingots', 7, -19.3, 0.05, { y: STAGE_H }),
+  // Breach line: what the wall left behind.
+  P('ruin', -3.6, -12.8, 0.2, { tall: 3, d: 1 }), P('rubble', -0.4, -10.6, -0.3), P('wreck', -8.5, -14.8, -0.7, { l: 4 }), P('cart', -11, -12, 0.5), P('mould', -9.4, -19.4, 1.18),
   // West lane, below the terrace.
   P('cart', -20.6, -1.6, 0.12), P('tank', -20.4, -14.4, 0.14), P('reel', -26.2, -15.6, -0.3), P('ruin', -20.2, 13, 1.5, { tall: 2.8 }),
   P('wall', -20.9, -7.4, -0.5, { l: 2.9 }), P('rubble', -18.4, 20, 0.2), P('ingots', -22.6, 17.8, 0.3), P('launder', -26.8, -20.6, 0.08),
@@ -137,6 +154,7 @@ export function rampHeight(r, x, z) {
 export function heightAt(x, z) {
   for (let i = 0; i < RAMPS.length; i++) if (inside(RAMPS[i], x, z)) return rampHeight(RAMPS[i], x, z);
   if (inside(TERRACE, x, z)) return DECK;
+  for (let i = 0; i < STAGES.length; i++) if (inside(STAGES[i], x, z)) return STAGE_H;
   // The channel runs on into the sluice recess behind the north wall.
   if (x >= CHANNEL.x0 && x <= CHANNEL.x1 && z <= CHANNEL.z1 && !(z >= BRIDGE.z0 && z <= BRIDGE.z1)) return BED;
   return 0;
@@ -177,6 +195,7 @@ export function buildColliders() {
   box(C.x0, C.x1, -2.4, 0, BRIDGE.z0, BRIDGE.z1, 'stone', G);
   box(C.x0, C.x1, -2.8, BED, -Z - 4, C.z1, 'stone', G);
   box(-X - 1, TERRACE.x1, 0, DECK, TERRACE.z0, TERRACE.z1, 'metal', G);
+  for (const s of STAGES) box(s.x0, s.x1, 0, STAGE_H, s.z0, s.z1, 'stone', G);
   for (const r of RAMPS) {
     // Physics' wedge: full height at local +Z, zero at local -Z.
     const lx = r.x1 - r.x0, lz = r.z1 - r.z0, up = r.h1 > r.h0 ? 1 : -1, y0 = Math.min(r.h0, r.h1), h = Math.abs(r.h1 - r.h0);
@@ -207,14 +226,18 @@ export function buildColliders() {
         seg(h.a - 0.5, h.a, y, y + gh, T, depth + 0.5); seg(h.b, h.b + 0.5, y, y + gh, T, depth + 0.5);
         seg(h.a, h.b, y, y + gh, depth, depth + 0.5, 'metal');
       } else {
-        seg(h.a, h.b, -2.4, 1.25);
+        seg(h.a, GAP.x0, -2.4, 1.25); seg(GAP.x1, h.b, -2.4, 1.25); seg(GAP.x0, GAP.x1, -2.4, 0);
         seg(h.a, h.b, 1.25, 14, 0, T, 'stone', { invisible: true, bullets: false });
+        seg(GAP.x0, GAP.x1, 0, 1.25, 0, T, 'stone', { invisible: true, bullets: false });
       }
       at = h.b;
     }
     seg(at, w.to + T, -2.4, 14);
     for (const [pos, hw, proj] of BUTTRESS[key]) seg(pos - hw, pos + hw, -1.3, 7.5, -proj, 0);
   }
+
+  // Jambs of the foundry doors stand proud of the south wall.
+  for (const s of [-1, 1]) box(s * 4.15 - 0.17, s * 4.15 + 0.17, 0, 6.8, Z - 0.34, Z, 'metal');
 
   const yawBox = (p, l, h, d, surface, extra) => list.push({
     type: 'box', center: v(p.x, (p.y || 0) + h / 2, p.z), half: v(l / 2, h / 2, d / 2), yaw: p.yaw || 0, surface, ...extra,
@@ -291,6 +314,17 @@ export function buildCovers(colliders, nav) {
     if (D > 0.45) {
       add(at(L, D), at(L, -D), X);
       add(at(-L, -D), at(-L, D), [-X[0], -X[1]]);
+    }
+  }
+  // Stage edges are chest high from the floor; `face` drops the stretches where a ramp meets them.
+  for (const s of STAGES) {
+    for (let x = s.x0; x < s.x1 - 1; x += 2.8) {
+      const e = Math.min(x + 2.6, s.x1);
+      face(x, s.z1, e, s.z1, 0, 1, 0, 'low'); face(e, s.z0, x, s.z0, 0, -1, 0, 'low');
+    }
+    for (let z = s.z0; z < s.z1 - 1; z += 2.6) {
+      const e = Math.min(z + 2.4, s.z1);
+      face(s.x1, e, s.x1, z, 1, 0, 0, 'low'); face(s.x0, z, s.x0, e, -1, 0, 0, 'low');
     }
   }
   // From the channel bed the quay edges are chest high.

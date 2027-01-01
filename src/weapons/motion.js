@@ -1,54 +1,68 @@
-/** Moves the parts of a gun: louvres, hammers, drum, needle, wedge, bolt and harpoon. No game rules here. */
+/** Moves the parts of a gun: louvres, pull-bar, hammers, slide, drum, needle, wedge, bolt and harpoon. No game rules here. */
 import * as THREE from 'three';
-import { openAt } from './heat.js';
+import { bankOf } from './heat.js';
 
 const SWING = { tidebreaker: 1.15, hullgate: 1.25, deepline: 0.95 };
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
-/** Opens the vent louvres. t is 0..1 through a vent, or pass `open` to set the opening directly. */
-export function poseVent(gun, t, open = null) {
-  const { parts, weapon } = gun.userData, swing = SWING[weapon];
+/** Opens the vent louvres, 0..1. */
+export function poseVent(gun, open) {
+  const { parts, weapon, ventGrip } = gun.userData, swing = SWING[weapon];
   if (!swing) return;
   // Hatches on the Hullgate hinge at the outside and lift; the others hang from the top and swing out.
   const sign = weapon === 'hullgate' ? -1 : 1;
-  for (let i = 0; i < 4; i++) {
-    const l = parts[`louvreL${i}`], r = parts[`louvreR${i}`];
-    if (!l) break;
-    const o = open ?? openAt(clamp01(t * 1.06 - i * 0.02));
-    l.rotation.z = sign * swing * o;
-    r.rotation.z = -sign * swing * o;
+  for (let i = 0; i < 4 && parts[`louvreL${i}`]; i++) {
+    parts[`louvreL${i}`].rotation.z = sign * swing * open;
+    parts[`louvreR${i}`].rotation.z = -sign * swing * open;
   }
+  // The pull-bar is hauled back to throw the louvres open, and takes the hand's node with it.
+  parts.ventBar.position.z = parts.ventBar.userData.rest.z - 0.045 * open;
+  ventGrip.position.z = ventGrip.userData.rest.z - 0.045 * open;
 }
 
 /** Shows a heat level on the gun itself: the glow and, on the Tidebreaker, the quadrant pointer. */
-export function poseHeat(gun, heat, jitter = 0) {
+export function poseHeat(gun, heat, jitter = 0, soak = heat) {
   const { parts, heat: u } = gun.userData;
-  u.x = heat;
+  u.x = heat; u.y = bankOf(heat); gun.userData.soak.value = soak;
   if (parts.needle) parts.needle.rotation.z = THREE.MathUtils.lerp(-1.02, 1.02, clamp01(heat)) + jitter;
 }
 
 /** Slides the splitter wedge out on its ram, 0..1. */
 export function poseWedge(gun, k) {
   const w = gun.userData.parts.wedge;
-  if (w) w.position.z = w.userData.rest.z + 0.15 * k;
+  if (w) w.position.z = w.userData.rest.z + 0.17 * k;
 }
 
+/** Rate at which a shot throws the gun back, per second: near its peak within two frames. */
+const SNAP = 90;
+
 export function createMotion() {
+  const goal = { back: 0, rise: 0, roll: 0 }, kick = { back: 0, rise: 0, roll: 0 };
   const st = { shot: 9, drum: 0, drumTo: 0, needle: 0, strike: 9, bores: [9, 9], spool: 0, wheel: 0, open: 0 };
   return {
+    /** Live jump of the gun: metres back along its barrel, radians of muzzle rise and of roll (+ tips its top to the left). */
+    kick,
+    jump(k, bore) {
+      // Lost while the snap is still arriving, so a spec's numbers are the peaks actually reached.
+      const reach = (k.settle / SNAP) ** (k.settle / (SNAP - k.settle));
+      goal.back += k.back / reach; goal.rise += k.rise / reach; goal.roll += (k.roll / reach) * (bore ? -1 : 1);
+    },
+    settle(dt, rate) {
+      const a = 1 - Math.exp(-SNAP * dt), b = Math.exp(-rate * dt);
+      for (const n in kick) { kick[n] += (goal[n] - kick[n]) * a; goal[n] *= b; }
+    },
     fired(bore = 0) { st.shot = 0; st.drumTo += (Math.PI * 2) / 20; st.bores[bore] = 0; },
     strike() { st.strike = 0; },
-    reset() { st.shot = st.strike = 9; st.bores.fill(9); },
-    /** heat 0..1, ventT 0..1 or 0 when idle, trigger 0..1. */
-    update(gun, dt, heat, ventT, trigger, interval) {
+    reset() { st.shot = st.strike = 9; st.bores.fill(9); for (const n in kick) kick[n] = goal[n] = 0; },
+    /** heat 0..1, venting true while the louvres are held open, trigger 0..1. */
+    update(gun, dt, heat, venting, trigger, interval) {
       const { parts, weapon } = gun.userData;
       st.shot += dt; st.strike += dt; st.bores[0] += dt; st.bores[1] += dt;
-      // A clean vent ends the count early, so the louvres follow a spring rather than the clock.
-      const want = openAt(ventT);
-      st.open += (want - st.open) * Math.min(1, dt * (want > st.open ? 60 : 26));
+      st.open += ((venting ? 1 : 0) - st.open) * Math.min(1, dt * 50);
       if (st.open < 0.002) st.open = 0;
-      poseVent(gun, ventT, st.open);
+      // They tremble in the blast, less and less as the pressure goes.
+      poseVent(gun, st.open * (1 + 0.06 * heat * Math.sin(st.shot * 83)));
 
       if (parts.trigger) parts.trigger.rotation.x = 0.32 * trigger;
       if (weapon === 'tidebreaker') {
@@ -67,6 +81,9 @@ export function createMotion() {
           const h = st.bores[i];
           parts[n].rotation.x = h < 0.018 ? 0.75 * (h / 0.018) : 0.75 - 0.95 * smooth(0.22, 0.5, h);
         });
+        // Back in two frames, held a moment, then home on its spring.
+        const b = Math.min(st.bores[0], st.bores[1]);
+        parts.slide.position.z = parts.slide.userData.rest.z - 0.036 * (b < 0.024 ? b / 0.024 : 1 - smooth(0.05, 0.24, b));
         const turn = smooth(0.18, 0.6, st.shot) * (Math.PI * 2) / 5;
         parts.wheel.rotation.x = -turn - st.open * 1.8;
       } else if (weapon === 'deepline') {

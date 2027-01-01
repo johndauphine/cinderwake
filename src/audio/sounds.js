@@ -100,30 +100,46 @@ function ventOpen(k) {
   k.burst({ t: 0.07, bp: 900, bpTo: 4200, sweep: 0.09, q: 0.8, a: 0.03, d: 0.35, gain: 0.9 });
 }
 
+/** An open vent. Loops for as long as it is held; gunheat.js lets the pressure fall with the heat. */
 function ventSteam(k) {
+  const v = k.vary, on = { a: 0.01, h: 5.2, d: 0.1 };
+  k.burst({ ...on, hp: 2200, lp: 9500, gain: 0.55, am: { f: 17, depth: 0.25 } });
+  k.burst({ ...on, bp: v(3300), q: 5, gain: 0.7, am: { f: 5.3, depth: 0.3 } });
+  k.burst({ ...on, noise: 'pink', bp: v(620), q: 1.1, gain: 0.5 });
+  k.pings({ span: 4.9, n: 26, d: 0.03, fLo: 1700, fHi: 4600, mat: 'bar', skew: 1, fade: 0, gain: 0.07 });
+}
+
+function ventClose(k) {
   const v = k.vary;
-  k.burst({ hp: 2200, lp: 11000, lpTo: 5000, sweep: 1.5, a: 0.05, h: 0.45, d: 1.35, gain: 0.55, am: { f: v(23), fTo: 9, depth: 0.25 } });
-  k.burst({ bp: v(3700), bpTo: 2300, sweep: 1.4, q: 5, a: 0.06, h: 0.3, d: 1.1, gain: 0.7 });
-  k.burst({ noise: 'pink', bp: v(620), q: 1.1, a: 0.04, h: 0.35, d: 0.9, gain: 0.5 });
-  k.pings({ t: 0.3, span: 1.2, n: 9, d: 0.03, fLo: 1700, fHi: 4600, mat: 'bar', skew: 0.9, fade: 0.4, gain: 0.07 });
+  k.burst({ bp: 3400, bpTo: 1200, sweep: 0.05, q: 0.9, a: 0.001, d: 0.06, gain: 0.3 });
+  k.modes({ t: 0.02, mat: 'plate', f: v(470), d: 0.11, bright: 0.68, gain: 0.6 });
+  k.tone({ t: 0.02, f: 140, fTo: 60, a: 0.001, d: 0.1, gain: 0.7 });
+  k.modes({ t: 0.06, mat: 'bar', f: v(1180), d: 0.06, gain: 0.35 });
 }
 
-function ventClean(k, i) {
-  // A struck brass bowl over a deep hydraulic seat, so the reward has mass as well as shine.
-  const f = [392, 392, 440][i];
-  k.tone({ f: 128, fTo: 47, glide: 0.07, a: 0.001, d: 0.3, gain: 0.7, drive: 1.8 });
-  k.burst({ noise: 'pink', lp: 1500, lpTo: 260, sweep: 0.08, d: 0.09, gain: 0.8 });
-  k.modes({ t: 0.004, mat: 'bowl', f, d: 1.5, bright: 0.72, jitter: 0.004, gain: 0.55 });
-  k.modes({ t: 0.055, mat: 'bowl', f: f * 1.5, d: 1.2, bright: 0.6, jitter: 0.004, gain: 0.36 });
-  k.burst({ t: 0.01, hp: 4200, a: 0.004, d: 0.24, gain: 0.16 });
+/** The gun reaches cold: pressure gone, a soft seat, a low brass note and a few ticks of shrinking metal. */
+function ventCold(k, i) {
+  const f = [294, 294, 330][i];
+  k.tone({ f: 104, fTo: 44, glide: 0.07, a: 0.002, d: 0.24, gain: 0.7 });
+  k.burst({ noise: 'pink', lp: 1400, lpTo: 260, sweep: 0.08, d: 0.08, gain: 0.6 });
+  k.modes({ t: 0.008, mat: 'bowl', f, d: 0.85, bright: 0.55, jitter: 0.004, gain: 0.34 });
+  k.pings({ t: 0.14, span: 0.5, n: 6, d: 0.025, fLo: 1600, fHi: 4000, mat: 'bar', skew: 1.1, gain: 0.13 });
+  k.burst({ t: 0.02, hp: 4200, a: 0.03, d: 0.28, gain: 0.07 });
 }
 
-function ventScald(k) {
-  const v = k.vary, m = k.bus({ drive: 2.6 });
-  k.burst({ bp: v(2600), bpTo: 900, sweep: 0.5, q: 0.9, a: 0.002, d: 0.7, gain: 1.3, am: { f: v(31), fTo: 13, depth: 0.95, type: 'square' }, lp: 9000, to: m });
-  k.tone({ f: v(230), fTo: 88, glide: 0.4, type: 'sawtooth', lp: 1100, a: 0.004, d: 0.5, gain: 0.45, fm: { r: 1.06, i: 0.5, d: 1 }, to: m });
-  k.modes({ mat: 'plate', f: v(333), d: 0.28, bright: 0.85, jitter: 0.06, gain: 0.45 });
-  k.pings({ t: 0.05, span: 0.5, n: 16, d: 0.03, fLo: 800, fHi: 3000, mat: 'plate', skew: 1.2, gain: 0.3 });
+/** Overheated: two latches falling a third apart, a heavy stop, and heat spitting behind the shut louvres. */
+function overheat(k) {
+  const v = k.vary, t = 0.1;
+  k.modes({ mat: 'plate', f: v(330), d: 0.12, bright: 0.72, gain: 0.5 });
+  k.modes({ t, mat: 'plate', f: v(262), d: 0.3, bright: 0.76, jitter: 0.03, gain: 0.7 });
+  k.tone({ t, f: 124, fTo: 42, glide: 0.09, a: 0.0015, d: 0.24, gain: 0.9 });
+  k.burst({ t, bp: v(2600), bpTo: 900, sweep: 0.45, q: 0.9, a: 0.004, d: 0.55, gain: 0.7, am: { f: v(31), fTo: 13, depth: 0.95, type: 'square' }, lp: 9000 });
+}
+
+/** Banked heat: fine spitting under the idle gun. */
+function heatSizzle(k) {
+  k.burst({ hp: 3600, lp: 9000, a: 0.01, h: 5.2, d: 0.1, gain: 0.3, am: { f: 11, depth: 0.5 } });
+  k.pings({ span: 4.9, n: 70, d: 0.012, fLo: 1900, fHi: 6500, mat: 'bar', skew: 1, fade: 0, gain: 0.5 });
 }
 
 function weaponSwap(k) {
@@ -603,9 +619,11 @@ export const SOUNDS = {
   bellows_gout: { ...W, n: 2, dur: 1.9, level: -15, pri: 7, max: 3, make: gout },
   dry_click: { ...W, n: 3, dur: 0.35, level: -23, pri: 9, make: dryClick },
   vent_open: { ...W, n: 3, dur: 0.6, level: -19, make: ventOpen },
-  vent_steam: { ...W, n: 3, dur: 2.2, level: -23, pri: 6, max: 3, make: ventSteam },
-  vent_clean: { ...W, n: 3, dur: 1.7, level: -15.5, pri: 9, make: ventClean },
-  vent_scald: { ...W, n: 2, dur: 1, level: -16, pri: 9, make: ventScald },
+  vent_steam: { ...W, n: 1, dur: 5, loop: 1, level: -23, pri: 6, max: 1, wet: 0.08, make: ventSteam },
+  vent_close: { ...W, n: 3, dur: 0.35, level: -21, make: ventClose },
+  vent_cold: { ...W, n: 3, dur: 1, level: -18, pri: 9, make: ventCold },
+  overheat: { ...W, n: 2, dur: 0.9, level: -15, pri: 9, max: 1, make: overheat },
+  heat_sizzle: { ...F, n: 1, dur: 5, loop: 1, level: -37, pri: 3, max: 1, wet: 0, make: heatSizzle },
   weapon_swap: { ...W, n: 3, dur: 0.6, level: -23, make: weaponSwap },
   splitter: { ...W, n: 3, dur: 1, dense: 1.6, level: -12, pri: 9, make: splitter },
   flask_throw: { ...W, n: 3, dur: 0.5, level: -24, make: flaskThrow },
@@ -675,7 +693,7 @@ export const SOUNDS = {
 
 /** Other spellings that callers may reach for. */
 export const ALIASES = {
-  shot: 'tidebreaker', shoot: 'tidebreaker', longshore: 'deepline', longshore_far: 'deepline_far', dry: 'dry_click', overheat: 'dry_click', vent: 'vent_open',
+  shot: 'tidebreaker', shoot: 'tidebreaker', longshore: 'deepline', longshore_far: 'deepline_far', dry: 'dry_click', vent: 'vent_open',
   swap: 'weapon_swap', melee: 'splitter', throw: 'flask_throw', bounce: 'flask_bounce', explode: 'explosion',
   impact: 'impact_stone', crack: 'ceramic_crack_m', shatter: 'ceramic_shatter_m',
   step: 'step_stone', footstep: 'step_stone', cover: 'cover_slam', slam: 'saint_slam', pour: 'saint_pour', gout: 'bellows_gout',

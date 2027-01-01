@@ -6,6 +6,8 @@
  *   in cover, stick away or along             roll that way
  *   free, cover within reach ahead            slam into it
  *   otherwise                                 roll along the stick, or forward
+ *
+ * Crouch toggles a low stance while free. Running, evading, vaulting or striking ends it, unless there is no headroom.
  */
 import * as THREE from 'three';
 import { ease, wrap } from './solve.js';
@@ -14,17 +16,17 @@ const V = THREE.Vector3;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 export const TUNE = {
-  walk: 3.4, aimWalk: 1.9, run: 6.2, cover: 2.1, accel: 34, brake: 26, runTurn: 2.7, gravity: 22,
+  walk: 3.4, aimWalk: 1.9, crouch: 1.9, tall: 1.9, short: 1.3, run: 6.2, cover: 2.1, accel: 34, brake: 26, runTurn: 2.7, gravity: 22,
   roll: { time: 0.8, speed: 6.6 }, vault: { time: 0.84 }, melee: { time: 0.92, hit: 0.36, reach: 1.5, damage: 190 },
   coverReach: 2.3, stand: 0.46, edge: 0.55, step: 0.62,
 };
 
 export function createMover(ctx, anim) {
   const S = ctx.systems;
-  const body = { pos: new V(), radius: 0.38, height: 1.9, stepHeight: 0.35, mass: 140, solid: true, grounded: true, stepOffset: 0 };
+  const body = { pos: new V(), radius: 0.38, height: TUNE.tall, stepHeight: 0.35, mass: 140, solid: true, grounded: true, stepOffset: 0 };
   const vel = new V(), wish = new V(), fwd = new V(), right = new V(), v = new V(), v2 = new V(), dir = new V(), start = new V(), goal = new V();
   const m = {
-    body, vel, state: 'free', t: 0, facing: 0, running: false, cover: null, aiming: false, blind: false, turning: false, low: 0, lean: 0, coverSide: 1, fall: 0, slow: 1, plant: null,
+    body, vel, state: 'free', t: 0, facing: 0, running: false, cover: null, aiming: false, blind: false, turning: false, low: 0, crouch: false, lean: 0, coverSide: 1, fall: 0, slow: 1, plant: null,
   };
   let leave = 0, struck = false, out = 0, runT = 0, buffered = 0;
   const live = () => S.physics && !S.physics.stub && S.physics.moveCapsule;
@@ -62,6 +64,20 @@ export function createMover(ctx, anim) {
     body.grounded = true;
   }
 
+  /** Room to stand at full height here. */
+  function headroom() {
+    if (!live()) return true;
+    const r = 0.3;
+    return !S.physics.overlapSphere(v2.set(body.pos.x, body.pos.y + TUNE.tall - r, body.pos.z), r, 1, found).length;
+  }
+  /** The capsule is short while she is down, and only grows back where it fits. */
+  function stature() {
+    const short = m.state === 'free' ? m.crouch : m.state === 'roll' && m.stooped;
+    if (short) { body.height = TUNE.short; return; }
+    if (body.height === TUNE.tall) return;
+    if (m.state !== 'free' || headroom()) { body.height = TUNE.tall; m.stooped = false; } else m.crouch = true;
+  }
+
   function turn(to, rate, dt) { m.facing += wrap(to - m.facing) * ease(rate, dt); }
   function toward(x, z, rate, dt) {
     const dx = x - vel.x, dz = z - vel.z, l = Math.hypot(dx, dz), k = l > 1e-5 ? Math.min(1, (rate * dt) / l) : 0;
@@ -89,7 +105,7 @@ export function createMover(ctx, anim) {
   }
 
   function enter(c) {
-    m.cover = c; m.state = 'enter'; m.t = 0; out = 0; leave = 0;
+    m.crouch = false; m.cover = c; m.state = 'enter'; m.t = 0; out = 0; leave = 0;
     start.copy(body.pos);
     stand(goal, c, c.s, 0);
     c.time = clamp(start.distanceTo(goal) / 9.5, 0.12, 0.3);
@@ -175,6 +191,7 @@ export function createMover(ctx, anim) {
   function roll(x, z) {
     dir.set(x, 0, z).normalize();
     exit(true);
+    m.stooped = body.height < TUNE.tall; m.crouch = false;
     m.state = 'roll'; m.t = 0; m.running = false;
     anim.play('roll', { dur: TUNE.roll.time, blend: 0.1, gun: 'tuck' });
     S.audio?.play?.('roll', { pos: body.pos });
@@ -197,6 +214,7 @@ export function createMover(ctx, anim) {
 
   function strike() {
     exit(true);
+    m.crouch = false;
     m.state = 'melee'; m.t = 0; struck = false; m.running = false;
     // Square up to the nearest enemy in front.
     let best = null, d = 3.2;
@@ -248,9 +266,13 @@ export function createMover(ctx, anim) {
     else if (can && buffered > 0 && evade(i)) buffered = 0;
 
     if (m.state === 'free') {
-      m.running = i.run && push > 0.4 && !i.aim && !i.fire && (m.running || i.y > -0.2);
+      if (i.crouch) m.crouch = !m.crouch;
+      const run = i.run && push > 0.4 && !i.aim && !i.fire && (m.running || i.y > -0.2);
+      if (run) m.crouch = false;
+      stature();
+      m.running = run && !m.crouch;
       runT = m.running ? runT + dt : 0;
-      m.aiming = i.aim; m.low = 0;
+      m.aiming = i.aim; m.low = m.crouch ? 1 : 0;
       if (m.running) {
         // A heavy body at speed: heading swings at a fixed rate and pace builds over half a second.
         const h = Math.atan2(vel.x, vel.z), moving = Math.hypot(vel.x, vel.z) > 1, want = Math.atan2(wish.x, wish.z);
@@ -259,7 +281,7 @@ export function createMover(ctx, anim) {
         toward(Math.sin(head) * top, Math.cos(head) * top, TUNE.accel, dt);
         turn(head, 10, dt);
       } else {
-        const top = (i.aim ? TUNE.aimWalk : TUNE.walk * (i.y < -0.3 ? 0.82 : 1)) * m.slow;
+        const top = (i.aim ? TUNE.aimWalk * (m.crouch ? 0.8 : 1) : m.crouch ? TUNE.crouch : TUNE.walk * (i.y < -0.3 ? 0.82 : 1)) * m.slow;
         toward(wish.x * top, wish.z * top, push > 0.05 ? TUNE.accel : TUNE.brake, dt);
         // Standing still, the body only follows once the aim has moved well to one side.
         const gap = wrap(i.yaw - m.facing);
@@ -301,6 +323,7 @@ export function createMover(ctx, anim) {
       if (!struck && m.t >= TUNE.melee.hit) land();
       if (k >= 0.92) { m.state = 'free'; anim.stop(0.2); }
     } else if (m.state === 'down') toward(0, 0, 20, dt);
+    if (m.state !== 'free') stature();
 
     if (dt > 0) travel(dt);
   };
@@ -309,6 +332,6 @@ export function createMover(ctx, anim) {
   m.exitCover = exit;
   m.enterCover = enter;
   m.findCover = findCover;
-  m.place = (pos, yaw) => { exit(true); body.pos.copy(pos); body.stepOffset = 0; vel.set(0, 0, 0); m.facing = yaw; m.state = 'free'; m.running = false; m.low = 0; };
+  m.place = (pos, yaw) => { exit(true); m.crouch = m.stooped = false; body.height = TUNE.tall; body.pos.copy(pos); body.stepOffset = 0; vel.set(0, 0, 0); m.facing = yaw; m.state = 'free'; m.running = false; m.low = 0; };
   return m;
 }

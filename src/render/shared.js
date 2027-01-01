@@ -70,7 +70,8 @@ float cwSunAt(vec3 wp) {
     vec3 s = (cwSunMat[c] * vec4(wp, 1.0)).xyz;
     float x0 = float(c) * 0.5;
     if (s.x > x0 + 0.002 && s.x < x0 + 0.498 && s.y > 0.004 && s.y < 0.996 && s.z < 1.0) {
-      return textureLod(cwSunAtlas, vec3(s.xy, s.z - 0.0004), 0.0);
+      // Zero gradients, not textureLod: ANGLE turns that into a lookup with screen derivatives, which compiles slowly.
+      return textureGrad(cwSunAtlas, vec3(s.xy, s.z - 0.0004), vec2(0.0), vec2(0.0));
     }
   }
   return 1.0;
@@ -79,14 +80,16 @@ float cwPhase(float c, float g) {
   float g2 = g * g;
   return (1.0 - g2) / (12.566 * pow(max(1.0 + g2 - 2.0 * g * c, 1e-3), 1.5));
 }
+/* The haze hangs above the fight: half as dense below 3 m, so figures and the feet of walls stay dark and clear. */
+float cwFogLow(float y) { return mix(0.5, 1.0, smoothstep(2.0, 5.0, y)); }
 /* Height fog without shadows. rgb: light added, a: light kept. rd is a unit vector from the camera. */
 vec4 cwFogAnalytic(vec3 ro, vec3 rd, float from, float to) {
   float k = max(cwFog.y, 1e-3);
   float a = exp(clamp(-(ro.y + rd.y * from - cwFog.z) * k, -6.0, 2.0));
   float len = max(to - from, 0.0), e = rd.y * k * len;
-  float od = cwFog.x * a * len * (abs(e) < 1e-3 ? 1.0 : (1.0 - exp(-clamp(e, -20.0, 20.0))) / e);
+  float od = cwFog.x * a * len * 0.5 * (cwFogLow(ro.y + rd.y * from) + cwFogLow(ro.y + rd.y * to)) * (abs(e) < 1e-3 ? 1.0 : (1.0 - exp(-clamp(e, -20.0, 20.0))) / e);
   float t = exp(-clamp(od, 0.0, 12.0));
-  vec3 s = cwFogCol + cwSunCol * (cwPhase(dot(rd, cwSunDir), 0.62) * 0.055 + 0.003);
+  vec3 s = cwFogCol + cwSunCol * (cwPhase(dot(rd, cwSunDir), 0.68) * 0.050 + 0.002);
   return vec4(s * (1.0 - t), t);
 }
 /* Fog for something at world position wp. Additive effects only lose light; they must not add haze. */
@@ -114,9 +117,24 @@ float cwAmbient(vec3 vp) {
 }
 /* Lamps have no shadow maps, so they would light the inside of every joint. Where the AO finds a narrow gap, only light
    from straight ahead gets in; open surfaces (AO above 0.8) are not touched. */
-float cwGap(vec3 vp, float nl) {
-  float ao = cwAmbient(vp);
+float cwGap(float ao, float nl) {
   return clamp(abs(nl) + 2.0 * ao * ao * ao - 1.0, 0.0, 1.0);
+}
+/* Low sun bounces little light into a corner, so it fades there too. This is what seats a sunlit wall on the ground. */
+float cwCorner(float ao) { return mix(0.35, 1.0, smoothstep(0.2, 0.75, ao)); }
+#endif
+#if defined( STANDARD )
+/* The environment is boosted to fill the shade, and its walls are brighter than the real ones. Paving and puddles would
+   mirror both as white patches beside puddles that found the real scene, so they see sky and walls as bright as they look. */
+float cwFloorEnv(vec3 N, vec3 V) {
+  vec3 R = reflect(-V, N);
+  float y = dot(R, viewMatrix[1].xyz), sea = smoothstep(0.35, 0.8, -dot(R, viewMatrix[2].xyz));
+  return mix(1.0, mix(0.3, 0.48, max(sea, smoothstep(0.12, 0.4, y))), smoothstep(0.7, 0.95, dot(N, viewMatrix[1].xyz)));
+}
+/* Overcast light skimming wet upper edges. Only surfaces clear of the ground get it: it parts cover from the wall behind. */
+vec3 cwTopRim(vec3 vp, vec3 N, vec3 V, float ao) {
+  float y = dot(vp - viewMatrix[3].xyz, viewMatrix[1].xyz), e = 1.0 - saturate(dot(N, V));
+  return vec3(0.040, 0.054, 0.062) * (smoothstep(0.35, 0.9, dot(N, viewMatrix[1].xyz)) * smoothstep(0.35, 0.9, y) * e * e * ao);
 }
 #endif
 #if defined( STANDARD ) && defined( OPAQUE )
@@ -150,7 +168,7 @@ vec4 cwReflect(vec3 P, vec3 N, vec3 V, float rough) {
       // The ray is behind something. If it never hits, this is a better guess than open sky.
       if (hidA < 0.0) { hidA = prevT; hidB = t; }
     }
-    prevT = t; dt *= 1.17; t += dt;
+    prevT = t; dt *= cwSsr > 30.0 ? 1.17 : 1.23; t += dt;
   }
   if (hit < 0.5) {
     if (hidA < 0.0) return vec4(0.0);
@@ -204,14 +222,30 @@ ${line}
   const call = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
   const src = chunk.lights_fragment_begin, at = src.indexOf(call, src.indexOf('getPointLightInfo( pointLight'));
   if (at < 0) throw new Error('render: three point light loop changed');
-  let out = `${src.slice(0, at)}if ( directLight.visible ) { directLight.color *= cwGap( geometryPosition, dot( geometryNormal, directLight.direction ) ); ${call} }${src.slice(at + call.length)}`;
+  let out = `${src.slice(0, at)}if ( directLight.visible ) { directLight.color *= cwGap( cwAo, dot( geometryNormal, directLight.direction ) ); ${call} }${src.slice(at + call.length)}`;
   const sun = out.indexOf(call, out.indexOf('getDirectionalLightInfo( directionalLight'));
-  out = `${out.slice(0, sun)}if ( directLight.color.r > 0.0 ) { ${call} }${out.slice(sun + call.length)}`;
+  out = `${out.slice(0, sun)}if ( directLight.color.r > 0.0 ) { directLight.color *= cwCorner( cwAo ); ${call} }${out.slice(sun + call.length)}`;
   chunk.lights_fragment_begin = out;
 }
 
+// three writes out one copy of the shading code per lamp. Ours cast no shadows, so a real loop gives the same light and
+// compiles in less than half the time.
+{
+  const src = chunk.lights_fragment_begin, from = src.indexOf('#if ( NUM_POINT_LIGHTS > 0 )'), to = src.indexOf('#if ( NUM_SPOT_LIGHTS > 0 )');
+  const loop = src.slice(from, to).replace(/#pragma unroll_loop_(start|end)/g, '').replace(/#if defined\( USE_SHADOWMAP \) && \( UNROLLED_LOOP_INDEX[^]*?#endif/, '');
+  if (from < 0 || to < 0 || loop.includes('UNROLLED_LOOP_INDEX')) throw new Error('render: three point light loop changed');
+  chunk.lights_fragment_begin = src.slice(0, from) + loop + src.slice(to);
+}
+
+// Read once here; every light below and the ambient term further down use it.
+patch('lights_fragment_begin', 'vec3 geometryPosition = - vViewPosition;', `vec3 geometryPosition = - vViewPosition;
+float cwAo = cwAmbient( geometryPosition );`);
+
 // Reflections replace the environment only where the march found something.
 patch('lights_fragment_maps', 'radiance += iblRadiance;', `
+  #if defined( STANDARD )
+    iblRadiance *= cwFloorEnv( geometryNormal, geometryViewDir );
+  #endif
   #if defined( STANDARD ) && defined( OPAQUE ) && defined( ENVMAP_TYPE_PMREM )
     #ifndef USE_CLEARCOAT
       vec4 cwHit = cwReflect( geometryPosition, geometryNormal, geometryViewDir, material.roughness );
@@ -235,7 +269,6 @@ float ambientOcclusion = 1.0;
   ambientOcclusion = ( texture2D( aoMap, vAoMapUv ).r - 1.0 ) * aoMapIntensity + 1.0;
 #endif
 #if defined( STANDARD ) || defined( LAMBERT ) || defined( PHONG ) || defined( TOON )
-  float cwAo = cwAmbient( geometryPosition );
   ambientOcclusion = min( ambientOcclusion, cwAo ) * mix( 1.0, max( ambientOcclusion, cwAo ), 0.4 );
 #endif
 #if defined( STANDARD )
@@ -243,6 +276,7 @@ float ambientOcclusion = 1.0;
   float dotNV = saturate( dot( geometryNormal, geometryViewDir ) );
   float specularOcclusion = computeSpecularOcclusion( dotNV, ambientOcclusion, material.roughness );
   reflectedLight.indirectSpecular *= computeMultiBounceOcclusion( specularOcclusion, material.specularColorBlended );
+  reflectedLight.indirectSpecular += cwTopRim( geometryPosition, geometryNormal, geometryViewDir, ambientOcclusion );
   #if defined( USE_CLEARCOAT )
     clearcoatSpecularIndirect *= computeSpecularOcclusion( saturate( dot( geometryClearcoatNormal, geometryViewDir ) ), ambientOcclusion, material.clearcoatRoughness );
   #endif

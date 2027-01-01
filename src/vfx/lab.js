@@ -4,11 +4,11 @@
  *
  *   muzzle  muzzleside  hullgate  deepline  potter  tracer
  *   stone  metal  ceramic  water  wood  core  decals
- *   explosion  explosionwide  trails  debris  flare  shatter  coreburst  slag  melee  ventclean
+ *   explosion  explosionwide  trails  debris  flare  shatter  coreburst  slag  melee  vent  ventlow  ventcold  shimmer
  *   gout  goutside  steam  fire  drip  veil  footstep  sluice  gantry  kiln
- *   waterfall  furnace   the standing gate effects
+ *   waterfall  furnace  breaker   the standing arena effects
  *   rain  ambient  heavy     (stress; `heavy` keeps a full fight going)
- *   atlas   the sprite sheets themselves (&page=0..7)
+ *   atlas   the sprite sheets themselves (&page=0..9)
  *
  * From the console: __fx(view, t) restages, __gpu(seconds) resolves to measured GPU cost of the effects alone.
  */
@@ -65,7 +65,10 @@ export async function lab(ctx, api) {
     coreburst: { cam: [[1.4, 1.6, 4.6], [0, 1.0, 0.4], 50], go: () => api.coreBurst(V(0, 1.2, 0.4), { scale: 1 }), every: 3 },
     slag: { cam: [[0.7, 1.0, 2.4], [0, 0.3, 0.4], 48], go: stream('slag', { pos: V(0, 2.2, 0.4), radius: 0.25, rate: 2 }), stream: true },
     melee: { cam: [[-1.5, 1.7, 2.6], [0, 1.2, 0], 50], go: () => api.melee({ pos: V(0, 1.25, 0), dir: V(0.25, 0, -1) }), every: 1.4 },
-    ventclean: { cam: [[-0.9, 1.75, 2.8], [0, 1.35, 0.6], 46], go: () => api.ventClean({ pos: gun, dir: V(0.3, 0, -1) }), every: 1.2 },
+    vent: { cam: [[0.55, 1.70, 3.3], [0.35, 1.45, -4], 62], go: stream('vent', { pos: gun, dir: V(0, 0, -1), level: 1 }), stream: true },
+    ventlow: { cam: [[2.6, 1.9, 2.4], [0, 1.1, -0.2], 55], go: stream('vent', { pos: gun, dir: V(0, 0, -1), level: 0.25 }), stream: true },
+    ventcold: { cam: [[-0.9, 1.75, 2.8], [0, 1.35, 0.6], 46], go: () => api.ventCold({ pos: gun }), every: 1.2 },
+    shimmer: { cam: [[0.55, 1.70, 2.8], [0.1, 1.5, 0], 42], go: () => { api.shimmer.place.set(0, 1.35, 0.8, 0); api.shimmer.level = 1; }, stream: true },
     gout: { cam: [[-2.2, 1.8, 5.8], [2.2, 1.1, -0.4], 60], go: stream('gout', { pos: V(-2.4, 1.35, 0.4), dir: V(1, -0.05, 0.05) }), stream: true },
     goutside: { cam: [[7.6, 1.6, 3.4], [-1, 1.2, 0.2], 55], go: stream('gout', { pos: V(-2.4, 1.35, 0.4), dir: V(1, -0.05, 0.05) }), stream: true },
     steam: { cam: [[0.6, 1.5, 4.4], [0, 1.3, 0.4], 50], go: stream('steam', { pos: V(-0.9, 0.5, 0.4), dir: V(0.6, 1, 0) }), stream: true },
@@ -88,6 +91,7 @@ export async function lab(ctx, api) {
       api.emitter('spray', { pos: V(0, 0.15, -1), dir: OUT, radius: 0.8 }); api.emitter('haze', { pos: V(0, 0, 0), radius: 10 });
     } },
     heavy: { cam: [[2.4, 1.8, 10], [0, 1.5, -2], 62], stream: true, go: () => { VIEWS.ambient.go(); api.emitter('gout', { pos: V(-5, 1.4, -0.5), dir: V(1, -0.05, 0.25) }); battle = 1; } },
+    breaker: { cam: [[0, 1.8, 9], [0, 1.2, -1], 56], go: () => { api.emitter('breaker', { pos: V(0, -0.1, -2), dir: OUT, radius: 4 }); } },
     atlas: { cam: [[0, 1.5, 6], [0, 1.5, 0], 45], go: () => {} },
   };
 
@@ -114,7 +118,7 @@ export async function lab(ctx, api) {
 
   function stage(name, t) {
     view = VIEWS[name] ? name : 'explosion';
-    battle = 0; mover = null; api.rain(0); api.clear();
+    battle = 0; mover = null; api.shimmer.level = 0; api.rain(0); api.clear();
     for (const k in built) built[k].visible = false;
     setCamera(VIEWS[view].cam);
     VIEWS[view].go();

@@ -1,10 +1,10 @@
 /** Architecture of the foundry: floor, walls, terrace, channel, gates, colonnade, roof and services. */
 import * as THREE from 'three';
-import { cBeam, chainLink, chamferBox, drum, extrude, lathe, noise3, railBar, roofSheet, slab, splitPoly, tube, bendPath, voussoir } from './geo.js';
+import { cBeam, chainLink, chamferBox, drum, extrude, hexBolt, lathe, noise3, railBar, roofSheet, slab, splitPoly, tube, bendPath, voussoir } from './geo.js';
 import { M, along, facing } from './kit.js';
 import { IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, WORN, v3 } from './fittings.js';
 import {
-  BED, BREACH, BRIDGE, BUTTRESS, CHANNEL, COLUMNS, CRUCIBLE, DECK, GATES, HALF_X, HALF_Z, PROPS, RAMPS, TERRACE, WALL, onWall, railSegments,
+  BED, BREACH, BRIDGE, BUTTRESS, CHANNEL, COLUMNS, CRUCIBLE, DECK, GAP, GATES, HALF_X, HALF_Z, PROPS, RAMPS, STAGES, STAGE_H, TERRACE, WALL, heightAt, onWall, railSegments,
 } from './layout.js';
 
 /** Depth of the firing chamber behind each kiln throat. */
@@ -131,6 +131,25 @@ export function buildShell(kit, f, props, out) {
     });
   }
 
+  /** Raised working floors: two courses of facing stone, an iron nosing and their own paving. */
+  function stages() {
+    for (const s of STAGES) {
+      const W = s.x1 - s.x0, D = s.z1 - s.z0, cx = (s.x0 + s.x1) / 2, cz = (s.z0 + s.z1) / 2;
+      f.box('basaltBlock', W - 0.9, STAGE_H - 0.2, D - 0.9, cx, (STAGE_H - 0.2) / 2, cz, { tint: [0.3, 0.32, 0.32], shadow: false });
+      for (const [len, x, z, yaw] of [[W, cx, s.z1, 0], [W, cx, s.z0, Math.PI], [D, s.x1, cz, Math.PI / 2], [D, s.x0, cz, -Math.PI / 2]]) kit.in(M(x, 0, z, yaw), () => {
+        for (let r = 0; r < 2; r++) for (let u = -len / 2, i = 0; u < len / 2 - 0.05; i++) {
+          let w = rng.range(0.9, 1.5) * (i === 0 && r ? 0.55 : 1);
+          if (len / 2 - u - w < 0.45) w = len / 2 - u;
+          f.stone(w - 0.014, 0.42, 0.6, u + w / 2, 0.2 + r * 0.43, -0.31, 0, { chip: 0.6, joint: true });
+          u += w;
+        }
+        f.box('blackIron', len, 0.14, 0.05, 0, STAGE_H - 0.075, -0.03, { grime: 0, tint: RUST, c: 0.012 });
+        f.rivets(v3(-len / 2 + 0.12, STAGE_H - 0.075, -0.004), v3(len / 2 - 0.12, STAGE_H - 0.075, -0.004), Math.round(len / 0.4), v3(0, 0, 1), 0.02);
+      });
+      paving(s.x0 + 0.04, s.x1 - 0.04, s.z0 + 0.04, s.z1 - 0.04, STAGE_H, { max: 2, crack: 0.35 });
+    }
+  }
+
   // ---------------------------------------------------------------- walls
 
   /** Stretches of wall that came down in one piece: [centre, half width, depth]. The rest keeps its level top. */
@@ -153,7 +172,8 @@ export function buildShell(kit, f, props, out) {
     if (key === 'N') {
       // The breach tears down in steps on both sides.
       const d = at < 0 ? BREACH.x0 - at : at - BREACH.x1;
-      h = d < 0 ? 0.95 + 0.6 * noise3(at * 0.8, 4, 4) : Math.min(h, 2 + d * 1.5 + 2.4 * noise3(at * 0.7, 9, 2));
+      const g = Math.min(at - GAP.x0, GAP.x1 - at);
+      h = d < 0 ? (g > 0 ? 0.5 - Math.min(1.7, g * 1.5) : 0.95 + 0.6 * noise3(at * 0.8, 4, 4)) : Math.min(h, 2 + d * 1.5 + 2.4 * noise3(at * 0.7, 9, 2));
     }
     return h;
   }
@@ -164,6 +184,8 @@ export function buildShell(kit, f, props, out) {
     const [ox, oz] = onWall(w, 0, 0);
     kit.in(M(ox, 0, oz, w.yaw), () => {
       const y00 = base ? -1.22 : -0.02;
+      /** Height of the stone actually laid, per quarter metre, so the mortar behind never stands above it. */
+      const laid = new Map();
       const torn = (at) => bite(key, at)[0] > 0 || (key === 'N' && at > BREACH.x0 - 6 && at < BREACH.x1 + 6);
       for (let r = 0, y = y00; y < 12; r++, y += course) {
         for (let u = w.from - 0.9 - rng() * 0.8; u < w.to + 0.9;) {
@@ -177,10 +199,13 @@ export function buildShell(kit, f, props, out) {
           }
           if (b - a < 0.22) continue;
           const crown = y + course * 1.75 > limit, band = Math.abs(y - y00 - (base ? 10 : 8) * course) < 0.1, plinth = r === (base ? 2 : 0) || r === (base ? 1 : -1);
-          const loose = crown && torn(mid), depth = loose ? rng.range(0.6, 1) : 0.95, push = (plinth ? 0.1 : 0) + (band && !crown ? 0.14 : 0) + rng.range(-0.045, 0.035) + (rng() < 0.05 ? -0.12 : 0);
+          const loose = crown && torn(mid), depth = loose ? rng.range(0.6, 1) : 0.95, push = (plinth ? 0.1 : 0) + (band && !crown ? 0.14 : 0) + rng.range(-0.045, 0.035) + (rng() < 0.05 ? -0.03 : 0);
           f.stone(b - a - 0.014, course - 0.014, depth, sg * (a + b) / 2, y + course / 2, -depth / 2 + push, loose ? rng.range(-0.08, 0.08) : 0, {
-            chip: loose ? 1 : 0.42, joint: !crown, open: torn(mid), slant: loose && limit > 2.2 && rng() < 0.22, amp: 0.032, rz: loose ? rng.range(-0.05, 0.05) : 0, streak: 1.1, vary: 0.3, tint: rng() < 0.12 ? [0.82, 0.88, 0.84] : [0.97, 0.98, 1],
+            shadow: crown || torn(mid), seg: y > 3.2 ? 0.75 : 0.42, chip: loose ? 1 : 0.42, joint: !crown, open: torn(mid), slant: loose && limit > 2.2 && rng() < 0.22, amp: 0.032, rz: loose ? rng.range(-0.05, 0.05) : 0, streak: 1.1, vary: 0.3, tint: rng() < 0.12 ? [0.82, 0.88, 0.84] : [0.97, 0.98, 1],
           });
+          for (let i = Math.ceil(a * 4 - 0.5); i + 0.5 < b * 4; i++) laid.set(i, Math.max(laid.get(i) ?? -9, y + (loose ? 0.1 : course)));
+          // Packing stones in the upright joints, where a player in cover sees them.
+          if (y < 3 && rng() < 0.6) f.chip(M(sg * b, y + rng.range(0.1, 0.9) * course, -0.085, rng() * 6, rng() * 3, 0, rng.range(0.035, 0.085)), 'rubble', 0.8);
         }
       }
       // Loose stones and torn iron along the broken crown.
@@ -188,7 +213,7 @@ export function buildShell(kit, f, props, out) {
       for (let u = w.from; u < w.to; u += 0.55) {
         const h = profile(key, u);
         if (!torn(u) || (key === 'N' && u > BREACH.x0 - 1.4 && u < BREACH.x1 + 1.4)) continue;
-        for (let i = 0; i < 3; i++) kit.add('rubble', f.rock(), M(sg * (u + rng.range(-0.4, 0.4)), h - rng.range(0.35, 1), -rng.range(0.1, 0.9), rng() * 6, rng() * 6, 0, rng.range(0.14, 0.5)), { vary: 0.35 });
+        for (let i = 0; i < 3; i++) kit.add('rubble', f.rock(), M(sg * (u + rng.range(-0.4, 0.4)), h - rng.range(0.35, 1), -rng.range(0.1, 0.9), rng() * 6, rng() * 6, 0, rng.range(0.14, 0.5)), { vary: 0.35, shadow: i === 0 });
         if (rng() < 0.22) kit.add('blackIron', tube(bendPath([v3(sg * u, h - 1.6, -0.4), v3(sg * u + 0.05, h - 0.2, -0.4), v3(sg * u + rng.range(-0.7, 0.7), h + rng.range(0.1, 0.8), rng.range(-0.7, 0.3))], 0.3), 0.018, 6), null, { tint: RUST });
       }
       // Weathered coping survives in runs along the standing lengths.
@@ -199,11 +224,11 @@ export function buildShell(kit, f, props, out) {
         }
         u += l;
       }
-      // Dark core keeps daylight out of the joints.
-      for (let u = w.from - 1; u < w.to + 1; u += 0.5) {
-        const hole = holes.find((h) => u + 0.5 > h.a && u < h.b), top = Math.min(crest(u), crest(u + 0.25), crest(u + 0.5)) - 0.12;
+      // Mortar bed just behind the face. It fills the joints and casts the shadow of the whole wall.
+      for (let c = Math.floor(w.from * 2) - 2; c < w.to * 2 + 2; c++) {
+        const u = c / 2, hole = holes.find((h) => u + 0.5 > h.a && u < h.b), top = Math.min(laid.get(c * 2) ?? -9, laid.get(c * 2 + 1) ?? -9) - 0.12;
         const y0 = hole ? hole.top + 0.1 : BED;
-        if (top - y0 > 0.3) f.box('basaltBlock', 0.52, top - y0, 0.4, sg * (u + 0.25), (top + y0) / 2, -0.7, { tint: [0.35, 0.36, 0.38] });
+        if (top - y0 > 0.3) f.box('rubble', 0.52, top - y0, 0.8, sg * (u + 0.25), (top + y0) / 2, -0.5, { tint: [0.9, 0.85, 0.76], streak: 0.3 });
       }
       // The same behind the jambs of each gate, where the courses are cut short.
       for (const h of holes) for (const [a, b] of [[h.a - 1.5, h.a - 0.04], [h.b + 0.04, h.b + 1.5]]) {
@@ -232,13 +257,31 @@ export function buildShell(kit, f, props, out) {
 
   function breach() {
     for (const [x, s] of [[BREACH.x0, -1], [BREACH.x1, 1]]) {
-      f.rubble(x + s * 0.6, -HALF_Z - 1.2, 2.4, 46, -0.2, 0.42, 'rubble', 2.4);
+      f.rubble(x + s * 0.6, -HALF_Z - 1.6, 2.4, 46, -3.5, 0.7, 'rubble', 4.6);
       for (let i = 0; i < 5; i++) kit.add('blackIron', tube(bendPath([v3(x + s * 1.5, 1.6 + i * 0.75, -HALF_Z - 0.5), v3(x + s * 0.2 - s * i * 0.12, 1.7 + i * 0.72, -HALF_Z - 0.45), v3(x - s * rng.range(0.6, 1.4), 1.2 + i * 0.7 + rng.range(-0.5, 0.4), -HALF_Z - rng.range(0.1, 0.9))], 0.35), 0.02, 6), null, { tint: RUST });
     }
-    // Solid heart of the sill, and stones that came to rest on it.
-    f.box('basaltBlock', BREACH.x1 - BREACH.x0 + 2, 1.9, 0.5, (BREACH.x0 + BREACH.x1) / 2, -0.35, -HALF_Z - 0.6, { tint: SOOT });
-    for (let i = 0; i < 16; i++) { const x = rng.range(BREACH.x0, BREACH.x1); f.stone(rng.range(0.4, 0.9), rng.range(0.25, 0.45), rng.range(0.4, 0.7), x, 1.15 + rng.range(-0.05, 0.1), -HALF_Z - 0.5, rng.range(-0.7, 0.7), { chip: 1, slant: rng() < 0.6, rz: rng.range(-0.2, 0.2) }); }
-    for (let x = BREACH.x0 + 0.5; x < BREACH.x1; x += 1.1) f.rubble(x, -HALF_Z - 1.6, 1.1, 5, -0.3, 0.4, 'rubble', 0.8);
+    // Solid heart of the sill either side of the gap, and stones that came to rest on it.
+    for (const [a, b] of [[BREACH.x0 - 1, GAP.x0 - 0.3], [GAP.x1 + 0.3, BREACH.x1 + 1]]) {
+      f.box('basaltBlock', b - a, 1.9, 0.5, (a + b) / 2, -0.35, -HALF_Z - 0.6, { tint: SOOT });
+      for (let x = a + 1.4; x < b - 0.5; x += rng.range(0.9, 1.7)) f.stone(rng.range(0.4, 0.9), rng.range(0.25, 0.45), rng.range(0.4, 0.7), x, 1.15 + rng.range(-0.05, 0.1), -HALF_Z - 0.5, rng.range(-0.7, 0.7), { chip: 1, slant: rng() < 0.6, rz: rng.range(-0.2, 0.2) });
+      for (let x = a + 1; x < b; x += 1.1) f.rubble(x, -HALF_Z - 2.2, 1.3, 9, -3.5, 0.75, 'rubble', 1.8);
+    }
+    // The gap: footings broken off below the floor, and the wall itself lying in the surf outside.
+    const W = GAP.x1 - GAP.x0;
+    f.box('basaltBlock', W + 0.8, 2.6, 1, (GAP.x0 + GAP.x1) / 2, -1.45, -HALF_Z - 0.35, { tint: [0.42, 0.44, 0.45] });
+    for (let i = 0; i < 26; i++) {
+      const t = rng(), x = GAP.x0 + rng.range(-1, W + 1), z = -HALF_Z - 1 - t * 6.5, k = rng.range(0.7, 1.5);
+      f.stone(k * 1.5, k * 0.8, k, x, -0.75 - t * 2.9 + rng.range(-0.2, 0.3), z, rng() * 3, { chip: 1, rx: rng.range(-0.5, 0.5), rz: rng.range(-0.5, 0.5), slant: rng() < 0.3, tint: [0.72, 0.8, 0.78] });
+    }
+    for (const t of [0.1, 0.5, 0.9]) f.rubble(GAP.x0 + W * t, -HALF_Z - 2.4, 2.9, 24, -3.5, 0.75, 'rubble', 2.1);
+    // Washed inside: stones low enough to step over, thinning out across the paving.
+    for (let i = 0; i < 9; i++) f.rubble(rng.range(GAP.x0 + 0.4, GAP.x1 - 0.4), -HALF_Z + rng.range(0.2, 1), 0.8, 7, 0, 0.17);
+    for (let i = 0; i < 14; i++) f.chips(rng.range(GAP.x0 - 1, GAP.x1 + 1), -HALF_Z + 0.4 + rng() ** 2 * 5, 0.9, 7, 0, 0.034);
+    // Reinforcing bars drawn out of both broken ends.
+    for (const [x, s] of [[GAP.x0, 1], [GAP.x1, -1]]) for (let i = 0; i < 5; i++) {
+      const y = -0.5 + i * 0.32, z = -HALF_Z - 0.2 - (i % 3) * 0.3;
+      kit.add('blackIron', tube(bendPath([v3(x - s * 0.8, y, z), v3(x + s * 0.12, y + 0.03, z), v3(x + s * rng.range(0.3, 0.65), y - rng.range(0.25, 0.7), z - rng.range(0.1, 0.5))], 0.2), 0.02, 6), null, { tint: RUST });
+    }
   }
 
   // ---------------------------------------------------------------- terrace
@@ -399,7 +442,9 @@ export function buildShell(kit, f, props, out) {
         f.rivets(v3(-R + 0.12, gy + y, 0.6), v3(R - 0.12, gy + y, 0.6), 14, v3(0, 0, 1), 0.024);
       }
       for (const s of [-0.55, 0.55]) {
-        kit.add('brass', tube([v3(s * R, gy + 0.7, 0.5), v3(s * R, g.h + 3.5, 0.5)], 0.045, 10), null);
+        // Lifting screw, held to the leaf by a forged eye.
+        kit.add('blackIron', tube([v3(s * R, gy + 0.62, 0.56), v3(s * R, g.h + 3.5, 0.56)], 0.045, 12), null, { tint: IRON });
+        f.box('blackIron', 0.24, 0.34, 0.2, s * R, gy + 0.72, 0.55, { c: 0.03 }); f.boltRing(v3(s * R, gy + 0.72, 0.655), v3(0, 0, 1), 0.08, 4, 0.02);
         f.box('blackIron', 0.4, 0.36, 0.36, s * R, g.h + 2.95, 0.5, { c: 0.04 });
       }
       f.box('blackIron', g.w + 0.7, 0.26, 0.3, 0, g.h + 2.75, 0.46);
@@ -455,13 +500,20 @@ export function buildShell(kit, f, props, out) {
         kit.add('blackIron', cBeam(z1 - z0, 0.2, 0.08, 0.014), M(s * x, y, (z0 + z1) / 2), { tint: RUST });
       }
     });
-    // Torn sheeting clings on in clusters.
+    // Sheeting survives in runs of panels bolted to the purlins; some have slipped or hang by one edge.
     const sheet = (x, y, z, pitch) => {
-      const g = roofSheet(rng.range(4.1, 4.5), rng.range(1.7, 2.1), rng, rng.range(0.5, 1.2));
-      kit.add('roofSheet', g, M(x, y, z, 0, 0, pitch), { tint: rng.pick([RUST, [0.7, 0.82, 0.8], [0.8, 0.84, 0.86]]), grime: 0, vary: 0.3 });
-      out.sheets.push({ x, z, y });
+      const w = rng.range(4.1, 4.4), loose = rng(), slip = loose < 0.16, hang = loose > 0.92;
+      const down = Math.sign(x) * (slip ? rng.range(0.3, 0.9) : 0);
+      // Slipped panels slide down the slope and swing on the fixing that held; hanging ones drop off the upper purlin.
+      const m = hang ? M(x + Math.sign(x) * 1.2, y - 0.75, z, rng.range(-0.08, 0.08), 0, pitch * 1.0 - Math.sign(x) * 0.62) : M(x + down, y + down * pitch + (slip ? 0.05 : 0), z, slip ? rng.range(-0.16, 0.16) : 0, 0, pitch);
+      kit.in(m, () => {
+        kit.add('roofSheet', roofSheet(w, rng.range(1.86, 1.94), rng, rng.range(0.25, 1)), null, { tint: rng.pick([RUST, [0.7, 0.82, 0.8], [0.8, 0.84, 0.86]]), grime: 0, vary: 0.3 });
+        // Hook bolts through the crowns at each purlin; the odd one has pulled out.
+        for (const e of hang ? [Math.sign(x)] : [-1, 1]) for (const t of [-0.62, 0, 0.62]) if (rng() > 0.18) kit.inst('bolt0.024', () => hexBolt(0.024), 'blackIron', M(e * 1.94, 0.03, t));
+      });
+      if (!hang) out.sheets.push({ x, z, y });
     };
-    // Each sheet spans two purlins: centres sit halfway between them.
+    // Each panel spans two purlins: centres sit halfway between them.
     for (const s of [-1, 1]) for (const [xs, aisle] of [[[18, 22, 26, 30], true], [[4, 8, 12], false]]) for (const x of xs) for (let z = -16; z < 15.5; z += 1.85) {
       const keep = noise3(z * 0.2 + (aisle ? 20 : 0), s * 3 + x * 0.13, 6) + rng.range(-0.12, 0.12);
       if (keep < (aisle ? 0.46 : 0.66) || (s < 0 && z > -6 && z < 5 && (!aisle || x < 23))) continue;
@@ -527,28 +579,30 @@ export function buildShell(kit, f, props, out) {
 
   function services() {
     const W = v3(-1, 0, 0), E = v3(1, 0, 0), S = v3(0, 0, 1), N = v3(0, 0, -1);
+    // Every run turns into the masonry and stops on a flange flat against it: `X` and `Z` are the wall faces.
+    const X = HALF_X - 0.17, Z = HALF_Z - 0.17;
     // West wall, above the terrace.
-    f.pipe([v3(-31.55, 5.6, -7), v3(-31.55, 5.6, 23.4)], 0.2, { wall: W, gap: 0.45 });
-    f.pipe([v3(-31.6, 6.15, -4), v3(-31.6, 6.15, 7), v3(-31.6, 4.9, 7), v3(-31.6, 4.9, 11), v3(-31.6, 6.15, 11), v3(-31.6, 6.15, 23)], 0.11, { wall: W, gap: 0.4 });
+    f.pipe([v3(-X, 5.6, -7), v3(-31.4, 5.6, -7), v3(-31.4, 5.6, Z)], 0.2, { wall: W, gap: 0.45 });
+    f.pipe([v3(-X, 6.15, -4), v3(-31.6, 6.15, -4), v3(-31.6, 6.15, 7), v3(-31.6, 4.9, 7), v3(-31.6, 4.9, 11), v3(-31.6, 6.15, 11), v3(-31.6, 6.15, Z)], 0.11, { wall: W, gap: 0.4 });
     f.pipe([v3(-31.6, 5.6, 4.2), v3(-31.1, 5.6, 4.2), v3(-31.1, DECK + 0.05, 4.2)], 0.12, { joint: 1.6 });
     f.valve(v3(-31.1, 3.75, 4.2), E, 0.9); f.gauge(v3(-31.35, 5.6, 9), E, 0.14);
     f.ladder(-31.95, DECK, 9.4, 12.2, E, true);
     // East wall behind the quay.
-    f.pipe([v3(31.5, 4.8, 4), v3(31.5, 4.8, 23.4)], 0.24, { wall: E, gap: 0.5 }); f.pipe([v3(31.6, 5.5, 4), v3(31.6, 5.5, 23.4)], 0.12, { wall: E, gap: 0.4 });
-    f.pipe([v3(31.5, 5.2, -2.4), v3(31.5, 5.2, -23.4)], 0.2, { wall: E, gap: 0.5 }); f.pipe([v3(31.62, 5.75, -3), v3(31.62, 5.75, -10), v3(31.62, 3.2, -10), v3(31.62, 3.2, -18), v3(31.62, 5.75, -18), v3(31.62, 5.75, -23)], 0.1, { wall: E, gap: 0.38 });
-    f.pipe([v3(31.5, 4.8, 14.4), v3(31.0, 4.8, 14.4), v3(31.0, 0.05, 14.4)], 0.13, { joint: 1.7 }); f.valve(v3(31, 1.35, 14.4), W, 0.95);
+    f.pipe([v3(X, 4.8, 4), v3(31.3, 4.8, 4), v3(31.3, 4.8, Z)], 0.24, { wall: E, gap: 0.5 }); f.pipe([v3(X, 5.5, 4.6), v3(31.6, 5.5, 4.6), v3(31.6, 5.5, Z)], 0.12, { wall: E, gap: 0.4 });
+    f.pipe([v3(X, 5.2, -2.4), v3(31.4, 5.2, -2.4), v3(31.4, 5.2, -Z)], 0.2, { wall: E, gap: 0.5 }); f.pipe([v3(X, 5.75, -3), v3(31.62, 5.75, -3), v3(31.62, 5.75, -10), v3(31.62, 3.2, -10), v3(31.62, 3.2, -18), v3(31.62, 5.75, -18), v3(31.62, 5.75, -Z)], 0.1, { wall: E, gap: 0.38 });
+    f.pipe([v3(31.3, 4.8, 14.4), v3(31.0, 4.8, 14.4), v3(31.0, 0.05, 14.4)], 0.13, { joint: 1.7 }); f.valve(v3(31, 1.35, 14.4), W, 0.95);
     f.ladder(31.95, 0, 9, 16.4, W, true);
     // South wall main with drops beside the foundry doors.
-    for (const [a, b] of [[-31, -5.6], [5.6, 31]]) f.pipe([v3(a, 6.5, 23.35), v3(b, 6.5, 23.35)], 0.32, { wall: S, gap: 0.65, joint: 4 });
+    for (const s of [-1, 1]) f.pipe([v3(s * X, 6.5, 23.2), v3(s * 5.9, 6.5, 23.2), v3(s * 5.9, 6.5, Z)], 0.32, { wall: S, gap: 0.65, joint: 4 });
     for (const x of [-7.4, -17.6, 8.2, 18.6]) {
-      f.pipe([v3(x, 6.5, 23.35), v3(x, 6.5, 22.85), v3(x, 3.2, 22.85), v3(x, 3.2, 23.5), v3(x, 0.05, 23.5)], 0.14, { joint: 1.8 });
+      f.pipe([v3(x, 6.5, 23.2), v3(x, 6.5, 22.75), v3(x, 3.2, 22.85), v3(x, 3.2, 23.5), v3(x, 0.05, 23.5)], 0.14, { joint: 1.8 });
       f.valve(v3(x, 1.5, 23.5), N, 0.9);
     }
     f.gauge(v3(-7.4, 4.4, 22.7), N, 0.15); f.gauge(v3(8.2, 4.4, 22.7), N, 0.15);
     // North wall stubs torn off at the breach.
     f.pipe([v3(-31, 6.3, -23.5), v3(-19, 6.3 + 1.6, -23.5), v3(-15.4, 7.9, -23.5), v3(-14.6, 7.1, -23.9)], 0.2, { wall: N, gap: 0.45, tint: [0.9, 0.9, 0.85] });
     // Overhead main crossing the hall on hangers.
-    f.pipe([v3(-31, 8.1, 9.6), v3(-17, 8.1, 9.6), v3(-17, 9.6, 9.6), v3(13, 9.6, 9.6), v3(13, 8.1, 9.6), v3(31.2, 8.1, 9.6)], 0.27, { joint: 4.4 });
+    f.pipe([v3(-X, 8.1, 9.6), v3(-17, 8.1, 9.6), v3(-17, 9.6, 9.6), v3(13, 9.6, 9.6), v3(13, 8.1, 9.6), v3(X, 8.1, 9.6)], 0.27, { joint: 4.4 });
     for (const x of [-12, -4, 4, 11]) f.chain(v3(x, 9.9, 9.6), v3(x, 12.4, 9.6), 1.2);
     // Slack cables between columns, walls and trusses.
     for (const [a, b, s] of [[[-31.8, 8, 15], [-16, 9.6, 16], 1.3], [[-16, 9.4, -6], [-31.8, 7.6, -8], 1.6], [[16, 9.6, 5], [31.8, 7.8, 9], 1.5], [[16, 9.4, -17], [31.8, 8, -14], 1.4], [[-16, 8.6, -17], [-7.4, 10.8, -17], 1.1], [[16, 8.2, 16], [16, 8.6, 5], 1.2], [[16, 9, 5], [16, 8.8, -6], 1.5], [[3, 10.9, -6], [9, 10.9, 5], 1.8], [[-31.8, 7, 18], [-31.8, 7.4, 7], 0.9]]) {
@@ -556,8 +610,13 @@ export function buildShell(kit, f, props, out) {
     }
     for (const [x, y, z, o] of [[-16.36, 2.9, -17, W], [15.6, 2.9, 5, W], [15.6, 2.9, 16, W], [-15.64, 2.9, 16, E]]) f.lamp(v3(x + o.x * -0.02, y, z), o);
     // Work lights over the terrace and its stair, and one at the foot of the terrace for the west lane.
-    for (const [x, y, z, power, range] of [[-31.86, 4.3, 0.7, 46, 13], [-31.86, 4.3, 12.4, 46, 13], [-23.9, 1.8, 5.2, 46, 14]]) out.lamps.push({ pos: f.lamp(v3(x, y, z), E).add(v3(0.8, 0, 0)), power, range });
+    for (const [x, y, z, power, range] of [[-31.86, 4.3, 0.7, 46, 13], [-31.86, 4.3, 10.6, 46, 13], [-23.9, 1.8, 5.2, 46, 14]]) out.lamps.push({ pos: f.lamp(v3(x, y, z), E).add(v3(0.8, 0, 0)), power, range });
     out.lamps.push({ pos: v3(-16.9, 2.9, -17), power: 34, range: 13 });
+    // The shadow side: a lamp in each southern corner and one midway up the east wall, hung 0.8 m clear so the wall behind is lit too.
+    for (const [x, y, z, o] of [[31.98, 3.2, 18, W], [31.98, 3.2, -8, W], [-31.98, 3.4, 22.2, E]]) {
+      f.lamp(v3(x, y, z), o);
+      out.lamps.push({ pos: v3(x, y, z).addScaledVector(o, 0.78), power: 46, range: 14 });
+    }
     foundryDoors();
   }
 
@@ -573,7 +632,10 @@ export function buildShell(kit, f, props, out) {
     }
     f.box('blackIron', w + 0.9, 0.42, 0.5, 0, h + 0.26, z - 0.12, { c: 0.03 });
     f.box('rivetPlate', w + 0.2, 0.7, 0.06, 0, h + 0.9, z - 0.1, { tint: OCHRE });
-    for (const s of [-1, 1]) f.lamp(v3(s * 5, 3.6, z - 0.02), v3(0, 0, -1));
+    for (const s of [-1, 1]) {
+      f.lamp(v3(s * 5, 3.6, z - 0.02), v3(0, 0, -1));
+      out.lamps.push({ pos: v3(s * 5, 3.6, 23.2), power: 46, range: 13 });
+    }
   }
 
   /** Small working clutter, all below shin height and without colliders. */
@@ -581,7 +643,7 @@ export function buildShell(kit, f, props, out) {
     // Air hoses snake between the moulds.
     for (const [pts, r, tint] of [
       [[[2.2, 14.8], [0.6, 13.4], [1.6, 11.8], [-0.8, 10.4], [-2.6, 10.9]], 0.032, IRON], [[[6.2, 13.6], [7.4, 12.2], [6.9, 10.2], [8.4, 8.9]], 0.032, IRON],
-      [[[-7.6, 11], [-6.4, 9.3], [-7.4, 7.5], [-5.8, 6.2]], 0.026, RUST], [[[-17.4, 1.2], [-15.9, -0.6], [-17.6, -2.6], [-16.8, -4.4]], 0.03, SOOT],
+      [[[-8.6, 7.3], [-7.2, 6.6], [-7.8, 4.9], [-6.2, 3.6]], 0.026, RUST], [[[-17.4, 1.2], [-15.9, -0.6], [-17.6, -2.6], [-16.8, -4.4]], 0.03, SOOT],
       [[[17.6, 7], [18.9, 5.2], [17.7, 3.4]], 0.03, SOOT], [[[3, -8.4], [1.2, -9.4], [2.4, -11.4], [0.6, -12.6]], 0.03, SOOT],
     ]) {
       const path = new THREE.CatmullRomCurve3(pts.map(([x, z]) => v3(x, r * 0.9, z))).getPoints(pts.length * 9);
@@ -624,7 +686,7 @@ export function buildShell(kit, f, props, out) {
     });
   }
 
-  floor(); channel();
+  floor(); channel(); stages();
   for (const k of ['N', 'S', 'W', 'E']) wall(k);
   breach(); terrace();
   for (const g of GATES) (g.kind === 'kiln' ? kiln : sluice)(g);
@@ -637,6 +699,6 @@ export function buildShell(kit, f, props, out) {
   // Loose debris field, denser along the walls and around the crucible.
   for (let i = 0; i < 150; i++) {
     const x = rng.range(-23, 19), z = rng.range(-22, 22);
-    if (Math.hypot(x, z) > 4.4) f.chips(x, z, rng.range(0.5, 1.5), 7, 0, rng.range(0.014, 0.036), rng() < 0.2 ? 'blackIron' : 'rubble');
+    if (Math.hypot(x, z) > 4.4) f.chips(x, z, rng.range(0.5, 1.5), 7, heightAt(x, z), rng.range(0.014, 0.036), rng() < 0.2 ? 'blackIron' : 'rubble');
   }
 }

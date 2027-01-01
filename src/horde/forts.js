@@ -103,35 +103,45 @@ export function createForts(ctx, host) {
   const S = systemsOf(ctx);
   const stat = (f, k) => FORTS[f.type][k]?.[f.level - 1];
 
-  // The preview of a work before it is bought: its edges only, so the floor and whatever stands there stay visible.
-  const ghostMat = new THREE.LineBasicMaterial({ color: 0xffc36b, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
-  const outlines = new Map();
-  function outline(parts, key) {
-    if (outlines.has(key)) return outlines.get(key);
-    const kept = [], bounds = new THREE.Box3(), size = new THREE.Vector3(), mid = new THREE.Vector3();
-    for (const { geo, ranges } of parts) {
-      const P = geo.attributes.position.array;
-      for (const R of ranges) {
-        // Fasteners and litter would only be noise.
-        if (R.shows || R.size.length() <= 0.22) continue;
-        const part = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(P.slice(R.start * 3, (R.start + R.count) * 3), 3));
-        let edges = new THREE.EdgesGeometry(part, 40).attributes.position.array;
-        // Boards are bevelled too softly to have hard edges, so their box stands in for them.
-        if (!edges.length) {
-          bounds.setFromBufferAttribute(part.attributes.position).getSize(size);
-          bounds.getCenter(mid);
-          edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(size.x, size.y, size.z).translate(mid.x, mid.y, mid.z)).attributes.position.array;
-        }
-        for (let i = 0; i < edges.length; i++) kept.push(edges[i]);
-      }
+  // The preview of a work before it is bought: its solid shape in tinted light, brighter toward the rims. The first pass
+  // writes only depth, so the fill shows the near surface and not every layer behind it.
+  const ghostDepth = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true });
+  const ghostFill = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    vertexShader: /* glsl */`
+      varying vec3 vN, vV;
+      void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -p.xyz; gl_Position = projectionMatrix * p; }`,
+    fragmentShader: /* glsl */`
+      varying vec3 vN, vV;
+      void main() {
+        vec3 n = normalize(vN);
+        float rim = pow(1.0 - abs(dot(n, normalize(vV))), 2.0), top = 0.5 + 0.5 * n.y;
+        gl_FragColor = vec4(mix(vec3(0.24, 0.07, 0.012), vec3(1.0, 0.4, 0.09), max(rim, top * top * 0.6)), 0.16 + 0.55 * rim);
+      }`,
+  });
+  const shapes = new Map();
+  /** The whole work as one mesh, without the litter that only shows on a damaged one. */
+  function shape(parts, key) {
+    if (shapes.has(key)) return shapes.get(key);
+    const g = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal']) {
+      const kept = [];
+      for (const { geo, ranges } of parts) for (const R of ranges) if (!R.shows) kept.push(geo.attributes[name].array.subarray(R.start * 3, (R.start + R.count) * 3));
+      const all = new Float32Array(kept.reduce((n, a) => n + a.length, 0));
+      kept.reduce((n, a) => { all.set(a, n); return n + a.length; }, 0);
+      g.setAttribute(name, new THREE.BufferAttribute(all, 3));
     }
-    const lines = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(kept, 3));
-    outlines.set(key, lines);
-    return lines;
+    shapes.set(key, g);
+    return g;
   }
-  // Keeps the line program compiled before the first preview.
+  function ghostOf(geo) {
+    const g = new THREE.Group();
+    [ghostDepth, ghostFill].forEach((m, i) => { const o = new THREE.Mesh(geo, m); o.renderOrder = i + 1; g.add(o); });
+    return g;
+  }
+  // Keeps both programs compiled before the first preview.
   const warm = palette.warm();
-  warm.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3)), ghostMat));
+  warm.add(ghostOf(warm.children[0].geometry));
   host.group.add(warm);
 
   function addSpot(spot) {
@@ -309,8 +319,8 @@ export function createForts(ctx, host) {
     if (f.ghost?.kind === type) return;
     hideGhost(f);
     const m = model(type, 1), g = new THREE.Group();
-    g.add(new THREE.LineSegments(outline(m.base, type), ghostMat));
-    if (m.head) { const h = new THREE.LineSegments(outline(m.head, `${type}Head`), ghostMat); h.position.set(...m.headPivot); g.add(h); }
+    g.add(ghostOf(shape(m.base, type)));
+    if (m.head) { const h = ghostOf(shape(m.head, `${type}Head`)); h.position.set(...m.headPivot); g.add(h); }
     g.kind = type;
     f.ghost = g;
     f.root.add(g);
@@ -414,7 +424,7 @@ export function createForts(ctx, host) {
     }
     f.hp = Math.max(1, f.hp - 2);
     S.vfx.ember?.({ pos: _a, count: 10, speed: 3 });
-    S.audio.play?.('vent_clean', { pos: f.pos, gain: 0.6, rate: 1.6 });
+    S.audio.play?.('impact_metal', { pos: f.pos, gain: 0.7, rate: 1.8 });
   }
 
   function bellTick(f, dt, foes) {
@@ -555,7 +565,7 @@ export function createForts(ctx, host) {
       this.reset();
       slots.forEach((f) => { f.pad.release(); f.root.removeFromParent(); });
       slots.length = 0;
-      arcs.dispose(); ghostMat.dispose(); outlines.forEach((g) => g.dispose()); warm.removeFromParent();
+      arcs.dispose(); ghostDepth.dispose(); ghostFill.dispose(); shapes.forEach((g) => g.dispose()); warm.removeFromParent();
     },
   };
 }

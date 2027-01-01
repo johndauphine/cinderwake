@@ -4,9 +4,9 @@
  * Contract:   muzzle({pos, dir, weapon, scale}), tracer(a, b, {weapon, width, speed}), impact(p, n, surface, scale),
  *             explosion(p, {radius, kind: 'debris' | 'heat'}), shatter({pos, dir, count, scale, power, color, heat}), decal(p, n, kind, size, life),
  *             ember({pos, count, speed, spread})
- * Also:       coreBurst(p, {scale}), slag(p, n, size), melee({pos, dir}), ventClean({pos, dir}), footstep(p, {dry, strength}),
+ * Also:       coreBurst(p, {scale}), slag(p, n, size), melee({pos, dir}), ventCold({pos, dir}), footstep(p, {dry, strength}),
  *             spawn({kind, pos, dir, from}), light(p, color, peak, range, hold, decay)
- * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, steam, slag, embers, fire, drip, spray, haze:
+ * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, steam, vent (dir = aim, level = heat left), slag, embers, fire, drip, spray, haze:
  *             move pos/dir, toggle `on`, scale `level`, call release(). veil() for the Lantern: pos, radius, strength, hit(p).
  * Gates:      waterfall({pos, yaw, w, h}), furnace({pos, yaw, w, h, front, back}): standing meshes, built once at load.
  *             In the arena they are placed from the level layout.
@@ -22,6 +22,7 @@ import { DecalPool } from './decals.js';
 import { LightPool } from './lights.js';
 import { Rain } from './rain.js';
 import { VeilPool } from './veil.js';
+import { Shimmer } from './shimmer.js';
 import { EmitterPool } from './emitters.js';
 import { createEffects } from './effects.js';
 import { Gates } from './gates.js';
@@ -32,7 +33,7 @@ const NONE = Object.freeze({});
 
 export async function create(ctx) {
   const scale = ctx.q.particles ?? 1, rng = ctx.rng.fork(77);
-  const atlas = bakeAtlas(ctx.renderer);
+  const atlas = await bakeAtlas(ctx.renderer);
   const group = new THREE.Group();
   group.name = 'vfx';
   ctx.scene.add(group);
@@ -43,7 +44,7 @@ export async function create(ctx) {
   const decals = new DecalPool(atlas, core.uniforms, rng, group);
   const lights = new LightPool(group);
   const rain = new Rain(core, atlas, rng, group, scale);
-  const veils = new VeilPool(core, atlas, group);
+  const veils = new VeilPool(core, atlas, group), shimmer = new Shimmer(core, atlas, group);
   const gates = new Gates(core, atlas, group, ctx.q.tier);
   const floorAt = (x, z) => ctx.systems.world?.heightAt?.(x, z) ?? 0;
   const fx = createEffects({ camera: ctx.camera, core, debris, decals, lights, rng, floorAt, scale });
@@ -98,6 +99,8 @@ export async function create(ctx) {
     ctx.renderer.getDrawingBufferSize(_size);
     core.uniforms.uRes.value.copy(_size);
     gatherLight(camera);
+    const bore = ctx.systems.weapons?.current?.muzzle;
+    if (bore && shimmer.place.w > 0.01) { bore.getWorldPosition(_v); shimmer.place.x = _v.x; shimmer.place.y = _v.y; shimmer.place.z = _v.z; }
     core.flush(camera);
     debris.flush(core.now);
     decals.flush(core.now);
@@ -122,7 +125,8 @@ export async function create(ctx) {
     coreBurst: fx.coreBurst,
     slag(p, n, size = 0.4, life = 7) { fx.slagMark(p.x, p.y, p.z, n.x, n.y, n.z, size, life); },
     melee: fx.melee,
-    ventClean: fx.ventClean,
+    ventCold: fx.ventCold,
+    shimmer,
     footstep: fx.footstep,
     spawn: fx.spawn,
     light(p, color, peak, range = 8, hold = 0.03, decay = 0.1) { lights.flash(p.x, p.y, p.z, color, peak, range, hold, decay); },
@@ -144,6 +148,9 @@ export async function create(ctx) {
       emitters.update(dt, ctx.camera);
       rain.update(dt, ctx.camera);
       veils.update(dt);
+      const arms = ctx.systems.weapons;
+      if (arms?.hud) shimmer.level = arms.hud.banked || 0;
+      shimmer.update(dt);
     },
     dispose() { ctx.scene.remove(group); atlas.dispose(); },
   };
@@ -155,10 +162,9 @@ export async function create(ctx) {
       const hit = cast.raycast(_v.set(x, floorAt(x, z) + 2.6, z), up, 30, 1);
       return hit ? (hit.point ? hit.point.y : 9) : null;
     } : null);
-    gates.adopt(world, GATES, WALL, onWall);
+    gates.adopt(GATES, WALL, onWall);
     const KIND = { ember: 'embers' };
     for (const s of world.emitters || []) {
-      if (gates.covers(s)) continue;
       const e = emitters.acquire(KIND[s.kind] || s.kind, s);
       if (e) e.keep = true;
     }

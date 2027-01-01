@@ -6,10 +6,11 @@
  */
 import * as THREE from 'three';
 import { HARPOON } from './models/deepline.js';
-import { partScale, falloff } from './specs.js';
+import { BANK, partScale, falloff } from './specs.js';
 
 // WORLD is physics.MASK.WORLD_SHOT: solid to bullets, so railings and invisible bounds are left out.
-const WORLD = 16, ENEMY = 2, PLAYER = 4;
+export const WORLD = 16;
+const ENEMY = 2, PLAYER = 4;
 const MAX_PIN = 7;
 const LIGHT = new Set(['shard', 'potter', 'lantern']);
 
@@ -97,8 +98,8 @@ export function createBallistics(ctx, arsenal) {
   let announced = false;
   ctx.events.on('hit', () => { announced = true; });
 
-  function deliver(e, dmg, part, point, normal, dir, weapon, spec, source = 'player') {
-    const before = e.hp, hit = { point: point.clone(), normal: normal.clone(), dir: dir.clone(), damage: dmg, part, weapon, source, impulse: spec?.push || 0 };
+  function deliver(e, dmg, part, point, normal, dir, weapon, spec, source = 'player', banked = 0) {
+    const before = e.hp, hit = { point: point.clone(), normal: normal.clone(), dir: dir.clone(), damage: dmg, part, weapon, source, banked, impulse: spec?.push || 0 };
     announced = false;
     S.enemies?.damage?.(e, hit);
     // The enemy system may report the hit itself; say it only once.
@@ -111,8 +112,8 @@ export function createBallistics(ctx, arsenal) {
     return killed;
   }
 
-  function flushTally(weapon, spec) {
-    for (const t of tally) deliver(t.enemy, t.dmg, t.part, t.point, t.normal, t.dir, weapon, spec);
+  function flushTally(weapon, spec, banked) {
+    for (const t of tally) deliver(t.enemy, t.dmg, t.part, t.point, t.normal, t.dir, weapon, spec, 'player', banked);
     tally.length = 0;
   }
 
@@ -177,8 +178,10 @@ export function createBallistics(ctx, arsenal) {
     }
   }
 
-  /** One bore's worth of rounds. */
-  function shoot(name, spec, cone, buff) {
+  const bankGain = (banked) => 1 + BANK.gain * banked;
+
+  /** One bore's worth of rounds, fired with this much banked heat (0..1). */
+  function shoot(name, spec, cone, banked) {
     for (let i = 0; i < spec.pellets; i++) {
       scatter(aim.dir, cone, pellet);
       const h = cast(aim.from, pellet, spec.range, WORLD | ENEMY, hitB);
@@ -186,16 +189,16 @@ export function createBallistics(ctx, arsenal) {
       if (spec.pellets === 1 || i % 2 === 0) S.vfx?.tracer?.(aim.from, end, { weapon: name });
       if (!h) continue;
       if (h.mask === ENEMY && h.object) {
-        score(h.object, h.part, spec.damage * buff * partGain(h.part) * falloff(spec.falloff, h.dist), h.point, h.normal, pellet);
+        score(h.object, h.part, spec.damage * bankGain(banked) * partGain(h.part) * falloff(spec.falloff, h.dist), h.point, h.normal, pellet);
         if (i < 5) S.vfx?.impact?.(h.point, h.normal, h.surface || 'ceramic', spec.pellets > 1 ? 0.8 : 1);
       } else worldImpact(h, name, spec.pellets > 1 ? 0.75 : 1, i === 0);
     }
-    flushTally(name, spec);
+    flushTally(name, spec, banked);
   }
 
   /* ---------------------------------------------------------------- harpoons */
 
-  const bolts = Array.from({ length: 6 }, () => ({ live: false, stuck: 0, pos: new THREE.Vector3(), dir: new THREE.Vector3(), left: 0, flown: 0, pierced: 0, mult: 1, spec: null, buff: 1, struck: [], pin: null, mesh: null }));
+  const bolts = Array.from({ length: 6 }, () => ({ live: false, stuck: 0, pos: new THREE.Vector3(), dir: new THREE.Vector3(), left: 0, flown: 0, pierced: 0, mult: 1, spec: null, banked: 0, struck: [], pin: null, mesh: null }));
 
   function boltMesh(b) {
     if (!b.mesh) {
@@ -206,13 +209,13 @@ export function createBallistics(ctx, arsenal) {
     return b.mesh;
   }
 
-  function launch(name, spec, cone, buff) {
+  function launch(name, spec, cone, banked) {
     // Reuse a spare one first, then whichever has been stuck in a wall longest.
     const b = bolts.find((q) => !q.live && q.stuck <= 0) || bolts.filter((q) => !q.live).sort((p, q) => p.stuck - q.stuck)[0];
     if (!b) return;
     scatter(aim.dir, cone, b.dir);
     b.pos.copy(aim.from);
-    b.live = true; b.stuck = 0; b.left = spec.range; b.flown = 0; b.pierced = 0; b.mult = 1; b.spec = spec; b.buff = buff; b.struck.length = 0; b.pin = null;
+    b.live = true; b.stuck = 0; b.left = spec.range; b.flown = 0; b.pierced = 0; b.mult = 1; b.spec = spec; b.banked = banked; b.struck.length = 0; b.pin = null;
     boltMesh(b).visible = true;
     b.mesh.quaternion.setFromUnitVectors(Z, b.dir);
     const h = cast(b.pos, b.dir, spec.range, WORLD, hitC);
@@ -230,11 +233,11 @@ export function createBallistics(ctx, arsenal) {
       const foe = nextFoe(b, reach);
       if (foe) {
         const e = foe.object, step = foe.dist + 0.02;
-        const dmg = b.spec.damage * b.buff * b.mult * partGain(foe.part) * falloff(b.spec.falloff, b.flown + foe.dist);
+        const dmg = b.spec.damage * bankGain(b.banked) * b.mult * partGain(foe.part) * falloff(b.spec.falloff, b.flown + foe.dist);
         S.vfx?.impact?.(foe.point, foe.normal, foe.surface || 'ceramic', 1.8);
         b.pos.copy(foe.point); b.flown += foe.dist; todo -= step;
         b.struck.push(e);
-        const killed = deliver(e, dmg, foe.part, foe.point, foe.normal, b.dir, 'deepline', b.spec);
+        const killed = deliver(e, dmg, foe.part, foe.point, foe.normal, b.dir, 'deepline', b.spec, 'player', b.banked);
         if (killed && !b.pin && LIGHT.has(e.type)) pinBehind(b, e, foe.point);
         b.mult *= 0.78;
         if (++b.pierced >= b.spec.pierce) { retire(b); return; }

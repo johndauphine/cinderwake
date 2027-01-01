@@ -74,23 +74,21 @@ const ventOpen = (k, i) => {
   k.clip('boltback', { i, t: 0.09, gain: 0.6 });
   k.burst({ t: 0.1, bp: 900, bpTo: 4200, sweep: 0.09, q: 0.8, a: 0.03, d: 0.35, gain: 0.45 });
 };
+/** Quick: the gun may fire again 0.12 s after this starts. */
 const ventClose = (k, i) => {
-  k.clip('magin.long', { i, gain: 0.8 });
-  k.clip('boltforward', { i, t: 0.14 });
+  k.burst({ bp: 3400, bpTo: 1200, sweep: 0.05, q: 0.9, a: 0.001, d: 0.05, gain: 0.12 });
+  k.clip('boltforward', { i, lead: 0.02, a: 0.004 });
+  k.clip('magin.long', { i, t: 0.045, lead: 0.015, len: 0.16, a: 0.004, gain: 0.6 });
+  thump(k, 128, 54, 0.09, 0.4, 0.02);
 };
-const ventClean = (k, i) => {
-  const f = [392, 392, 440][i];
-  k.clip('charge.long', { i, gain: 0.6 });
-  k.clip('boltforward', { i, t: 0.07 });
-  thump(k, 128, 47, 0.26, 0.5, 0.07);
-  k.modes({ t: 0.075, mat: 'bowl', f, d: 1.3, bright: 0.66, jitter: 0.004, gain: 0.26 });
-  k.modes({ t: 0.12, mat: 'bowl', f: f * 1.5, d: 1, bright: 0.55, jitter: 0.004, gain: 0.16 });
-  steam(k, 0.08, 0.25, 0.1);
+const ventCold = (k, i) => {
+  k.clip('insert', { i, lead: 0.012, a: 0.004, gain: 0.5 });
+  k.under(base('vent_cold'), i, 0.8);
 };
-const ventScald = (k, i) => {
-  k.clip('impact.metal', { i, rate: 0.85, gain: 0.8 });
-  k.clip('rattle', { i, t: 0.06, gain: 0.6 });
-  k.under(base('vent_scald'), i, 0.45);
+const overheat = (k, i) => {
+  k.clip('boltback', { i, lead: 0.01, a: 0.004, len: 0.12, gain: 0.7 });
+  k.clip('prop.metal', { i, t: 0.09, lead: 0.01, a: 0.004, rate: 0.8 });
+  k.under(base('overheat'), i, 0.55);
 };
 const weaponSwap = (k, i) => {
   k.clip('gear', { i, gain: 0.6 });
@@ -241,9 +239,9 @@ export const RECORDED = {
 
   dry_click: { level: -22, need: ['dry'], make: dryClick },
   vent_open: { dur: 0.65, level: -20, need: ['magout.long', 'boltback'], make: ventOpen },
-  vent_close: { bus: 'weapons', pri: 8, ref: 3, n: 3, dur: 0.65, level: -21, need: ['magin.long', 'boltforward'], make: ventClose },
-  vent_clean: { level: -16, need: ['charge.long', 'boltforward'], make: ventClean },
-  vent_scald: { level: -18, need: ['impact.metal', 'rattle'], make: ventScald },
+  vent_close: { need: ['magin.long', 'boltforward'], make: ventClose },
+  vent_cold: { need: ['insert'], make: ventCold },
+  overheat: { need: ['boltback', 'prop.metal'], make: overheat },
   weapon_swap: { dur: 0.8, level: -23, need: ['gear', 'aim', 'boltback', 'boltforward'], make: weaponSwap },
   splitter: { dense: 1.2, level: -15, need: ['melee', 'impact.metal', 'impact.brick', 'impact.glass'], make: splitter },
   flask_throw: { level: -25, need: ['throw', 'cloth'], make: flaskThrow },

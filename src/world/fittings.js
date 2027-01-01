@@ -14,13 +14,14 @@ PAINT.set(OCHRE, '#a87428').set(TEAL, '#4d7f7c').set(RUST, '#7a4230').set(PALE, 
 export function createFittings(kit) {
   const { rng } = kit;
   const rocks = Array.from({ length: 9 }, (_, i) => rock(rng, 1, i < 5 ? 1 : 2));
+  const pebbles = rocks.slice(0, 5);
   const shards = Array.from({ length: 5 }, () => rock(rng, 1, 0, 0.45));
   const hewn = new Map();
 
   const f = {
     /** A hewn block from a small pool, so hundreds of blocks stay cheap to generate. */
     block(w, h, d, o = {}) {
-      const q = (x) => Math.max(0.15, Math.round(x / 0.15) * 0.15), id = `${q(w).toFixed(2)},${q(h).toFixed(2)},${q(d).toFixed(2)},${o.amp || 0},${o.chip ?? 0},${o.slant ? 1 : 0}${o.joint ? 1 : 0}${o.open ? 1 : 0}${o.flank ? 1 : 0}${o.seam ?? '-'}`;
+      const q = (x) => Math.max(0.15, Math.round(x / 0.15) * 0.15), id = `${q(w).toFixed(2)},${q(h).toFixed(2)},${q(d).toFixed(2)},${o.amp || 0},${o.chip ?? 0},${o.slant ? 1 : 0}${o.joint ? 1 : 0}${o.open ? 1 : 0}${o.flank ? 1 : 0}${o.seam ?? '-'}${o.seg ?? ''}`;
       if (!hewn.has(id)) hewn.set(id, []);
       const pool = hewn.get(id);
       if (pool.length < 4) { pool.push(hewnBlock(q(w), q(h), q(d), rng, o)); return { g: pool[pool.length - 1], s: [w / q(w), h / q(h), d / q(d)] }; }
@@ -98,8 +99,8 @@ export function createFittings(kit) {
     },
     gauge(p, n, r = 0.11) {
       kit.in(facing(p, n), () => {
-        kit.add('brass', lathe([[r * 0.9, -0.05], [r, -0.04], [r * 1.05, 0], [r * 1.05, 0.03], [r * 0.95, 0.045], [r * 0.88, 0.03], [r * 0.86, 0.012]], 20));
-        kit.add('paintedSteel', drum(r * 0.87, 0.01, 18), M(0, 0.01, 0), { tint: PALE, grime: 0 });
+        kit.add('brass', lathe([[r * 0.9, -0.05], [r, -0.04], [r * 1.05, 0], [r * 1.05, 0.03], [r * 0.95, 0.045], [r * 0.88, 0.03], [r * 0.86, 0.012]], 32));
+        kit.add('paintedSteel', drum(r * 0.87, 0.01, 32), M(0, 0.01, 0), { tint: PALE, grime: 0 });
         kit.add('blackIron', chamferBox(r * 0.9, 0.006, 0.008, 0.002), M(0.02, 0.022, 0.01, 0.7));
         kit.add('brass', drum(0.022, 0.12, 8), M(0, -0.1, 0));
       });
@@ -185,8 +186,9 @@ export function createFittings(kit) {
     rubble(x, z, r, n, y = 0, size = 0.16, mat = 'rubble', heap = 0) {
       for (let i = 0; i < n; i++) {
         const t = Math.sqrt(rng()), a = rng() * 6.283, s = size * (0.35 + rng() ** 2 * 1.1) * (1.2 - t * 0.6);
-        const g = rng.pick(rocks);
-        kit.add(mat, g, M(x + Math.cos(a) * t * r, y + heap * (1 - t) ** 1.2 * rng.range(0.5, 1) + s * 0.25, z + Math.sin(a) * t * r, a * 3, rng() * 3, rng() * 3, s), { vary: 0.35, shadow: s > 0.09 });
+        const g = rng.pick(s < 0.4 ? pebbles : rocks);
+        const at = y + heap * (1 - t) ** 1.2 * rng.range(0.5, 1) + s * 0.25;
+        kit.add(mat, g, M(x + Math.cos(a) * t * r, at, z + Math.sin(a) * t * r, a * 3, rng() * 3, rng() * 3, s), { vary: 0.35, shadow: s > 0.15 && at > -1.3 });
       }
     },
     /** Fine chips, instanced. */
@@ -196,7 +198,9 @@ export function createFittings(kit) {
         kit.inst(`chip${k}`, () => shards[k].clone(), mat, M(x + Math.cos(a) * t * r, y + s * 0.2, z + Math.sin(a) * t * r, a * 5, 0, 0, s), tint);
       }
     },
-    rock: () => rng.pick(rocks),
+    /** One instanced stone chip. */
+    chip(m, mat = 'rubble', tint = 1) { const k = rng.int(0, 4); kit.inst(`chip${k}`, () => shards[k].clone(), mat, m, tint); },
+    rock: () => rng.pick(pebbles),
 
     /** Caged bulkhead lamp; returns the lamp position for the light list. */
     lamp(p, out, lit = true) {

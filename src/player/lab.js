@@ -2,9 +2,9 @@
  * Warden bench: lab.html?sys=player[&gun=tidebreaker|hullgate|deepline]&view=<name>[&phase=0..1][&bind=1][&from=<camera>]
  *
  * Still views (idle, or the bind pose with bind=1): front, back, left, right, threequarter, rear34, closeup, helmet,
- *   hands, grip, fore, boots, top.
+ *   hands, grip, fore, boots, top, play (the walking camera), sight (the aiming camera).
  * Cycles: walk, run, strafe, backward, crouch, idle, aim, aimup, aimdown, cover, coverhigh, blindfire, vault, roll, melee,
- *   vent, throw, down, hit. With phase they freeze there: a fraction of the gait, or of the action's length. Without it
+ *   vent (held two seconds; also ventwalk, ventcrouch, ventcover), tap (a 0.2 s vent), throw, down, collapse, sneak (crouched, aiming), hit. With phase they freeze there: a fraction of the gait, or of the action's length. Without it
  *   they play, repeating. `from` picks another camera (any still view, or side).
  * __bench.show(name, { phase, from }) does the same without reloading. __bench.slide() reports foot slip in m/s.
  */
@@ -14,6 +14,7 @@ const CAMS = {
   front: [[0, 1.2, 4.3], [0, 1.0, 0], 32], back: [[0, 1.4, -4.3], [0, 1.0, 0], 32], right: [[-4.3, 1.2, 0], [0, 1.0, 0], 32], left: [[4.3, 1.2, 0], [0, 1.0, 0], 32],
   threequarter: [[-2.3, 1.55, 3.5], [0, 1.0, 0], 32], rear34: [[-1.9, 1.75, -3.1], [0, 1.08, 0], 34], closeup: [[-0.85, 1.75, -1.35], [-0.05, 1.45, -0.1], 34], helmet: [[-0.42, 1.8, 0.95], [0, 1.69, 0], 32],
   hands: [[-1.0, 1.62, 1.1], [-0.02, 1.36, 0.36], 28], grip: [[-1.25, 1.5, 0.35], [-0.12, 1.42, 0.3], 26], fore: [[1.2, 1.55, 0.9], [0, 1.4, 0.42], 28], boots: [[-0.9, 0.5, 1.2], [0, 0.25, 0], 34], top: [[-0.6, 3.6, -1.9], [0, 1.2, 0], 32], side: [[-4.6, 1.2, 0.6], [0, 0.95, 0], 34],
+  play: [[-0.74, 1.68, -2.6], [-0.74, 1.68, 0], 60], sight: [[-0.57, 1.9, -1.22], [-0.57, 1.9, 0], 42],
 };
 
 // Movement state for each cycle; `act` starts a clip.
@@ -22,7 +23,8 @@ const CYCLES = {
   aim: { aim: true }, aimup: { aim: true, pitch: 0.6 }, aimdown: { aim: true, pitch: -0.6 },
   cover: { low: 1, cover: {} }, coverhigh: { cover: { high: true } }, blindfire: { low: 1, cover: {}, blind: true, aimTurn: -1.2 },
   vault: { act: ['vault', { dur: 0.84, blend: 0.1, gun: 'tuck', left: false }] }, roll: { act: ['roll', { dur: 0.8, blend: 0.1, gun: 'tuck' }] }, melee: { act: ['melee', { dur: 0.92, blend: 0.08 }] },
-  vent: { venting: 1.9 }, throw: { throwing: 1.1 }, down: { act: ['kneel', { blend: 0.45, hold: true, gun: 'low', left: false }] }, hit: { hit: 0.6 },
+  vent: { venting: 2.6, open: 2 }, tap: { venting: 0.9, open: 0.2 }, ventwalk: { vz: 2.7, venting: 2.6, open: 2 }, ventcrouch: { low: 1, venting: 2.6, open: 2 }, ventcover: { low: 1, cover: {}, venting: 2.6, open: 2 }, throw: { throwing: 1.1 }, down: { act: ['kneel', { blend: 0.45, hold: true, gun: 'low', left: false }] },
+  collapse: { act: ['collapse', { blend: 0.35, hold: true, gun: 'drop', left: false }] }, sneak: { vz: 1.2, low: 1, aim: true }, hit: { hit: 0.6 },
 };
 const STEP = 1 / 60, PLANT = new THREE.Vector3(0.22, 1.05, -0.09);
 
@@ -64,7 +66,7 @@ export async function lab(ctx, api) {
     } else if (wall) { slab.position.set(pose.pos.x - 0.71, 0.525 * slab.scale.y, pose.pos.z); slab.rotation.y = Math.PI / 2; }
     pose.facing = 0; pose.grounded = true; pose.aim = !!c.aim; pose.firing = !!c.firing; pose.run = !!c.run; pose.low = c.low || 0; pose.cover = c.cover || null; pose.coverSide = 1; pose.blind = !!c.blind;
     pose.aimPitch = c.pitch || 0; pose.aimYaw = c.aimTurn || 0; pose.weapon = ctx.systems.weapons?.current?.object || null;
-    pose.vent = c.venting ? (t % c.venting) / c.venting : 0;
+    pose.vent = !!c.venting && t % c.venting < c.open;
     if (c.act && !anim.action && !frozen) { t = 0; anim.play(...c.act); }
     if (c.throwing) { const k = t % c.throwing; if (k <= dt * 1.01) anim.throwHold(); if (k >= 0.45 && k - dt < 0.45) anim.throwRelease(); }
     if (c.hit) { const k = t % c.hit; if (k <= dt * 1.01) anim.hit(0.4, -0.9, 1.1); }
@@ -88,7 +90,7 @@ export async function lab(ctx, api) {
         for (let i = 0; i < 100; i++) advance(STEP);
         cyc = full; t = 0; slipSum = slipN = 0;
         if (frozen) {
-          if (cyc.act) { anim.play(...cyc.act); const n = Math.round((cyc.act[1].dur || 1.2) * phase / STEP); for (let i = 0; i < n; i++) advance(STEP); }
+          if (cyc.act) { anim.play(...cyc.act); const n = Math.round((cyc.act[1].dur || anim.clips[cyc.act[0]].duration) * phase / STEP); for (let i = 0; i < n; i++) advance(STEP); }
           else if (cyc.throwing || cyc.venting || cyc.hit) { const n = Math.round((cyc.throwing || cyc.venting || cyc.hit) * phase / STEP); for (let i = 0; i < n; i++) advance(STEP); }
           else for (let i = 0; i < 240 && Math.abs(((anim.phase - phase + 1.5) % 1) - 0.5) > 0.02; i++) advance(STEP);
         }

@@ -16,8 +16,11 @@ import { createDial, createPressure, createWavePlate, createClock } from './inst
 import { createReticle } from './reticle.js';
 import { createMarkers } from './markers.js';
 import { createMenus } from './menus.js';
+import { createTips } from './tips.js';
 
 const WEAPON = { tidebreaker: 'Tidebreaker', hullgate: 'Hullgate', deepline: 'Deepline', flask: 'Ember flask' };
+/** Order of the weapon keys, if the weapons system does not give one. */
+const SLOTS = ['tidebreaker', 'hullgate', 'deepline'];
 const PLATE = 'M4 2L30 2L34 14L17 28L0 14z';
 const posOf = (e) => e?.pos || e?.position || e?.root?.position || e?.group?.position || null;
 const gone = (e) => !!(e.dead || e.dying || e.alive === false || (e.hp !== undefined && e.hp <= 0));
@@ -40,21 +43,24 @@ export async function create(ctx) {
   const calm = () => settings.values.reducedFlash;
 
   // ---------------------------------------------------------------- play layer
-  const hurt = el('div', 'hurt', layer), cold = el('div', 'cold', layer);
+  const rim = el('div', 'rim', layer), hurt = el('div', 'hurt', layer), cold = el('div', 'cold', layer);
   const centre = el('div', 'centre', layer), reticle = createReticle(centre), dial = createDial(centre);
   const markers = createMarkers(ctx, el('div', 'abs', layer));
   const area = el('div', 'cw-safearea', layer);
   const plate = createWavePlate(area), pressure = createPressure(area);
   const clock = createClock(el('div', 'top', area));
 
-  const alloy = el('div', 'alloy', area), av = el('div', 'v', alloy, `${glyph('ingot')}<span></span>`).lastChild, gain = el('div', 'gain', alloy);
+  const alloy = el('div', 'alloy', area), av = el('div', 'v', alloy, `${glyph('ingot')}<span></span>`).lastChild, gains = el('div', 'gains', alloy);
   const toasts = el('div', 'toasts', area);
 
   const arms = el('div', 'arms', area), flasks = el('div', 'fl', arms, `${glyph('flask')}<span></span>`), fn = flasks.lastChild;
   const gun = el('div', 'gun', arms), gunIcon = el('div', '', gun), gunName = el('b', '', gun);
+  const rack = el('div', 'rack', area);
 
   const boss = el('div', 'boss', area), bossName = el('div', 'name', boss, 'Crucible Saint'), bar = el('div', 'bar', boss);
-  const lag = el('i', 'lag', bar), fill = el('i', '', bar), under = el('div', 'under', boss), plates = el('div', 'plates', under);
+  const lag = el('i', 'lag', bar), fill = el('i', '', bar), under = el('div', 'under', boss);
+  el('div', 'what', under, 'Core plates');
+  const plates = el('div', 'plates', under);
   const say = el('div', 'say', under), sayHead = el('b', '', say), sayText = el('span', '', say);
   const cores = [0, 1, 2].map(() => {
     const s = el('div', '', plates, `<svg viewBox="0 0 34 30"><path class="o" d="${PLATE}"/><path class="f_" d="M7 5L27 5L30 13.500L17 24L4 13.500z"/><path class="x" d="M8 4L16 12L13 17L20 25"/></svg>`);
@@ -68,6 +74,9 @@ export async function create(ctx) {
   const prompt = el('div', 'prompt plate', layer), phd = el('div', 'hd', prompt), ptitle = el('span', '', phd), purse = el('span', '', phd);
   const opts = el('div', 'opts', prompt), pinfo = el('p', 'info', prompt), keys = el('div', 'keys', prompt), hold = el('div', 'hold', prompt);
 
+  const cap = (key, pad) => `<i class="key ${pad ? 'pad' : ''}">${key}</i>`;
+  const tips = createTips(ctx, layer, settings, (key, button, pad) => cap(pad ? button : key, pad));
+
   const downed = el('div', 'downed', layer, '<div class="sec"><b></b><span></span></div><div class="say"><b></b><span></span></div><div class="bar"><i></i></div>');
   const [dSec, dTitle] = downed.querySelectorAll('b'), [dUnit, dText] = downed.querySelectorAll('span'), dBar = downed.querySelector('i');
   const scores = el('div', 'scores sum plate', layer), scoreBody = el('div', '', scores);
@@ -77,8 +86,8 @@ export async function create(ctx) {
   let W = 1, H = 1, em = 16;
   function resize() {
     W = innerWidth; H = innerHeight;
-    // 16 px at 1920x1080. Never below 12.5 px, so 1280x720 stays readable; ultrawide follows the height.
-    em = Math.max(12.5, 16 * Math.min(H / 1080, W / 1720));
+    // 16 px at 1920x1080. Never below 13 px, so 1280x720 stays readable; ultrawide follows the height.
+    em = Math.max(13, 16 * Math.min(H / 1080, W / 1720));
     root.style.fontSize = `${em}px`;
     for (const g of [dial, plate, pressure, clock]) g.scale(em);
   }
@@ -86,7 +95,24 @@ export async function create(ctx) {
   resize();
 
   // ---------------------------------------------------------------- messages
-  let gainSum = 0, gainT = 0;
+  /** One line for each source of Alloy. Gains from the same source add up while its line is still on screen. */
+  const ledger = new Map();
+  function enter(amount, why) {
+    const key = `${why}${amount < 0}`;
+    let l = ledger.get(key);
+    if (!l) {
+      l = { sum: 0, n: 0, e: el('div', amount < 0 ? 'out' : '', null, '<span></span><b></b>') };
+      ledger.set(key, l);
+      gains.prepend(l.e);
+      if (gains.children.length > 3) for (const [k, o] of ledger) if (o.e === gains.lastChild) { o.e._a?.cancel(); o.e.remove(); ledger.delete(k); }
+    }
+    l.sum += amount; l.n++;
+    l.e.firstChild.textContent = l.n > 1 ? `${why} \u00d7${l.n}` : why;
+    l.e.lastChild.textContent = `${amount < 0 ? '\u2212' : '+'}${Math.abs(l.sum)}`;
+    const line = l;
+    play(l.e, [{ opacity: l.n > 1 ? 1 : 0 }, { opacity: 1, offset: 0.06 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }], { duration: 2800 })
+      .onfinish = () => { line.e.remove(); if (ledger.get(key) === line) ledger.delete(key); };
+  }
   function toast(t) {
     const o = typeof t === 'string' ? { title: t } : t || {};
     const e = el('div', `toast ${o.tone || ''}`, null, `<b>${escapeHtml(o.title)}</b>${o.text ? `<span>${escapeHtml(o.text)}</span>` : ''}`);
@@ -106,11 +132,13 @@ export async function create(ctx) {
   const freeze = (on) => { if (ctx.loop) ctx.loop.paused = on; };
   const lock = () => ctx.systems.input?.lock?.();
   const resume = () => { menus.closeAll(); freeze(false); lock(); };
+  const clearPlay = () => { fallT = -1; black._a?.cancel(); markers.clear(); tips.begin(); toasts.replaceChildren(); gains.replaceChildren(); ledger.clear(); };
 
   const menus = createMenus(ctx, root, settings, {
-    start() { resume(); fallT = -1; black._a?.cancel(); markers.clear(); toasts.replaceChildren(); ctx.systems.horde.start(); },
+    start() { resume(); clearPlay(); ctx.systems.horde.start(); },
     resume,
-    title() { menus.closeAll(); fallT = -1; black._a?.cancel(); freeze(false); ctx.systems.horde.toMenu(); openTitle(); },
+    tips: () => tips.again(),
+    title() { menus.closeAll(); clearPlay(); freeze(false); ctx.systems.horde.toMenu(); openTitle(); },
     perk(i) { resume(); ctx.systems.horde.choosePerk(i); },
   });
   function openTitle() { ctx.systems.input?.unlock?.(); shotT = 0; menus.open('title'); }
@@ -134,7 +162,7 @@ export async function create(ctx) {
   addEventListener('blur', onBlur);
 
   // ---------------------------------------------------------------- events
-  let lowGlow = 0, callT = 0, fallT = -1, fallen = null;
+  let callT = 0, fallT = -1, fallen = null, rackT = 0;
   const off = [
     events.on('hit', (p = {}) => {
       if (p.source === 'horde' || p.source === 'enemy') return;
@@ -144,20 +172,16 @@ export async function create(ctx) {
     events.on('player:damage', (p = {}) => {
       const from = p.from?.isVector3 ? p.from : posOf(p.from) || posOf(p.source), me = ctx.systems.player?.pos, n = p.amount ?? p.damage ?? 15;
       reticle.struck(from && me ? Math.atan2(from.x - me.x, from.z - me.z) : null, n);
-      play(hurt, [{ opacity: Math.min(calm() ? 0.3 : 0.8, 0.25 + n / 60) }, { opacity: lowGlow }], { duration: 520 });
+      play(hurt, [{ opacity: Math.min(calm() ? 0.3 : 0.8, 0.25 + n / 60) }, { opacity: 0 }], { duration: 520 });
     }),
-    events.on('vent:clean', () => dial.burst('clean', calm())),
-    events.on('vent:miss', () => dial.burst('miss', calm())),
+    events.on('vent:cold', () => dial.burst('cold', calm())),
+    events.on('overheat', () => dial.burst('lock', calm())),
     events.on('alloy', ({ amount, why } = {}) => {
-      if (!(amount > 0)) return;
-      gainSum = gainT > 0 ? gainSum + amount : amount;
-      gainT = 1.4;
-      gain.innerHTML = `${escapeHtml(why || '')}<b>+${gainSum}</b>`;
-      play(gain, [{ opacity: 0, transform: 'translateY(.5em)' }, { opacity: 1, transform: 'none', offset: 0.08 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], { duration: 1900 });
+      if (amount) enter(amount, why || 'Alloy');
     }),
     events.on('horde:note', (o) => {
       if (o.tone === 'rule') showBanner(o.title, o.text, 5200);
-      else if (CORE_NOTE.test(o.title) && ctx.systems.horde?.boss) { callT = 5.5; setText(sayHead, o.title); setText(sayText, o.text); } else toast(o);
+      else if (CORE_NOTE.test(o.title) && ctx.systems.horde?.boss) call(o.title, o.text); else toast(o);
     }),
     events.on('horde:deny', () => toast({ title: 'Not enough Alloy', tone: 'bad', ms: 1600 })),
     events.on('wave:start', ({ wave, boss: b, total }) => showBanner(`Wave ${wave}`, b ? 'A Crucible Saint walks out of the kilns' : `${total} Kilnborn`)),
@@ -171,20 +195,25 @@ export async function create(ctx) {
       play(black, [{ opacity: 0 }, { opacity: 1, offset: 0.34 }, { opacity: 1, offset: 0.46 }, { opacity: 0 }], { duration: OVER_BLACK * 2600, easing: 'linear' });
       setTimeout(() => { if (ctx.systems.horde.phase === 'over') menus.open('over'); }, OVER_BLACK * 1450);
     }),
-    events.on('phase', ({ phase }) => { if (phase === 'build' && menus.open_ === 'title') menus.closeAll(); }),
+    events.on('phase', ({ phase, wave }) => {
+      if (phase === 'build' && menus.open_ === 'title') menus.closeAll();
+      if (phase === 'build' && wave === 1) rackT = 7;
+    }),
   ];
+  /** Opens the line beside the Saint's three shields. */
+  function call(title, text, seconds = 5.5) { callT = seconds; setText(sayHead, title); setText(sayText, text); }
 
   // ---------------------------------------------------------------- frame
-  const fwd = new THREE.Vector3(), look = new THREE.Vector3(), threats = [];
+  const fwd = new THREE.Vector3(), look = new THREE.Vector3(), foes = [];
   let bossLag = 1, bossOn = false, promptRev = -1, padKeys = null, listOpen = false, threatT = 0, cost = 0, scoresOn = false;
 
-  const cap = (key, pad) => `<i class="key ${pad ? 'pad' : ''}">${key}</i>`;
-
   function drawPrompt(h, pad) {
-    const p = h?.prompt, o = p?.options[p.sel];
-    setOpacity(prompt, o && !scoresOn ? 1 : 0);
-    listOpen = !!o && !p.brief;
-    if (!o) return;
+    const p = h?.prompt, any = !!p?.options.length;
+    setOpacity(prompt, any && !scoresOn ? 1 : 0);
+    listOpen = any && !p.brief;
+    if (!any) return;
+    // Nothing is marked when Salvage is all there is, until the player picks it.
+    const o = p.options[p.sel];
     setTransform(hold, `scaleX(${p.hold.toFixed(2)})`);
     if (p.rev === promptRev && pad === padKeys) return;
     promptRev = p.rev; padKeys = pad;
@@ -194,28 +223,30 @@ export async function create(ctx) {
     // Every option is listed. One that would do nothing is greyed and shows no price.
     opts.innerHTML = p.options.map((q, i) => `<div class="opt ${i === p.sel ? 'cur' : ''} ${q.ok ? (q.afford ? '' : 'poor') : 'none'}">${stamp(q.glyph)}<b>${escapeHtml(q.label)}</b><span class="cost">${
       !q.ok ? '' : q.cost < 0 ? `+${-q.cost}` : q.cost === 0 ? 'Free' : q.cost}</span></div>`).join('');
-    setText(pinfo, o.ok && !o.afford ? `You need ${o.cost - h.alloy} more Alloy.` : o.text);
-    setClass(pinfo, 'poor', o.ok && !o.afford);
-    const verb = o.id === 'scrap' ? 'salvage' : o.id === 'repair' ? 'repair' : p.kind === 'spot' ? 'build' : 'buy';
-    keys.innerHTML = `${o.ok && o.afford ? `<span>${cap(pad ? 'X' : 'E', pad)}Hold to ${verb}</span>` : ''}${
-      p.options.length > 1 ? `<span>${cap(pad ? '\u25c4' : 'Z')}${cap(pad ? '\u25ba' : 'X')}Previous, next</span>` : ''}`;
+    const buys = o?.ok && o.afford;
+    setText(pinfo, !o ? 'Nothing left to add to this one.' : o.ok && !buys ? `You need ${o.cost - h.alloy} more Alloy.` : o.text);
+    setClass(pinfo, 'poor', !!o?.ok && !buys);
+    const verb = o?.id === 'scrap' ? 'salvage' : o?.id === 'repair' ? 'repair' : p.kind === 'spot' ? 'build' : 'buy';
+    keys.innerHTML = `${buys ? `<span>${cap(pad ? 'X' : 'E', pad)}Hold to ${verb}</span>` : ''}${
+      p.options.length > 1 || !o ? `<span>${cap(pad ? '\u25c4' : 'Z')}${cap(pad ? '\u25ba' : 'X')}Choose</span>` : ''}`;
   }
 
-  /** The nearest enemies, refreshed ten times a second; positions are read live every frame. */
-  function findThreats(dt) {
+  /** Living enemies, nearest first, refreshed ten times a second; positions are read live every frame. */
+  function findFoes(dt) {
     if ((threatT -= dt) > 0) return;
     threatT = 0.1;
-    threats.length = 0;
+    foes.length = 0;
     const me = ctx.systems.player?.pos, list = ctx.systems.enemies?.list;
     if (!me || !list) return;
     for (const e of list) {
       const p = posOf(e);
       if (!p || gone(e)) continue;
       e._hudD = p.distanceToSquared(me);
-      if (list.length <= 3 || e._hudD < 20 * 20) threats.push(e);
+      look.copy(p).project(ctx.camera);
+      e._hudIn = look.z < 1 && Math.abs(look.x) < 0.9;
+      foes.push(e);
     }
-    threats.sort((a, b) => a._hudD - b._hudD);
-    if (threats.length > 6) threats.length = 6;
+    foes.sort((a, b) => a._hudD - b._hudD);
   }
 
   /** Marker `lift` metres above a point. With `me` it shows the distance and hides when the player is there. */
@@ -227,7 +258,7 @@ export async function create(ctx) {
   }
   function drawMarkers(h, st, dt) {
     const me = ctx.systems.player?.pos;
-    markers.begin(W, H, em, h?.phase === 'over' ? null : me);
+    markers.begin(W, H, em, h?.phase === 'over' ? null : me, banner._a?.playState === 'running');
     if (h && !h.stub && me) {
       if (st.phase === 'build') {
         if (h.press?.pos) mark(h.press.pos, 3.1, 'press', 'The Press', me);
@@ -236,9 +267,13 @@ export async function create(ctx) {
         for (const f of h.forts || []) if (f.state === 'empty') { f._hudD = f.pos.distanceToSquared(me); if (f._hudD < nd) { nd = f._hudD; near = f; } }
         for (const f of h.forts || []) if (f.state === 'empty' && (f === near || f._hudD < 13 * 13)) mark(f.pos, 1.1, 'objective', 'Build spot', me);
       } else if (st.phase === 'combat' || st.phase === 'down') {
-        findThreats(dt);
-        // Off-screen enemies get edge markers; the last three are marked wherever they are.
-        for (const e of threats) if (!gone(e)) mark(posOf(e), e.type === 'saint' ? 5.6 : 2.3, 'foe', '', null, 1, st.remaining > 3);
+        findFoes(dt);
+        // Off-screen enemies within 20 m get edge markers; the last three are marked wherever they are.
+        for (let i = 0; i < foes.length && i < 12; i++) {
+          const e = foes[i];
+          if (gone(e) || (foes.length > 3 && e._hudD > 20 * 20)) continue;
+          mark(posOf(e), e.type === 'saint' ? 5.6 : 2.3, 'foe', '', null, 1, st.remaining > 3);
+        }
         for (const f of h.forts || []) {
           if (f.alive && f.flash > 0) f._hudT = 1.6;
           if (f._hudT > 0) { f._hudT -= dt; mark(f.pos, 1.9, 'fort', `${Math.round((f.hp / f.maxHp) * 100)}%`, null, Math.min(1, f._hudT * 2)); }
@@ -251,7 +286,7 @@ export async function create(ctx) {
   }
 
   function update(dt) {
-    const t0 = performance.now(), { horde: h, input } = ctx.systems, st = reader.read(dt);
+    const t0 = performance.now(), { horde: h, input } = ctx.systems, st = reader.read();
     const live = staged || playing(), on = shown && live && menus.open_ !== 'title';
     setOpacity(layer, on ? 1 : 0);
     if (input?.pressed?.('pause') && !staged) pause(true);
@@ -269,20 +304,23 @@ export async function create(ctx) {
       const can = !!h?.canBuild;
       setText(clock.task, can ? 'Build defences' : `Wave ${st.wave} is coming`);
       setText(clock.how, can ? `${st.alloy} Alloy to spend.${listOpen ? '' : ' Go to a build spot.'}` : h?.next?.boss ? 'A Crucible Saint walks with it.' : 'Take cover and get ready.');
-      if (clock.go._pad !== pad) { clock.go._pad = pad; clock.go.innerHTML = `${cap(pad ? 'D-pad down' : 'Enter')}Start the wave now`; }
+      if (clock.go._pad !== pad || clock.go._free !== st.untimed) { clock.go._pad = pad; clock.go._free = st.untimed; clock.go.innerHTML = `${cap(pad ? 'D-pad down' : 'Enter')}${st.untimed ? 'Start the wave when you are ready' : 'Start the wave now'}`; }
     }
     setText(av, `${st.alloy}`);
-    gainT = Math.max(0, gainT - dt);
 
     setText(gunName, WEAPON[st.weapon] || st.weapon);
-    if (gunIcon._g !== st.weapon) { gunIcon._g = st.weapon; gunIcon.innerHTML = glyph(st.weapon); }
+    if (gunIcon._g !== st.weapon) { if (gunIcon._g) rackT = 2.8; gunIcon._g = st.weapon; gunIcon.innerHTML = glyph(st.weapon); }
+    drawRack(st, dt, pad);
     setOpacity(flasks, st.flasks === null ? 0 : st.flasks ? 1 : 0.4);
     if (st.flasks !== null) setText(fn, `${st.flasks}`);
 
     const b = !!st.boss;
     callT = Math.max(0, callT - dt);
     setClass(under, 'call', b && callT > 0);
-    if (b !== bossOn) { bossOn = b; bossLag = 1; if (!b) callT = 0; if (b && st.boss.name) setText(bossName, st.boss.name); }
+    if (b !== bossOn) {
+      bossOn = b; bossLag = 1; callT = 0;
+      if (b) { call('Break the core plates', 'Three seals hold it together. Each shield here is one.', 8); if (st.boss.name) setText(bossName, st.boss.name); }
+    }
     setOpacity(boss, b ? 1 : 0);
     if (b) {
       bossLag += (st.bossHp - bossLag) * (1 - Math.exp(-2.2 * dt));
@@ -294,10 +332,10 @@ export async function create(ctx) {
     drawPrompt(h, pad);
     drawMarkers(h, st, dt);
 
-    // The rim darkens below a third of pressure; its pulse is held steady for reduced flashing.
-    lowGlow = st.hp < 0.34 && st.phase !== 'down' ? (0.34 - st.hp) * 1.9 * (calm() ? 0.8 : 0.8 + 0.2 * Math.sin(ctx.time.t * 5)) : 0;
-    if (hurt._a?.playState !== 'running') { hurt._a?.cancel(); hurt._a = null; setOpacity(hurt, lowGlow); }
     const down = st.phase === 'down';
+    tips.update(st, dt, foes, pad, listOpen || scoresOn || down);
+    // The rim closes in below a third of pressure. It beats like a pulse, or holds steady for reduced flashing.
+    setOpacity(rim, tips.low ? (0.66 + Math.max(0, 0.34 - st.hp)) * (calm() ? 0.9 : 0.86 + 0.14 * Math.sin(ctx.time.t * 6)) : 0);
     setOpacity(cold, down ? 0.92 - 0.3 * st.down : 0);
     setOpacity(downed, down ? 1 : 0);
     if (down) {
@@ -316,11 +354,25 @@ export async function create(ctx) {
     cost += (performance.now() - t0 - cost) * 0.04;
   }
 
+  /** The three guns and the flasks with their keys: shown on a swap, at the start and with the swap tip, then faded out. */
+  let rackSig = '';
+  function drawRack(st, dt, pad) {
+    rackT = Math.max(0, tips.current === 'swap' ? 1 : rackT - dt);
+    setOpacity(rack, listOpen ? 0 : Math.min(1, rackT / 0.5));
+    if (rackT <= 0) return;
+    const sig = `${st.weapon}|${st.flasks}|${pad}`;
+    if (sig === rackSig) return;
+    rackSig = sig;
+    const row = (id, key, on, name) => `<div class="${on ? 'on' : ''}">${key ? cap(key, pad) : '<i></i>'}${glyph(id)}<b>${name}</b></div>`;
+    rack.innerHTML = (ctx.systems.weapons?.ORDER || SLOTS).map((id, i) => row(id, pad ? ['', '\u25c4', '\u25ba'][i] : i + 1, id === st.weapon, WEAPON[id] || id)).join('')
+      + (st.flasks === null ? '' : row('flask', pad ? 'LB' : 'G', false, `Ember flasks, ${st.flasks}`));
+  }
+
   function drawScores(h) {
     const s = h?.stats;
     if (!s) return;
     const r = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-    scoreBody.innerHTML = `<div class="cols"><dl>${r('Kilnborn broken', s.kills)}${r('Executions', s.executions)}${r('Clean Vents', s.cleanVents)}${r('Alloy earned', s.earned)}${r('Times down', s.downs)}</dl><div class="took">${
+    scoreBody.innerHTML = `<div class="cols"><dl>${r('Kilnborn broken', s.kills)}${r('Executions', s.executions)}${r('Hot kills', s.hotKills)}${r('Alloy earned', s.earned)}${r('Times down', s.downs)}</dl><div class="took">${
       h.perks.list.length ? h.perks.list.map(({ def }) => `<div>${stamp(def.glyph)}<span>${escapeHtml(def.name)}</span></div>`).join('') : '<div>No perks yet</div>'}</div></div>`;
   }
 
@@ -377,7 +429,7 @@ export async function create(ctx) {
   if (!staged && !ctx.params.has('autostart') && !ctx.params.has('sys')) openTitle();
 
   return {
-    toast, banner: showBanner, pause, menus, settings, markers, reticle, dial, root, reader,
+    toast, banner: showBanner, pause, menus, settings, markers, reticle, dial, tips, root, reader,
     marker: (o) => markers.add(o),
     show(b) { shown = !!b; root.style.visibility = shown ? '' : 'hidden'; },
     get cost() { return cost; },
@@ -386,7 +438,7 @@ export async function create(ctx) {
     dispose() {
       off.forEach((f) => f());
       black._a?.cancel();
-      reader.dispose(); menus.dispose();
+      tips.dispose(); menus.dispose();
       removeEventListener('resize', resize); removeEventListener('blur', onBlur);
       document.removeEventListener('pointerlockchange', onLock);
       ctx.canvas.removeEventListener('mousedown', onCanvas);

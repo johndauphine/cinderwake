@@ -11,13 +11,14 @@ import { Spring, ease } from './solve.js';
 const V = THREE.Vector3, DEG = Math.PI / 180;
 /** right, up from the feet, back, field of view. Aim sits wide and high, so the receiver shows over the shoulder. over looks across low cover that stands between the lens and her. */
 const FRAMES = {
-  walk: [0.74, 1.68, 2.6, 60], aim: [0.8, 1.84, 1.55, 42], run: [0.5, 1.2, 2.35, 68], low: [0.8, 1.36, 2.5, 60], lowAim: [0.8, 1.8, 1.55, 42], over: [0.7, 1.78, 1.5, 64], high: [0.92, 1.64, 2.5, 60], down: [0.3, 1.0, 2.9, 56],
+  walk: [0.74, 1.68, 2.6, 60], aim: [0.57, 1.9, 1.22, 42], crouch: [0.74, 1.26, 2.35, 60], crouchAim: [0.57, 1.46, 1.22, 42], run: [0.64, 1.2, 2.35, 68], low: [0.8, 1.36, 2.5, 60], lowAim: [0.57, 1.86, 1.22, 42], over: [0.7, 1.78, 1.5, 64], high: [0.92, 1.64, 2.5, 60], down: [0.3, 1.0, 2.9, 56],
 };
 /** The close frame, used in proportion as the boom gets shorter than ROOM. */
-const CLOSE = { right: 0.42, up: 1.84, aimFov: 54, fov: 74 };
-const RATE = { aim: 15, lowAim: 15, run: 6 }, ROOM = 1.4, RADIUS = 0.16;
-/** How far the boom may swing without turning the view: more on the side that brings her back across the frame. */
-const FREE = { near: 34 * DEG, far: 10 * DEG };
+const CLOSE = { right: 0.42, up: 1.84, stoop: 1.45, aimFov: 54, fov: 74 };
+const RATE = { aim: 15, lowAim: 15, crouchAim: 15, run: 6 }, ROOM = 1.4, RADIUS = 0.16;
+/** How far the boom may swing without turning the view. The near side carries her toward the middle and no further: past
+ * it she would stand under the right-hand panels of the screen. */
+const FREE = { near: 13 * DEG, far: 10 * DEG };
 const SWINGS = [12, 24, 36, 48, 60, 72, 84].flatMap((d) => [d * DEG, -d * DEG]), LIFTS = [0.35, 0.7];
 
 export function createCamera(ctx) {
@@ -26,6 +27,8 @@ export function createCamera(ctx) {
   let side = 1, sideGoal = 1, dist = 2.6, first = true, sway = 0, swayK = 0, swing = 0, lift = 0, tight = 0, goalSwing = 0, goalLift = 0, turn = 0, pull = 1;
   const cam = {
     enabled: true, fov: FRAMES.walk[3], fade: 1, distance: 2.6, position: new V(),
+    /** The framings, live. */
+    frames: FRAMES,
     get shoulder() { return sideGoal; }, set shoulder(s) { sideGoal = s < 0 ? -1 : 1; },
     /** Radians the view is turned from the player's yaw to keep her in frame. */
     get turn() { return turn; },
@@ -101,7 +104,7 @@ export function createCamera(ctx) {
     fwd.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
 
     // Out to the shoulder first, then back, so a wall on the right never puts the lens inside it.
-    const bob = Math.sin(2 * sway) * 0.028 * swayK, right = cur[0] + (Math.min(CLOSE.right, cur[0]) - cur[0]) * tight, up = cur[1] + lift + (Math.max(CLOSE.up, cur[1]) - cur[1]) * tight * (s.frame === 'down' ? 0 : 1) + bob;
+    const bob = Math.sin(2 * sway) * 0.028 * swayK, right = cur[0] + (Math.min(CLOSE.right, cur[0]) - cur[0]) * tight, up = cur[1] + lift + (Math.max(s.frame.startsWith('crouch') ? CLOSE.stoop : CLOSE.up, cur[1]) - cur[1]) * tight * (s.frame === 'down' ? 0 : 1) + bob;
     const clear = probe(s.yaw + swing, pitch, right, up, len);
     // In at once, out gently.
     dist = first || clear < dist ? clear : dist + (clear - dist) * ease(7, dt);

@@ -2,9 +2,9 @@
  * Hullgate: a twin-bore scatter gun built from a dockyard line-thrower.
  *
  * Two side-by-side bores sit in one forged gate block. External hammers fall one after the other, a screw-lock wheel
- * on the right seals the breech, and a corrugated copper saddle over the bores takes the heat. The saddle's two
- * clamshell louvres lift like bilge hatches to vent. Charred timber where hands go,
- * because iron gets too hot and rubber would not survive this gun.
+ * on the right seals the breech, and a slide on top jumps back with each charge. A corrugated copper saddle over the bores
+ * takes the heat; its two clamshell louvres lift like bilge hatches to vent. Charred timber where hands go, because iron
+ * gets too hot and rubber would not survive this gun.
  */
 import * as G from '../geo.js';
 import { LOOK, MARK } from '../finish.js';
@@ -19,11 +19,14 @@ export function hullgate(kit) {
   kit.bone('hammerR', [-0.018, 0.118, -0.092]);
   kit.bone('trigger', [0, 0.05, 0.05]);
   kit.bone('wheel', [-0.045, 0.098, 0.05]);
+  kit.bone('slide', [0, 0.15, 0.06]);
   kit.bone('louvreL0', [0.052, 0.147, 0.31]);
   kit.bone('louvreR0', [-0.052, 0.147, 0.31]);
 
   // Hottest where the charges burn; the receiver draws some off behind, and it is dark steel again by the gate block.
   const hot = (x, y, z) => Math.max(0.02, Math.min(1, 1.04 - (z - 0.17) / 0.33, 0.45 + (z - 0.11) / 0.1));
+  // 1 against either bore, falling to 0 about 4 cm out, so the outer edges of thick parts stay dark.
+  const seat = (x, y) => Math.max(0, Math.min(1, 1 - (Math.hypot(Math.abs(x) - GAP, y - BORE) - 0.027) / 0.038));
 
   // Where it gets rubbed: butt, grip heel, gate block, wheel, hammer spurs and the breech shoulder.
   kit.contact([0, 0.08, -0.33], 0.075);
@@ -36,9 +39,16 @@ export function hullgate(kit) {
 
   // Bores.
   for (const s of [-1, 1]) {
-    K(turn([[0.13, 0.034], [0.168, 0.034], [0.174, 0.0275], [0.49, 0.0262], [0.49, 0.024]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => hot(x, y, z) * 0.95 });
+    K(turn([[0.145, 0], [0.145, 0.034], [0.168, 0.034], [0.174, 0.0275], [0.49, 0.0262], [0.49, 0.024]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => hot(x, y, z) * 0.95 });
     K(turn([[0.548, 0.0215], [0.548, 0.0298], [0.552, 0.0325], [0.572, 0.0325], [0.578, 0.0295], [0.578, 0.0232], [0.57, 0.0205], [0.42, 0.0205], [0.42, 0]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => (Math.hypot(Math.abs(x) - GAP, y - BORE) < 0.0225 ? 0.35 : 0.02) });
     for (const z of [0.205, 0.415]) K(turn([[z - 0.007, 0.0265], [z - 0.007, 0.0302], [z + 0.007, 0.0302], [z + 0.007, 0.0265]], { segs: 32 }), 'brass', { at: [s * GAP, BORE, 0] });
+  }
+
+  // Trunnion: one thick forging that carries both breeches, bolted through to the receiver.
+  K(plate([[-0.071, 0.082, 0.009], [-0.056, 0.07, 0.007], [0.056, 0.07, 0.007], [0.071, 0.082, 0.009], [0.071, 0.136, 0.012], [0.052, 0.1525, 0.008], [-0.052, 0.1525, 0.008], [-0.071, 0.136, 0.012]], 0.036, { plane: 'front', bevel: 0.0046, bevelSegs: 2 }), 'blackIron', { at: [0, 0, 0.152], tone: 0.55, glow: (x, y, z) => 0.42 * seat(x, y) });
+  for (const s of [-1, 1]) {
+    kit.fasten(G.hexBolt(0.0056), 'brass', [[s * 0.054, 0.137, 0.1342], [s * 0.056, 0.086, 0.1342]], [0, 0, -1]);
+    K(turn([[0, 0.0165], [0.004, 0.0165], [0.0055, 0.013], [0.009, 0.013], [0.0105, 0.01], [0.0105, 0]], { segs: 28 }), 'brass', { at: [s * 0.0705, 0.108, 0.152], dir: [s, 0, 0], tone: 0.6 });
   }
 
   // Gate block: the forged muzzle that names the gun. Chamfered hard, bolted through, with a lifting eye.
@@ -53,7 +63,7 @@ export function hullgate(kit) {
   }
   K(plate(circle(0.512, 0.166, 0.013, 28), 0.009, { holes: [circle(0.512, 0.168, 0.0068, 18)], bevel: 0.0022 }), 'blackIron');
   K(plate([[0.527, 0.152, 0.002], [0.543, 0.152, 0.002], [0.54, 0.171, 0.003], [0.534, 0.171, 0.003]], 0.006, { bevel: 0.0014 }), 'brass');
-  K(G.rivet(0.0024), 'brass', { at: [0, 0.1665, 0.5325], dir: [0, 0, -1], pulse: 1.9 });
+  K(G.rivet(0.0024), 'brass', { at: [0, 0.1665, 0.5325], dir: [0, 0, -1], lamp: 0.9 });
 
   // Receiver: slab body with stepped shoulders and a lock plate each side.
   const body = [[-0.098, 0.06, 0.008], [-0.03, 0.05, 0.006], [0.092, 0.05, 0.006], [0.15, 0.07, 0.008], [0.15, 0.148, 0.008], [0.12, 0.156, 0.006], [-0.052, 0.156, 0.014], [-0.098, 0.118, 0.012]];
@@ -64,8 +74,10 @@ export function hullgate(kit) {
     const bolts = [[-0.071, 0.081], [-0.068, 0.108], [-0.03, 0.135], [0.095, 0.136], [0.123, 0.126], [0.123, 0.087], [0.078, 0.07], [0.006, 0.07]];
     kit.fasten(G.slotScrew(0.0052), 'brass', bolts.map(([z, y]) => [s * 0.0395, y, z]), [s, 0, 0]);
   }
-  K(plate(rect(-0.036, 0.004, 0.036, 0.024, 0.006), 0.15, { plane: 'front', bevel: 0.0035, bevelSegs: 2 }), 'blackIron', { at: [0, 0.136, 0.06] });
-  for (let i = 0; i < 9; i++) K(plate(rect(-0.0024, -0.0024, 0.0024, 0.0024, 0.001), 0.052, { bevel: 0.001 }), 'blackIron', { at: [0, 0.1605, 0.03 + i * 0.0115], micro: true });
+  // Recoil slide on top: jumps back with each bore and runs home on its spring, in plain sight of the shooter.
+  K(plate([[-0.034, 0.15, 0.002], [0.034, 0.15, 0.002], [0.034, 0.1625, 0.005], [0.024, 0.169, 0.005], [-0.024, 0.169, 0.005], [-0.034, 0.1625, 0.005]], 0.112, { plane: 'front', bevel: 0.0028, bevelSegs: 2 }), 'blackIron', { at: [0, 0, 0.073], bone: 'slide', tone: 0.8 });
+  for (let i = 0; i < 8; i++) K(plate(rect(-0.0024, -0.0026, 0.0024, 0.0026, 0.001), 0.04, { bevel: 0.001, lo: true }), 'brass', { at: [0, 0.1695, 0.034 + i * 0.0102], bone: 'slide', tone: 0.4 });
+  for (const s of [-1, 1]) K(turn([[-0.052, 0], [-0.052, 0.0038], [0.018, 0.0038], [0.018, 0]], { segs: 16, round: 0.0006 }), 'brass', { at: [s * 0.0225, 0.1585, 0], tone: 0.85, wear: 0.8 });
 
   // Breech wheel on the right, with a screw spindle.
   K(turn([[0, 0.0178], [0.004, 0.0178], [0.006, 0.0135], [0.013, 0.0135], [0.0145, 0.0095], [0.024, 0.0095]], { segs: 32 }), 'brass', { at: [-0.0365, 0.098, 0.05], dir: [-1, 0, 0] });
@@ -88,8 +100,8 @@ export function hullgate(kit) {
   // Copper saddle: corrugated plates across both bores.
   const saddle = [[-0.064, 0.092, 0.003], [-0.058, 0.092, 0.003], [-0.0575, 0.118, 0.02], [-0.0345, 0.1405, 0.02], [-0.006, 0.127, 0.01], [0.006, 0.127, 0.01], [0.0345, 0.1405, 0.02], [0.0575, 0.118, 0.02], [0.058, 0.092, 0.003], [0.064, 0.092, 0.003], [0.067, 0.122, 0.02], [0.05, 0.147, 0.012], [-0.05, 0.147, 0.012], [-0.067, 0.122, 0.02]];
   const finGeo = plate(saddle, 0.003, { plane: 'front', bevel: 0.0009, lo: true });
-  for (let i = 0; i < 17; i++) K(finGeo, 'verdigrisCopper', { at: [0, 0, 0.226 + i * 0.0108], glow: (x, y, z) => hot(x, y, z) * (0.92 - 0.4 * Math.min(1, Math.abs(x) / 0.05)), pulse: 0.28 });
-  K(plate(rect(0.222, -0.045, 0.402, 0.045, 0.004), 0.004, { plane: 'top', bevel: 0.001 }), 'blackIron', { at: [0, 0.1375, 0], glow: (x, y, z) => hot(x, y, z), pulse: 0.4, tone: 0.1 });
+  for (let i = 0; i < 17; i++) K(finGeo, 'verdigrisCopper', { at: [0, 0, 0.226 + i * 0.0108], glow: (x, y, z) => hot(x, y, z) * (0.3 + 0.66 * seat(x, y)) });
+  K(plate(rect(0.222, -0.045, 0.402, 0.045, 0.004), 0.004, { plane: 'top', bevel: 0.001 }), 'blackIron', { at: [0, 0.1375, 0], glow: (x, y, z) => hot(x, y, z), tone: 0.1 });
   for (const s of [-1, 1]) {
     const bone = s > 0 ? 'louvreL0' : 'louvreR0';
     // Hatch leaves meet on the centre line and hinge at the outside.
@@ -144,7 +156,10 @@ export function hullgate(kit) {
   kit.node('muzzleL', [GAP, BORE, 0.585]);
   kit.node('muzzleR', [-GAP, BORE, 0.585]);
   kit.node('grip', [0, 0, 0]);
-  kit.node('support', [0, 0.022, 0.306]);
+  kit.node('support', [0, 0.052, 0.306], { up: [0, -1, 0], data: { radius: 0.036, kind: 'handguard' } });
+  kit.node('butt', [0, 0.073, -0.34]);
+  kit.node('cheek', [0, 0.133, -0.24]);
+  kit.ventBar([0.083, 0.128, 0.31], [0.94, 0.34, 0], 0.018);
   kit.node('eject', [-0.045, 0.14, 0.1]);
   kit.node('sight', [0, 0.17, -0.02]);
   kit.node('vent', [0, 0.155, 0.31]);

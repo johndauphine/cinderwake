@@ -3,11 +3,11 @@
  * each wave is made of what it should be, and whether Alloy keeps pace with what there is to buy.
  * Damage to works and visits to the Press are assumed rates, not measured ones.
  */
-import { composeWave, clearPay, payScale, FOES, ACTIVE_CAP } from './composer.js';
+import { composeWave, clearPay, payScale, FOES, ACTIVE_CAP, HOT_PAY } from './composer.js';
 import { FORTS, FORT_TYPES } from './forts.js';
 
-/** @param skill share of kills that are executions, and Clean Vents per minute */
-export function simulateRun(rng, waves = 25, skill = { executions: 0.12, vents: 3 }) {
+/** @param skill share of kills that are executions, and share made with banked heat */
+export function simulateRun(rng, waves = 25, skill = { executions: 0.12, hot: 0.4 }) {
   const rows = [], works = [];
   let alloy = 320, hone = 0;
   for (let w = 1; w <= waves; w++) {
@@ -32,8 +32,7 @@ export function simulateRun(rng, waves = 25, skill = { executions: 0.12, vents: 
     let kills = 0, health = 0, peak = 0;
     for (const t in p.counts) { kills += p.counts[t] * FOES[t].alloy; health += p.counts[t] * FOES[t].hp * p.scaling.hp; }
     for (const g of p.groups) peak = Math.max(peak, g.units.length);
-    const minutes = p.total * 0.055 + (p.boss ? 1.2 : 0.4);
-    const income = Math.round(kills * payScale(w) * (1 + skill.executions * 0.5) + clearPay(w) + skill.vents * minutes * 6 * p.rules.cleanPay);
+    const income = Math.round(kills * payScale(w) * (1 + skill.executions * 0.5) + clearPay(w) + skill.hot * p.total * HOT_PAY * p.rules.hotPay);
     alloy += income;
     rows.push({
       wave: w, boss: p.boss, modifier: p.rules.name, budget: p.budget, total: p.total, counts: p.counts, groups: p.groups.length,

@@ -67,13 +67,16 @@ export function createHarm(ctx, api, ground) {
   }
 
   /** Shove the springs away from the blow, in the body's own frame. */
-  function flinch(e, dir, dmg, at, part) {
+  function flinch(e, dir, dmg, at, part, raw, plate) {
     const f = Math.min(1.6, dmg / (e.spec.poise * 0.9)), c = Math.cos(e.yaw), s = Math.sin(e.yaw);
     const l = Math.hypot(dir.x, dir.z) || 1, lx = dir.x * c - dir.z * s, lz = dir.x * s + dir.z * c, high = at ? THREE.MathUtils.clamp((at.y - e.pos.y) / e.spec.height, 0.2, 1) : 0.6;
     e.push.x = lx / l; e.push.z = lz / l;
+    // Every hit shows, whatever armour made of it. Under rapid fire the jolt starts again from near its peak.
+    const n = e.knock;
+    n.t = n.t < 0.1 ? 0.014 : 0; n.k = THREE.MathUtils.clamp(0.55 + raw / 110, 0.6, 1.25); n.x = e.push.x; n.z = e.push.z; n.plate = plate ? plate.i : -1;
     // Recorded flinches for the two that have a body like ours; springs add the shove, and do all of it for the rest.
     const r = e.react, human = HUMAN[e.type], fresh = human && !e.busy('stagger') && (!r.clip || r.t > 0.16);
-    if (fresh) react(e, part === 'head' ? 'head' : 'chest', e.push, Math.min(1.25, 0.35 + f), human, 0.22 / human);
+    if (fresh) react(e, part === 'head' ? 'head' : 'chest', e.push, Math.min(1.25, 0.5 + f), human, 0.22 / human);
     const k = human ? 3.4 : 5.5;
     kick(e, 5, lz * f * k * high); kick(e, 6, -lx * f * k * high);
     if (at) { const ox = at.x - e.pos.x, oz = at.z - e.pos.z; kick(e, 7, (oz * dir.x - ox * dir.z) * f * 11); }
@@ -113,7 +116,7 @@ export function createHarm(ctx, api, ground) {
       }
     }
     e.hp -= dmg;
-    e.hurt = 1; e.calm = 0; e.flare = Math.min(1, e.flare + dmg / (e.maxHp * 0.6));
+    e.hurt = 1; e.calm = 0; e.flare = Math.min(1, Math.max(0.24, e.flare + dmg / (e.maxHp * 0.6)));
     e.seen = true; e.pressed = Math.min(3, (e.pressed || 0) + 0.7);
 
     if (plate) {
@@ -126,7 +129,7 @@ export function createHarm(ctx, api, ground) {
         else e.poise -= e.spec.poise * 0.35;
       }
     }
-    flinch(e, dir, dmg, point, part);
+    flinch(e, dir, dmg, point, part, hit.damage || 0, plate);
     events.emit('hit', { enemy: e, ...hit, damage: dmg, part, point, dir, weak, surface: weak && bare ? 'core' : 'ceramic' });
     if (e.hp <= 0) { die(e, { ...hit, part, point, dir, weak, execution }); return dmg; }
     if (e.type !== 'saint' || part.startsWith('core')) e.poise -= dmg;

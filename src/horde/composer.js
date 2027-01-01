@@ -29,7 +29,7 @@ const TEMPLATES = [
 
 /** One rule change per block of five waves. Every entry says what the player will feel, and index.js applies it. */
 export const MODIFIERS = {
-  low: { name: 'Low Tide', text: 'Clear air. Clean Vents pay double Alloy.', cleanPay: 2 },
+  low: { name: 'Low Tide', text: 'Clear air. Kills with a hot gun pay double the bonus.', hotPay: 2 },
   surge: {
     name: 'Storm Surge', text: 'Sluices run full. Bigger groups by water, and each surge batters your works.',
     kindBias: { sluice: 3 }, groupScale: 1.3, surgeEvery: 28,
@@ -64,12 +64,12 @@ export function rulesFor(wave) {
   const keys = modifiersFor(wave);
   const rules = {
     keys, name: keys.map((k) => MODIFIERS[k].name).join(' + '), text: keys.map((k) => MODIFIERS[k].text).join(' '),
-    cleanPay: 1, kindBias: { sluice: 1, gantry: 1, kiln: 1 }, groupScale: 1, accuracy: 1, aggression: 1, haze: 1,
+    hotPay: 1, kindBias: { sluice: 1, gantry: 1, kiln: 1 }, groupScale: 1, accuracy: 1, aggression: 1, haze: 1,
     surgeEvery: 0, strikeEvery: 0, burst: false,
   };
   for (const k of keys) {
     const m = MODIFIERS[k];
-    for (const p of ['cleanPay', 'groupScale', 'accuracy', 'aggression', 'haze']) rules[p] *= m[p] || 1;
+    for (const p of ['hotPay', 'groupScale', 'accuracy', 'aggression', 'haze']) rules[p] *= m[p] || 1;
     for (const p of ['surgeEvery', 'strikeEvery', 'burst']) rules[p] = rules[p] || m[p] || rules[p];
     for (const kind in m.kindBias) rules.kindBias[kind] *= m.kindBias[kind];
   }
@@ -148,6 +148,9 @@ export function composeWave(wave, rng) {
 
 /** Share of a kill's listed Alloy that is paid. Crowds grow faster than prices, so late kills are worth less each. */
 export const payScale = (wave) => 1 / (1 + 0.06 * Math.max(0, wave - 4));
+
+/** Extra Alloy for a kill made with banked heat. */
+export const HOT_PAY = 3;
 
 /** Alloy paid for clearing a wave. */
 export const clearPay = (wave) => 90 + wave * 14 + (isBossWave(wave) ? 200 : 0);

@@ -3,6 +3,7 @@
  *
  *   get(name, opts) -> shared, cached MeshStandard/PhysicalMaterial. Equal opts return the same object.
  *     map      'uv' (UVs in metres) | 'object' (projected in the rest pose) | 'world' (projected in world space)
+ *              | 'board' (UVs in metres, u along the part: the default for timber)
  *     tint     colour multiplied into the surface layer; for paintedSteel it is the paint colour
  *     color    paintedSteel only: 'ochre' | 'teal'
  *     scale    1 = true size, 2 = features twice as large
@@ -26,9 +27,9 @@ const col = (hex) => new THREE.Color(hex);
 const BASE = {
   map: 'object', tint: '#ffffff', scale: 1, wear: 0.5, wetness: 0, heat: 0, flow: [0, 1, 0], opacity: 1,
   under: ['#7c7f7e', 0.34, 0.95], edge: 0.4, soft: 0.05, macro: [0.22, 0.1, 0.3, 0], det: [3, 0.18, 0.3, 0.12], normal: 1,
-  porous: 0.3, flags: {}, physical: null, patina: null, grain: 'metal',
+  porous: 0.3, flags: {}, physical: null, patina: null, grain: 'metal', fine: [8, 0.4, 0.2, 0.03],
 };
-const STONE = { under: ['#5d676d', 0.88, 0], edge: 0.3, soft: 0.14, porous: 1, det: [2.2, 0.9, 0.85, 0.14], grain: 'stone' };
+const STONE = { under: ['#5d676d', 0.88, 0], edge: 0.3, soft: 0.14, porous: 1, det: [2.2, 0.9, 0.85, 0.14], grain: 'stone', fine: [7.3, 2.0, 0.75, 0.03] };
 
 /** Runtime defaults per material, merged over BASE and under the caller's opts. */
 const SPEC = {
@@ -36,29 +37,29 @@ const SPEC = {
   basaltFloor: { ...STONE, map: 'world', wetness: 0.75, macro: [0.34, 0.06, 0.1, 0.36], flags: { MT_BLOCKS: 1, MT_ROWS: 1, MT_PUDDLE: 1 }, rows: [5, 0] },
   wetConcrete: { ...STONE, map: 'world', wetness: 0.7, macro: [0.36, 0.06, 0.12, 0], flags: { MT_ROWS: 1, MT_PUDDLE: 1 }, rows: [1, 0] },
   rubble: { ...STONE, wetness: 0.6, macro: [0.4, 0.06, 0.12, 0], flags: { MT_STOCH: 1 } },
-  blackIron: { under: ['#777a79', 0.32, 0.96], edge: 0.42, wetness: 0.4, flags: { MT_STOCH: 1 }, macro: [0.28, 0.1, 0.2, 0], patina: ['#4e3628', 0.74, 0.45, 0.16, 0.9, 0.6, 0.0016] },
-  rivetPlate: { under: ['#7d807e', 0.34, 0.96], wetness: 0.5, flags: { MT_ROWS: 1 }, rows: [2, 0], macro: [0.3, 0.12, 0.3, 0], patina: ['#4c372b', 0.66, 0.3, 0.16, 0.9, 0.5, 0.0014] },
-  verdigrisCopper: { under: ['#8d6f5c', 0.36, 0.9], edge: 0.44, wetness: 0.45, flags: { MT_ROWS: 1 }, rows: [2, 0.5], macro: [0.26, 0.1, 0.1, 0], patina: ['#33727f', 1.27, 0.5, 0.2, 0.84, 0.45, 0.0006, 0.25] },
-  brass: { under: ['#e6cc84', 0.17, 1], edge: 0.55, soft: 0.12, flags: { MT_STOCH: 1 }, macro: [0.08, 0.04, 0.04, 0], det: [5, 0.05, 0.1, 0.1], patina: ['#3a3322', 0.76, 0.2, 0.3, 0.6, 0.35] },
+  blackIron: { under: ['#777a79', 0.32, 0.96], edge: 0.42, wetness: 0.5, flags: { MT_STOCH: 1, MT_EDGE: 1 }, macro: [0.28, 0.1, 0.2, 0], fine: [7.7, 0.9, 0.35, 0.014], patina: ['#46301f', 0.69, 0.45, 0.07, 0.9, 0.75, 0.0018, 1, 0.12] },
+  rivetPlate: { under: ['#7d807e', 0.34, 0.96], wetness: 0.5, flags: { MT_ROWS: 1, MT_EDGE: 1 }, rows: [2, 0], macro: [0.3, 0.12, 0.3, 0], fine: [7.7, 0.7, 0.3, 0.016], patina: ['#46301f', 0.66, 0.3, 0.08, 0.9, 0.65, 0.0015, 1, 0.12] },
+  verdigrisCopper: { under: ['#c98560', 0.27, 0.97], edge: 0.62, wetness: 0.45, flags: { MT_ROWS: 1, MT_EDGE: 1 }, rows: [2, 0.5], macro: [0.26, 0.1, 0.1, 0], fine: [7.9, 0.55, 0.25, 0.018], patina: ['#33626a', 1.16, 0.7, 0.04, 0.82, 0.6, 0.0007, 0.55, 0.5] },
+  brass: { under: ['#cdb07a', 0.2, 1], edge: 0.5, soft: 0.12, flags: { MT_STOCH: 1, MT_EDGE: 1 }, macro: [0.16, 0.08, 0.04, 0], det: [5, 0.06, 0.16, 0.14], fine: [9, 0.14, 0.2, 0.007], patina: ['#30281e', 0.94, 0.3, 0.2, 0.58, 0.6, 0.0003, 0.6, 0.4] },
   gantryGrate: { map: 'uv', under: ['#868a89', 0.3, 0.96], edge: 0, wetness: 0.4, flags: { MT_CUTOUT: 1 }, side: THREE.DoubleSide, macro: [0.3, 0.1, 0.4, 0] },
   roofSheet: { under: ['#8b9190', 0.4, 0.9], wetness: 0.6, macro: [0.34, 0.12, 0.3, 0], patina: ['#5b3f2c', 0.86, 0.9, 0.2, 0.88, 0.5] },
-  paintedSteel: { tint: '#7f7756', under: ['#7b7e7d', 0.36, 0.95], edge: 0.3, soft: 0.03, wetness: 0.4, macro: [0.24, 0.12, 0.1, 0], flags: { MT_CHIP: 1 }, patina: ['#46342a', 0.93, 0, 0.012, 0, 0] },
+  paintedSteel: { tint: '#7d6a3c', under: ['#7b7e7d', 0.36, 0.95], edge: 0.3, soft: 0.03, wetness: 0.5, macro: [0.24, 0.12, 0.1, 0], flags: { MT_CHIP: 1, MT_EDGE: 1 }, fine: [8.3, 0.2, 0.12, 0.03], patina: ['#46301f', 1.01, 0, 0.012, 0, 0] },
   suitPlate: { under: ['#8f9391', 0.27, 0.97], edge: 0.62, soft: 0.05, wetness: 0.35, flags: { MT_STOCH: 1 }, macro: [0.22, 0.16, 0.1, 0], det: [5, 0.07, 0.14, 0.2] },
   canvas: { under: ['#8f866d', 0.95, 0], edge: 0.12, soft: 0.2, porous: 0.9, wetness: 0.3, det: [9, 0.05, 0.1, 0.05] },
   gloves: { under: ['#75614a', 0.8, 0], edge: 0.25, soft: 0.2, porous: 0.6, wetness: 0.3, flags: { MT_STOCH: 1 }, det: [9, 0.05, 0.1, 0.05] },
   straps: { under: ['#8c6b48', 0.75, 0], edge: 0.3, soft: 0.2, porous: 0.6, wetness: 0.3, flags: { MT_STOCH: 1 }, det: [9, 0.05, 0.1, 0.05] },
   rubber: { under: ['#4a4b49', 0.8, 0], edge: 0.3, soft: 0.2, wetness: 0.35, flags: { MT_STOCH: 1 }, det: [7, 0.06, 0.1, 0.06] },
-  visorGlass: { under: ['#2e1f0d', 0.1, 0], edge: 0, wear: 0, macro: [0.06, 0.02, 0, 0], det: [4, 0, 0, 0], flags: { MT_STOCH: 1 },
-    physical: { clearcoat: 1, clearcoatRoughness: 0.05, ior: 1.6, emissive: col('#2a1604'), emissiveIntensity: 0.35 } },
+  visorGlass: { under: ['#2e1f0d', 0.1, 0], edge: 0, wear: 0, opacity: 0.4, macro: [0.06, 0.02, 0, 0], det: [4, 0, 0, 0], fine: [6, 0, 0, 0], flags: { MT_STOCH: 1, MT_GLASS: 1 },
+    physical: { ior: 1.52 } },
   ceramicWhite: { under: ['#8d7a64', 0.88, 0], edge: 0.5, soft: 0.03, flags: { MT_SEAMS: 1 }, macro: [0.1, 0.05, 0.25, 0], det: [6, 0.02, 0.04, 0.03],
     physical: { clearcoat: 0.8, clearcoatRoughness: 0.1 } },
   ceramicCeladon: { under: ['#87735f', 0.88, 0], edge: 0.5, soft: 0.03, flags: { MT_SEAMS: 1 }, macro: [0.12, 0.05, 0.2, 0], det: [6, 0.02, 0.04, 0.03],
     physical: { clearcoat: 0.9, clearcoatRoughness: 0.08 } },
   darkArmature: { under: ['#85868a', 0.28, 1], edge: 0.44, flags: { MT_STOCH: 1 }, macro: [0.24, 0.1, 0.1, 0], det: [6, 0.1, 0.16, 0.12], patina: ['#1d1a18', 0.85, 0.35, 0.4, 0.78, 0.3] },
   moltenSlag: { edge: 0, grain: 'stone', det: [3.2, 0.35, 0.4, 0.08], heat: 0.7, flow: [0.25, 0.1, 0.06], under: ['#4a4340', 0.8, 0], flags: { MT_SLAG: 1 }, wear: 0, macro: [0.2, 0.05, 0, 0] },
-  charredWood: { under: ['#5d452e', 0.75, 0], edge: 0.2, soft: 0.14, porous: 0.9, wetness: 0.5, macro: [0.3, 0.1, 0.4, 0] },
-  rope: { map: 'uv', under: ['#a8946a', 0.95, 0], edge: 0, porous: 0.9, wetness: 0.5, det: [12, 0.04, 0.1, 0.04], macro: [0.3, 0.05, 0.4, 0] },
-  water: { map: 'world', tint: '#0c1a1b', wetness: 1, opacity: 0.82, edge: 0, normal: 0.55, wear: 0.3, flags: { MT_WATER: 1 }, macro: [0, 0, 0, 0], det: [0.9, 0, 0, 0], grain: 'foam', porous: 0,
+  charredWood: { map: 'board', under: ['#6b5741', 0.8, 0], edge: 0.35, soft: 0.14, porous: 0.9, wetness: 0.5, macro: [0.26, 0.08, 0.3, 0], det: [3, 0.1, 0.2, 0.1], fine: [11, 0.8, 0.4, 0.012], flags: { MT_BOARDS: 1, MT_EDGE: 1 }, rows: [4, 0] },
+  rope: { map: 'uv', under: ['#a8946a', 0.95, 0], edge: 0, porous: 0.9, wetness: 0.5, det: [12, 0.08, 0.2, 0.04], fine: [19, 0.5, 0.35, 0], macro: [0.3, 0.05, 0.4, 0] },
+  water: { map: 'world', tint: '#0a1718', wetness: 1, opacity: 0.86, edge: 0, normal: 0.55, wear: 0.3, flags: { MT_WATER: 1 }, macro: [0, 0, 0, 0], det: [0.9, 0, 0, 0], grain: 'foam', porous: 0,
     physical: { ior: 1.33 } },
 };
 
@@ -68,8 +69,8 @@ const ALIAS = {
   verdigris: ['verdigrisCopper'], wood: ['charredWood'], timber: ['charredWood'], ceramic: ['ceramicWhite'],
   steel: ['darkArmature', { tint: '#ffffff', wear: 0.72 }], bronze: ['brass', { tint: '#c99a78', wear: 0.35 }],
 };
-const PAINT = { ochre: '#7f7756', teal: '#526b69' };
-const MODE = { world: 0, object: 1, uv: 2 };
+const PAINT = { ochre: '#7d6a3c', teal: '#4a6a69' };
+const MODE = { world: 0, object: 1, uv: 2, board: 2 };
 
 const DETAIL = /* glsl */`
 uniform sampler2D nA, nB; out vec4 o;
@@ -149,10 +150,11 @@ export async function create(ctx) {
     const spec = { ...BASE, ...SPEC[name], ...opts }, set = sets[name], size = RECIPES[name].size * spec.scale;
     if (opts.color && PAINT[opts.color]) spec.tint = PAINT[opts.color];
     const tint = col(spec.tint);
-    // Weathered paint: callers name the hue, the sun and salt have taken nearly half of its strength.
-    if (name === 'paintedSteel') { const l = tint.r * 0.2126 + tint.g * 0.7152 + tint.b * 0.0722; tint.lerp(col(0).setRGB(l * 0.92, l, l * 1.12), 0.45); }
+    // Weathered paint: callers name the hue, sun and salt have taken a quarter of its strength.
+    if (name === 'paintedSteel') { const l = tint.r * 0.2126 + tint.g * 0.7152 + tint.b * 0.0722; tint.lerp(col(0).setRGB(l * 0.92, l, l * 1.12), 0.25); }
     const flags = { MT_MAP: MODE[spec.map] ?? 1, ...spec.flags };
     if (spec.wetness > 0) flags.MT_WET = 1;
+    if (spec.map === 'board') flags.MT_ALONG = 1;
     if (spec.patina && !flags.MT_CHIP) flags.MT_PATINA = 1;
     const u = {
       ...shared, mtDetail: detail[spec.grain],
@@ -163,14 +165,15 @@ export async function create(ctx) {
       mtWearP: { value: new THREE.Vector4(spec.under[1], spec.under[2], spec.edge, spec.soft) },
       mtMacro: { value: new THREE.Vector4(...spec.macro) },
       mtDet: { value: new THREE.Vector4(...spec.det) },
+      mtFine: { value: new THREE.Vector4(...spec.fine) },
       mtMisc: { value: new THREE.Vector4(spec.normal, spec.heat, spec.porous, spec.wetness) },
       mtFlow: { value: new THREE.Vector4(...spec.flow, spec.opacity) },
     };
     if (spec.patina) {
-      const [c, amount, streak, soft, rough, stain, lift = 0.0004, broad = 1] = spec.patina;
+      const [c, amount, streak, soft, rough, stain, lift = 0.0004, broad = 1, rub = 0] = spec.patina;
       u.mtPat = { value: new THREE.Vector4(...col(c).toArray(), amount) };
       u.mtPatB = { value: new THREE.Vector4(streak, soft, rough, stain) };
-      u.mtPatC = { value: new THREE.Vector2(lift, broad) };
+      u.mtPatC = { value: new THREE.Vector3(lift, broad, rub) };
     }
     const m = spec.physical ? new THREE.MeshPhysicalMaterial(spec.physical) : new THREE.MeshStandardMaterial();
     m.roughness = 1; m.metalness = 1;
@@ -183,7 +186,8 @@ export async function create(ctx) {
       m.map = set.a;
       m.alphaTest = 0.38; // below the mean coverage, so the coarse mips used for shadows stay solid
     }
-    if (spec.flags.MT_WATER) { m.transparent = true; m.depthWrite = false; }
+    if (spec.flags.MT_WATER || spec.flags.MT_GLASS) { m.transparent = true; m.depthWrite = false; }
+    m.premultipliedAlpha = !!spec.flags.MT_GLASS;
     return dress(m, { name, opts, flags, uniforms: u });
   }
 
@@ -197,6 +201,8 @@ export async function create(ctx) {
     }) });
     m.onBeforeCompile = (shader) => {
       patchSurface(shader, state.flags, state.uniforms);
+      // Glass blends as reflections plus what comes through, so its highlights must not fade with its opacity.
+      if (state.flags.MT_GLASS) shader.fragmentShader = shader.fragmentShader.replace('#include <premultiplied_alpha_fragment>', '');
       if (state.flags.MT_CUTOUT) shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', '');
     };
     m.customProgramCacheKey = () => `mt:${Object.entries(state.flags).sort().join()}`;

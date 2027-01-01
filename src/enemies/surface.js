@@ -3,7 +3,7 @@
  * bone texture, crackle glaze, breaks with real depth that open with damage, chipped rims, maker's marks, core glow
  * in the cavities, and a crusted slag core.
  *
- * Per-bone state texel: x damage 0..1, y heat 0..1.5, z seed of this enemy, w molten level (belly charge, pours).
+ * Per-bone state texel: x damage 0..1, y heat 0..1.5, z seed of this enemy, w how far the slag's crust has melted away.
  */
 import * as THREE from 'three';
 import { MATS } from './kit.js';
@@ -284,12 +284,12 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   vec4 f = kTri(q + (kLo.gba - 0.5) * vec3(0.05, 0.22, 0.04), kw);
   vec3 look = kRot * normalize(vKEye), under = (look - kn * dot(look, kn)) * -0.035;
   vec4 f2 = kTri((q + under) * 2.3 + 3.7 + (f.b - 0.5) * 0.35, kw);
-  float t = clamp(kHeat, 0.0, 1.5) * (0.74 + 0.26 * f.b) + vKState.w * 0.25;
+  float t = clamp(kHeat, 0.0, 1.5) * (0.74 + 0.26 * f.b), melt = vKState.w * min(kHeat, 1.0);
   // Tears follow the zero line of the noise; the deeper layer shows only inside the wider ones.
   float r1 = abs(f.b - 0.5 + (f2.a - 0.5) * 0.07) * 3.0, r2 = abs(f2.b - 0.5 + (kHi.a - 0.5) * 0.1) * 2.6;
   float open = mix(0.05, 0.24, smoothstep(0.15, 1.3, t));
   float tear = 1.0 - smoothstep(open * 0.3, open, r1), seep = 1.0 - smoothstep(open * 0.1, open * 0.75, r2);
-  float bright = max(tear * (0.55 + 0.45 * seep), seep * 0.62);
+  float bright = max(max(tear * (0.55 + 0.45 * seep), seep * 0.62), melt * (0.8 + 0.25 * f.b));
   float facing = clamp(dot(normalize(vViewPosition), normalize(vNormal)), 0.0, 1.0);
   float temp = t * mix(0.1 + 0.2 * smoothstep(0.45, 0.7, f2.b), 1.0, bright) * mix(0.72, 1.0, facing);
   kEm += kFire(temp) * 1.45;

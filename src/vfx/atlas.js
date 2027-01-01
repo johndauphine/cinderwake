@@ -1,31 +1,38 @@
 /**
- * Sprite atlases, generated on the GPU once at load.
+ * Sprite layers, put together once at load.
  *
- * Smoke, fire, dust and wisps are real volumes: each flipbook frame is baked to a small 3D density field, then
- * ray-marched once for the view and once per light axis. The result is a "six-way" sprite:
+ * Fire, smoke, steam, dust and splashes are flipbooks baked from our own fluid solver (tools/fluid, tools/bake_vfx.py).
+ * Flat shapes (sparks, chips, droplets, slag) and the faint wisps are drawn here by shaders. All share one layout:
  *   A.rgba = light arriving from sprite right, left, up, down
  *   B.rgba = light from the viewer side, light from behind, heat (emission), coverage
- * The particle shader can then relight any sprite from any direction with one weighted sum. Flat shapes (sparks,
- * flashes, chips, droplets) are drawn into the same layout so everything goes through one draw call.
+ * The particle shader can then relight any sprite from any direction with one weighted sum, in one draw call.
  */
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { NOISE } from './glsl.js';
+import { LayerPacker, loadClips, motionTexture } from './flipbooks.js';
 
-const SIZE = 256;
 const VOL = 96;
 
-/** Sprite name -> { base layer, frame count }. Volumes first, flat shapes after. */
-export const SPRITE = {};
-const VOLUMES = [['billow', 0, 24, 3], ['billowB', 0, 24, 11], ['wisp', 1, 16, 5], ['flame', 2, 16, 7], ['jet', 3, 16, 9],
-  ['dust', 4, 16, 13], ['splash', 5, 12, 17]];
+/** Baked clips and their frame counts. They come first, so a layer below CLIP_LAYERS has motion data. */
+const CLIPS = [['blast', 16], ['blastB', 16], ['puff', 14], ['column', 10], ['steam', 10], ['flame', 14], ['dust', 12],
+  ...[0, 1, 2, 3, 4, 5].map((i) => [`muzzle${i}`, 1]), ...[0, 1, 2, 3, 4, 5].map((i) => [`star${i}`, 1]), ...[0, 1, 2, 3].map((i) => [`splash${i}`, 5])];
 const SHAPES = [
-  ['glow', 0, 1], ['spark', 1, 1], ['ember', 2, 1], ['star', 3, 4], ['side', 4, 4], ['ring', 5, 1], ['drop', 6, 2],
-  ['streak', 7, 1], ['ripple', 9, 1], ['chip', 10, 4], ['sheet', 11, 2], ['slag', 12, 4], ['tracer', 13, 1], ['melt', 14, 2], ['pool', 15, 1],
+  ['glow', 0, 1], ['spark', 1, 1], ['ember', 2, 1], ['ring', 5, 1], ['drop', 6, 2], ['streak', 7, 1], ['ripple', 9, 1],
+  ['chip', 10, 4], ['sheet', 11, 2], ['slag', 12, 4], ['tracer', 13, 1], ['melt', 14, 2], ['pool', 15, 1],
 ];
-let layers = 0;
-for (const [name, , n] of [...VOLUMES, ...SHAPES]) { SPRITE[name] = { base: layers, count: n }; layers += n; }
+const WISP_FRAMES = 8;
 
+/** Sprite name -> { base layer, frame count }. */
+export const SPRITE = {};
+let layers = 0;
+const lay = (name, n) => { SPRITE[name] = { base: layers, count: n }; layers += n; };
+CLIPS.forEach(([name, n]) => lay(name, n));
+export const CLIP_LAYERS = layers;
+lay('wisp', WISP_FRAMES);
+SHAPES.forEach(([name, , n]) => lay(name, n));
+// Single-frame flashes next to each other double as one sprite with six variants.
+SPRITE.muzzle = { base: SPRITE.muzzle0.base, count: 6 }; SPRITE.star = { base: SPRITE.star0.base, count: 6 };
 /** Decal name -> { base layer, variants }. */
 export const DECAL = {};
 const DECALS = [['stone', 0, 3], ['metal', 1, 2], ['ceramic', 2, 2], ['wood', 3, 2], ['scorch', 4, 2], ['gouge', 6, 1], ['crater', 7, 2]];
@@ -57,43 +64,8 @@ const DENSITY_FRAG = /* glsl */`${HEAD}
 layout(location = 0) out vec4 o;
 uniform sampler3D uNoise;
 uniform float uZ, uT;
-uniform int uKind, uSeed;
+uniform int uSeed;
 ${NOISE}
-float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
-
-vec2 billow(vec3 p, bool dusty){
-  float open = 1.0 - exp(-3.2 * uT);
-  float R = mix(0.66, 0.90, open);
-  float d = length(p) - R * 0.62;
-  for (int i = 0; i < 14; i++) {
-    vec3 h = hash1(i, uint(uSeed)), g = hash1(i + 40, uint(uSeed));
-    // Lobes sit on a jittered spiral, so the ball stays full from every side without looking regular.
-    float y = 1.0 - (float(i) + 0.5) / 7.0, a = float(i) * 2.39996 + float(uSeed);
-    vec3 dir = normalize(vec3(cos(a) * sqrt(1.0 - y * y), y, sin(a) * sqrt(1.0 - y * y)) + (h - 0.5) * 0.7);
-    d = smin(d, length(p - dir * R * mix(0.40, 0.66, g.x)) - R * mix(0.24, 0.42, g.y), 0.09);
-  }
-  // Noise drifts inward relative to the surface, which reads as the skin rolling outward.
-  vec3 off = vec3(float(uSeed) * 0.137, float(uSeed) * 0.291, 0.0);
-  vec3 q = p * (0.62 - 0.16 * open) + off;
-  vec4 n = texture(uNoise, q), m = texture(uNoise, q * 2.3 + n.rgb * 0.10 + 0.31);
-  float crease = 1.0 - n.g;
-  d -= (n.g - 0.46) * 0.42 + (n.r - 0.5) * 0.30 + (m.g - 0.45) * 0.17 + (m.b - 0.5) * 0.10 + (m.a - 0.45) * 0.055;
-  float edge = dusty ? mix(0.40, 0.62, uT) : mix(0.045, 0.20, uT);
-  float rho = smoothstep(dusty ? 0.06 : 0.0, -edge, d);
-  // Dust is a cloud of grains, not a skin: no hard outline, uneven all the way through.
-  if (dusty) rho = pow(rho, 1.5) * (0.35 + 1.1 * n.b) * (0.6 + 0.8 * m.g);
-  float frayed = texture(uNoise, p * 0.9 + off + vec3(0.0, -uT * 0.2, 0.4)).b;
-  rho = clamp(rho - max(0.0, uT - 0.15) * 1.55 * smoothstep(0.72, 0.30, frayed), 0.0, 1.0);
-  // Hot everywhere at first, then only deep inside and in the creases.
-  float cool = uT * 2.4;
-  float heat = smoothstep(-0.10 + cool * 0.1, -0.34, d - (crease - 0.5) * 0.34);
-  // Cool skin over hot creases: that contrast is what makes a fireball look dense.
-  // Folded ridges break the creases up; lumps alone would leave dark round cells.
-  float fold = 1.0 - abs(m.b * 2.0 - 1.0) * 1.8, vein = smoothstep(0.42, 0.76, crease * 0.45 + fold * 0.30 + n.b * 0.28);
-  heat = mix(0.62 + 0.38 * vein, heat * (0.12 + 0.95 * vein), clamp(cool, 0.0, 1.0));
-  return vec2(rho, heat);
-}
-
 vec2 wisp(vec3 p){
   vec3 off = vec3(float(uSeed) * 0.17, uT * 0.10, uT * 0.16);
   vec3 warp = texture(uNoise, p * 0.28 + off).rgb - 0.5;
@@ -104,66 +76,10 @@ vec2 wisp(vec3 p){
   return vec2(clamp(rho * mix(1.4, 0.75, uT), 0.0, 1.0), 0.6 + 0.6 * n.r);
 }
 
-vec2 flame(vec3 p){
-  float y = p.y * 0.5 + 0.5;
-  vec3 s = vec3(p.x * 0.5, p.y * 0.36 - uT, p.z * 0.5) + float(uSeed) * 0.13;
-  vec3 warp = (texture(uNoise, s * vec3(1.0, 1.0, 1.0)).rgb - 0.5);
-  vec4 n = texture(uNoise, vec3(p.x * 0.9, p.y * 0.45 - uT, p.z * 0.9) + warp * 0.22 + 0.37);
-  vec2 c = p.xz + warp.xz * 0.95 * y;
-  // Widest at the foot: a flame stands on its fuel, it does not hang from a point.
-  float R = 0.52 * mix(0.86, 1.0, smoothstep(0.0, 0.18, y)) * pow(max(1.0 - y, 0.0), 0.72) + 0.03;
-  float d = length(c) - R - (n.g - 0.52) * 0.62 * (0.25 + y) - (n.a - 0.45) * 0.10;
-  float rho = smoothstep(0.02, -0.13, d) * smoothstep(0.02, 0.20, y + (n.b - 0.5) * 0.34 + (n.a - 0.45) * 0.16);
-  float heat = mix(1.15, 0.55, y) * smoothstep(0.03, -0.20, d) + 0.12;
-  return vec2(rho, heat);
-}
-
-vec2 jet(vec3 p){
-  float reach = mix(0.45, 1.92, 1.0 - exp(-4.2 * uT));
-  float y = (p.y + 1.0) / reach;
-  float ang = atan(p.z, p.x);
-  vec3 off = vec3(float(uSeed) * 0.21, -uT * 0.55, 0.0);
-  // Fingers: noise that depends on direction from the nozzle, so the plume breaks into separate throws.
-  vec3 dir = normalize(vec3(p.x, (p.y + 1.05) * 0.55, p.z));
-  float finger = texture(uNoise, dir * 0.55 + float(uSeed) * 0.31).r;
-  vec4 n = texture(uNoise, p * 0.62 + off);
-  float len = mix(0.45, 1.12, smoothstep(0.30, 0.70, finger));
-  float R = 0.045 + 0.46 * pow(max(y, 0.0), 0.85) * reach * 0.52;
-  float d = max(length(p.xz) - R, (y - len) * 0.6) - (n.g - 0.48) * 0.34 * (0.15 + y) - (n.a - 0.45) * 0.12 * (0.2 + y);
-  float rho = smoothstep(0.0, -mix(0.06, 0.22, uT), d) * smoothstep(-0.98, -0.93, p.y);
-  rho *= smoothstep(uT * 1.25 - 0.55, uT * 1.25 - 0.10, y + 0.12);
-  rho = clamp(rho - uT * uT * 1.25 * smoothstep(0.70, 0.32, n.b), 0.0, 1.0);
-  return vec2(rho, 1.1 - y * 0.8);
-}
-
-/** Splash crown: a thin flared wall that climbs, splits into fingers, and sheds beads. */
-vec2 crown(vec3 p){
-  float y = p.y * 0.5 + 0.5, a = atan(p.z, p.x), r = length(p.xz);
-  vec2 c = vec2(cos(a), sin(a));
-  vec4 f = texture(uNoise, vec3(c * 0.34, uT * 0.10) + 0.13), g = texture(uNoise, vec3(c * 0.80, y * 0.35 - uT * 0.45) + 0.41);
-  vec4 b = texture(uNoise, p * 0.95 + vec3(0.0, -uT * 0.3, 0.2));
-  float rise = sin(3.14159 * min(uT * 0.86 + 0.14, 1.0));
-  float top = rise * mix(0.12, 0.80, smoothstep(0.30, 0.74, f.r * 0.6 + g.b * 0.4));
-  float wall = mix(0.13, 0.46, sqrt(uT)) + y * (0.20 + 0.45 * uT) + (f.b - 0.5) * 0.24;
-  float k = clamp(y / max(top, 0.02), 0.0, 1.5);
-  float thick = mix(0.075, 0.020, min(k, 1.0)) * (1.0 - 0.5 * uT);
-  float rho = smoothstep(thick, thick * 0.2, abs(r - wall)) * smoothstep(1.05, 0.80, k);
-  rho *= mix(1.0, smoothstep(0.44, 0.60, g.g), smoothstep(0.15, 0.75, k + uT * 0.55));
-  // Beads fly ahead of the lip.
-  float shell = smoothstep(0.20, 0.0, abs(r - wall * 1.08)) * smoothstep(top * 1.7 + 0.10, top * 0.5, y) * smoothstep(0.03, 0.12, y);
-  rho = max(rho, smoothstep(0.68, 0.78, b.a) * shell * smoothstep(0.05, 0.25, uT));
-  float foam = smoothstep(0.10, 0.0, y) * smoothstep(wall + 0.10, wall - 0.10, r) * (0.3 + g.r) * 0.7;
-  // Seen from above the foot is the near half of an ellipse, not a straight line.
-  float q = clamp(p.x / (wall + 0.06), -1.0, 1.0), rim = 0.20 * (1.0 - sqrt(1.0 - q * q));
-  float foot = smoothstep(rim, rim + 0.10, y + (b.r - 0.5) * 0.10);
-  return vec2(max(rho, foam) * foot * smoothstep(1.0, 0.55, uT), 0.0);
-}
-
 void main(){
   vec3 p = vec3(vUv, uZ) * 2.0 - 1.0;
-  vec2 r = uKind == 0 ? billow(p, false) : uKind == 1 ? wisp(p) : uKind == 2 ? flame(p) : uKind == 3 ? jet(p) : uKind == 4 ? billow(p, true) : crown(p);
+  vec2 r = wisp(p);
   vec3 w = smoothstep(vec3(1.0), vec3(0.88), abs(p));
-  if (uKind == 3 || uKind == 5) w.y = smoothstep(1.0, 0.88, p.y);   // these stand on the lower edge
   o = vec4(r.x * w.x * w.y * w.z, clamp(r.y * 0.5, 0.0, 1.0), 0.0, 1.0);
 }`;
 
@@ -205,7 +121,6 @@ layout(location = 0) out vec4 oA;
 layout(location = 1) out vec4 oB;
 uniform sampler3D uNoise;
 uniform int uKind, uIndex;
-uniform float uT;
 ${NOISE}
 vec4 N(vec3 p){ return texture(uNoise, p); }
 float seed;
@@ -217,7 +132,6 @@ void surface(vec3 n, float ao, float heat, float alpha){
 }
 void emissive(float heat){ oA = vec4(0.0); oB = vec4(0.0, 0.0, clamp(heat, 0.0, 1.0), 0.0); }
 
-float height(vec2 p, float s){ return N(vec3(p, s)).r * 0.65 + N(vec3(p * 2.1, s + 0.4)).g * 0.35; }
 
 void main(){
   vec2 p = vUv * 2.0 - 1.0;
@@ -240,32 +154,6 @@ void main(){
     vec4 n = N(vec3(p * 0.35 + 0.4, 0.3));
     float d = r - 0.42 - (n.r - 0.5) * 0.9;
     emissive((smoothstep(0.12, -0.25, d) + 0.18 * smoothstep(0.6, 0.0, d)) * win);
-  } else if (uKind == 3) {
-    // Muzzle star seen from the front: a few uneven gas jets, ragged at the edge, with a small solid core.
-    int petals = 4 + (uIndex * 3) % 3;
-    float a = th / 6.2831853 * float(petals) + hash1(uIndex, 5u).x;
-    float id = floor(a), f = abs(fract(a) - 0.5) * 2.0;
-    vec3 h = hash1(int(mod(id, float(petals))) + uIndex * 9, 17u);
-    vec4 n = N(vec3(p * 0.55 + seed * 3.0, seed));
-    vec4 m = N(vec3(p * 1.5 + n.rg * 0.25, seed + 0.3));
-    float len = mix(0.38, 0.98, h.x), wide = mix(0.45, 0.9, h.y);
-    float reach = len * pow(max(1.0 - f * wide, 0.0), 1.7) + 0.13;
-    float q = r / reach + (n.g - 0.5) * 0.75 + (m.g - 0.5) * 0.45 * smoothstep(0.05, 0.5, r);
-    float body = smoothstep(1.02, 0.25, q);
-    float hot = smoothstep(0.62, 0.05, q) + smoothstep(0.20, 0.04, r);
-    emissive((body * 0.42 * (0.55 + 0.9 * m.r) + hot * 0.62) * win);
-  } else if (uKind == 4) {
-    // Side view of the gas jet: nozzle at the bottom centre, a pinch, then a ragged ball that tears off.
-    float y = p.y * 0.5 + 0.5;
-    vec4 n = N(vec3(p.x * 0.55, p.y * 0.42 + seed * 5.0, seed));
-    vec4 m = N(vec3(p.x * 1.3, p.y * 0.95 + seed * 3.0, seed + 0.5) + n.rgb * 0.12);
-    float reach = mix(0.72, 0.96, hash1(uIndex, 9u).x);
-    float prof = 0.10 + 0.13 * smoothstep(0.16, 0.0, y) + 0.40 * sin(3.14159 * clamp(pow(y / reach, 0.85), 0.0, 1.0));
-    prof *= smoothstep(reach + 0.03, reach * 0.55, y);
-    float q = abs(p.x + (n.r - 0.5) * 0.7 * y) / max(prof, 1e-3) + (n.g - 0.5) * 1.3 * y + (m.g - 0.5) * 0.9 * y;
-    float body = smoothstep(1.05, 0.3, q);
-    float hot = smoothstep(0.75, 0.0, q) * smoothstep(0.75, 0.05, y);
-    emissive((body * 0.45 * (0.5 + m.r) + hot * 0.75) * smoothstep(0.0, 0.025, y) * smoothstep(reach * 0.94, reach * 0.62, y + (m.b - 0.5) * 0.25) * win);
   } else if (uKind == 5) {
     // Shock ring: sharp leading edge, soft and broken behind.
     vec2 c = vec2(cos(th), sin(th));
@@ -325,15 +213,17 @@ void main(){
   } else if (uKind == 12) {
     // Slag puddle: dark crust plates over a glowing seam network.
     vec4 n = N(vec3(p * 0.45 + seed * 4.0, seed)), m = N(vec3(p * 0.42 + n.rg * 0.10, seed + 0.2));
-    // Arms and lobes differ per variant, so no two splats share an outline.
+    // A few broad lobes, different per variant: thick liquid pulls itself round.
     vec2 c = vec2(cos(th), sin(th));
-    float arm = N(vec3(c * 0.55 + seed * 9.0, seed)).r - 0.5, d = r - 0.52 - (n.r - 0.5) * 0.8 - arm * 1.1;
+    float arm = N(vec3(c * 0.16 + seed * 9.0, seed)).r - 0.5, d = r - 0.66 - (n.r - 0.5) * 0.30 - arm * 0.55;
     float body = smoothstep(0.03, -0.05, d);
-    float seam = (smoothstep(0.38, 0.20, m.g) + 0.4 * smoothstep(0.62, 0.80, n.b)) * smoothstep(0.0, -0.30, d);
+    // Crust closes from the rim inward; the middle stays open longest.
+    float crack = exp(-pow((m.g - 0.5) / 0.045, 2.0)) + 0.6 * exp(-pow((m.b - 0.5) / 0.030, 2.0));
+    float seam = min(crack * 0.8 + 0.5 * smoothstep(0.60, 0.05, r) * smoothstep(0.35, 0.65, n.b), 1.0) * smoothstep(0.0, -0.22, d);
     float e = 0.03;
     vec2 grad = vec2(N(vec3((p + vec2(e, 0)) * 0.42 + n.rg * 0.10, seed + 0.2)).g - m.g, N(vec3((p + vec2(0, e)) * 0.42 + n.rg * 0.10, seed + 0.2)).g - m.g) / e;
     // Domed: the rim rolls over, which reads as thickness.
-    surface(normalize(vec3(-grad * 0.5 + c * 1.5 * smoothstep(-0.26, 0.0, d), 1.0)), 0.6 + 0.6 * m.g, body * (0.06 + seam * 0.85), body);
+    surface(normalize(vec3(-grad * 0.5 + c * 1.9 * smoothstep(-0.20, 0.0, d), 1.0)), 0.6 + 0.6 * m.g, body * (0.06 + seam * 0.85), body);
   } else if (uKind == 15) {
     // Light lying on a surface: smooth and slightly uneven, with no rays.
     emissive(exp(-r * r * 4.5) * (0.7 + 0.6 * N(vec3(p * 0.3, 0.8)).g) * smoothstep(1.0, 0.7, r));
@@ -434,79 +324,59 @@ function volumeTarget(n, wrap) {
   return rt;
 }
 
-function arrayTarget(size, depth, count, aniso) {
-  const rt = new THREE.WebGLArrayRenderTarget(size, size, depth, {
-    count, depthBuffer: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true,
-  });
-  for (const t of rt.textures) { t.anisotropy = aniso; t.mipmapsAutoUpdate = false; }
+function decalTarget(size, depth) {
+  const rt = new THREE.WebGLArrayRenderTarget(size, size, depth, { depthBuffer: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true });
+  rt.texture.anisotropy = 8; rt.texture.mipmapsAutoUpdate = false;
   return rt;
 }
-
-/** Bakes everything and returns { a, b, decals, noise } textures. */
-export function bakeAtlas(renderer) {
-  const quad = new FullScreenQuad();
-  const saved = { target: renderer.getRenderTarget(), auto: renderer.autoClear };
+/** Loads the clips, draws the rest and returns { a, b, motion, reach, decals, noise }. */
+export async function bakeAtlas(renderer) {
+  const clips = await loadClips(CLIPS);
+  const quad = new FullScreenQuad(), saved = { target: renderer.getRenderTarget(), auto: renderer.autoClear };
   renderer.autoClear = false;
-  const draw = (mat, target, layer) => {
-    quad.material = mat;
-    renderer.setRenderTarget(target, layer);
-    quad.render(renderer);
-  };
+  const draw = (mat, target, layer) => { quad.material = mat; renderer.setRenderTarget(target, layer); quad.render(renderer); };
 
   const noise = volumeTarget(64, THREE.RepeatWrapping);
   const mNoise = pass(NOISE_FRAG, { uZ: { value: 0 } });
   for (let z = 0; z < 64; z++) { mNoise.uniforms.uZ.value = (z + 0.5) / 64; draw(mNoise, noise, z); }
 
-  const sprites = arrayTarget(SIZE, layers, 2, 1);
+  const packer = new LayerPacker(renderer, layers);
+  CLIPS.forEach(([name, n], i) => packer.addClip(clips.images[i], n, SPRITE[name].base));
+
   const vol = volumeTarget(VOL, THREE.ClampToEdgeWrapping);
-  const mDensity = pass(DENSITY_FRAG, {
-    uNoise: { value: noise.texture }, uZ: { value: 0 }, uT: { value: 0 }, uKind: { value: 0 }, uSeed: { value: 0 },
-  });
-  const mMarch = pass(MARCH_FRAG, { uVol: { value: vol.texture }, uSigma: { value: 1 } });
-  const SIGMA = [30, 5.5, 13, 17, 9, 26];   // optical depth across the sprite, per volume kind
-  for (const [name, kind, frames, seed] of VOLUMES) {
-    const u = mDensity.uniforms;
-    u.uKind.value = kind; u.uSeed.value = seed;
-    mMarch.uniforms.uSigma.value = SIGMA[kind];
-    for (let f = 0; f < frames; f++) {
-      // The flame loops, so its last frame must lead back into the first.
-      u.uT.value = kind === 2 ? f / frames : f / (frames - 1);
-      for (let z = 0; z < VOL; z++) { u.uZ.value = (z + 0.5) / VOL; draw(mDensity, vol, z); }
-      draw(mMarch, sprites, SPRITE[name].base + f);
-    }
+  const mDensity = pass(DENSITY_FRAG, { uNoise: { value: noise.texture }, uZ: { value: 0 }, uT: { value: 0 }, uSeed: { value: 5 } });
+  const mMarch = pass(MARCH_FRAG, { uVol: { value: vol.texture }, uSigma: { value: 5.5 } });
+  for (let f = 0; f < WISP_FRAMES; f++) {
+    mDensity.uniforms.uT.value = f / (WISP_FRAMES - 1);
+    for (let z = 0; z < VOL; z++) { mDensity.uniforms.uZ.value = (z + 0.5) / VOL; draw(mDensity, vol, z); }
+    packer.add(mMarch, SPRITE.wisp.base + f);
   }
 
-  const mShape = pass(SHAPE_FRAG, {
-    uNoise: { value: noise.texture }, uKind: { value: 0 }, uIndex: { value: 0 }, uT: { value: 0 },
-  });
-  const last = layers - 1;
-  for (const [name, kind, n] of SHAPES) {
-    for (let i = 0; i < n; i++) {
-      mShape.uniforms.uKind.value = kind; mShape.uniforms.uIndex.value = i; mShape.uniforms.uT.value = i / Math.max(n - 1, 1);
-      const layer = SPRITE[name].base + i;
-      if (layer === last) for (const t of sprites.textures) t.mipmapsAutoUpdate = true;
-      draw(mShape, sprites, layer);
-    }
+  const mShape = pass(SHAPE_FRAG, { uNoise: { value: noise.texture }, uKind: { value: 0 }, uIndex: { value: 0 } });
+  for (const [name, kind, n] of SHAPES) for (let i = 0; i < n; i++) {
+    mShape.uniforms.uKind.value = kind; mShape.uniforms.uIndex.value = i;
+    packer.add(mShape, SPRITE[name].base + i);
   }
+  const sprites = packer.finish();
 
-  const decals = arrayTarget(256, decalLayers, 1, 8);
+  const decals = decalTarget(256, decalLayers);
   const mDecal = pass(DECAL_FRAG, { uNoise: { value: noise.texture }, uKind: { value: 0 }, uIndex: { value: 0 } });
-  for (const [name, kind, n] of DECALS) {
-    for (let i = 0; i < n; i++) {
-      mDecal.uniforms.uKind.value = kind; mDecal.uniforms.uIndex.value = i;
-      const layer = DECAL[name].base + i;
-      if (layer === decalLayers - 1) decals.texture.mipmapsAutoUpdate = true;
-      draw(mDecal, decals, layer);
-    }
+  for (const [name, kind, n] of DECALS) for (let i = 0; i < n; i++) {
+    mDecal.uniforms.uKind.value = kind; mDecal.uniforms.uIndex.value = i;
+    const layer = DECAL[name].base + i;
+    if (layer === decalLayers - 1) decals.texture.mipmapsAutoUpdate = true;
+    draw(mDecal, decals, layer);
   }
 
   renderer.setRenderTarget(saved.target);
   renderer.autoClear = saved.auto;
   for (const m of [mNoise, mDensity, mMarch, mShape, mDecal]) m.dispose();
   vol.dispose(); quad.dispose();
+  const motion = motionTexture(clips, CLIPS);
   return {
-    a: sprites.textures[0], b: sprites.textures[1], decals: decals.texture, noise: noise.texture,
-    dispose() { sprites.dispose(); decals.dispose(); noise.dispose(); },
+    a: sprites.a, b: sprites.b, motion, decals: decals.texture, noise: noise.texture,
+    /** How far gas moves per frame at full scale, per clip: [first layer, sprite widths]. */
+    reach: CLIPS.map(([name]) => [SPRITE[name].base, clips.info.clips[name].reach]),
+    dispose() { sprites.dispose(); motion.dispose(); decals.dispose(); noise.dispose(); },
   };
 }
-

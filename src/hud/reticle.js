@@ -5,8 +5,8 @@
  *   tidebreaker  three open brackets at 90, 210 and 330 degrees around a dot
  *   hullgate     two facing arcs, one per bore, that show the pellet circle at true size
  *   deepline     a hanging plumb line with range notches; it hardly spreads
- * Hits crack a ring rather than drawing a cross: three short cuts for a hit, a lozenge for a weak point, and a ring of
- * splinters for a kill.
+ * Hits crack a ring rather than drawing a cross: three short cuts for a hit, a lozenge for a weak point, and for a kill
+ * five solid splinters flying outward. All have a dark edge, because the enemies are pale.
  */
 import { el, setTransform, setOpacity, setClass, play } from './dom.js';
 
@@ -75,9 +75,9 @@ export function createReticle(centre) {
   }
   const marks = el('div', '', root);
   const mark = (cls, d) => { const h = el('div', cls, marks); stroke(svg(h), d); h.style.opacity = 0; return h; };
-  const hit = mark('hit', [30, 150, 270].map((a) => `M${pt(a, 11)}L${pt(a, 19)}`).join(''));
-  const weak = mark('weak', 'M0 -21L15 0L0 21L-15 0z');
-  const kill = mark('kill', [0, 72, 144, 216, 288].map((a) => `M${pt(a - 15, 22)}L${pt(a + 4, 29)}L${pt(a + 13, 20)}`).join(''));
+  const hit = mark('hit', [30, 150, 270].map((a) => `M${pt(a, 12)}L${pt(a, 25)}`).join(''));
+  const weak = mark('weak', 'M0 -25L18 0L0 25L-18 0z');
+  const kill = mark('kill', [0, 72, 144, 216, 288].map((a) => `M${pt(a - 13, 22)}L${pt(a + 3, 41)}L${pt(a + 13, 24)}z`).join(''));
 
   const arcs = Array.from({ length: 6 }, () => {
     const h = el('div', 'dmg', centre);
@@ -96,7 +96,7 @@ export function createReticle(centre) {
         { opacity: 1, transform: `scale(${kind === 'kill' ? 0.62 : 1.25})` },
         { opacity: 1, transform: 'scale(1)', offset: 0.35 },
         { opacity: 0, transform: `scale(${kind === 'kill' ? 1.3 : 1})` },
-      ], { duration: kind === 'kill' ? 460 : 240 });
+      ], { duration: kind === 'kill' ? 640 : 300 });
     },
     /** @param yaw world direction toward the attacker, or null for damage with no direction */
     struck(yaw, amount) {

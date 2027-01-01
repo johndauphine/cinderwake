@@ -3,7 +3,7 @@
  *
  * Contract:  state, rig, pos (feet), yaw, pitch (where she aims; + pitch is up), hp, damage(n, from), cam
  * Also:      maxHp, velocity, facing (body yaw), aiming, running, crouched, inCover, busy, canFire, throwPoint, hitVolumes,
- *            fov (base field of view, 62), sensitivity, revive(hp), reset(pos, yaw), recoil(pitch, yaw, kick), anim, mover.
+ *            crouch (toggle, action 'crouch'), fov (base field of view, 62), sensitivity, revive(hp), reset(pos, yaw), recoil(pitch, yaw, kick), anim, mover.
  * state      free, run, enter, cover, roll, vault, melee, down
  * Events out: player:damage { amount, from, hp }, player:down, player:revive, cover:enter, cover:exit, melee
  */
@@ -34,7 +34,7 @@ export async function create(ctx) {
 
   const pose = {
     pos: draw, facing: 0, vel: mover.vel, ground: mover.ground, grounded: true, fall: 0, aimYaw: 0, aimPitch: 0, aim: false, firing: false, run: false, low: 0,
-    cover: null, coverSide: 1, lean: 0, blind: false, vent: 0, weapon: null, trigger: 0,
+    cover: null, coverSide: 1, lean: 0, blind: false, vent: false, weapon: null, trigger: 0,
     onStep(at, gain) {
       const p = v2.set(at.x, mover.body.pos.y, at.z), surface = mover.body.groundSurface || 'stone';
       S.audio?.footstep?.(surface, p.clone(), 0.55 + 0.45 * gain);
@@ -87,8 +87,8 @@ export async function create(ctx) {
     if (old) { old.position.set(0, 0, 0); old.quaternion.identity(); }
     anim.swap(old, p.object);
   });
-  events.on('vent:clean', () => { anim.recoil(-0.02, 0.01, 0.12); });
-  events.on('vent:miss', () => { anim.hit(0.3, 0.6, 0.5); });
+  // Empty: the pressure goes off the gun and her shoulders come down with it.
+  events.on('vent:cold', () => { anim.recoil(-0.008, 0.004, 0.05); anim.dip(0.12); });
   events.on('throw', () => anim.throwRelease());
   events.on('explosion', (p) => {
     const d = p?.pos ? p.pos.distanceTo(mover.body.pos) : 99;
@@ -119,7 +119,7 @@ export async function create(ctx) {
 
   function goDown() {
     mover.exitCover(true);
-    mover.state = 'down'; mover.t = 0; mover.running = false;
+    mover.state = 'down'; mover.t = 0; mover.running = mover.crouch = false; mover.low = 0;
     anim.throwCancel();
     S.weapons?.throwCancel?.();
     anim.play('kneel', { dur: clips.kneel.duration, blend: 0.45, loop: clips.kneel.loop, hold: true, gun: 'low', left: false });
@@ -160,7 +160,8 @@ export async function create(ctx) {
     get canFire() { return hp > 0 && !api.busy && !S.weapons?.cooking; },
     damage, revive, reset,
     recoil(p, y, k) {
-      anim.recoil(p, y, k * 0.055);
+      // The gun's own jump comes from weapons.kick; this is only its wander.
+      anim.recoil(0, y, 0);
       cam.recoil(p, y);
       // Part of the climb is the player's to pull down again.
       pitch = clamp(pitch + p * 0.35, -1.1, 1.1); yaw += y * 0.35;
@@ -168,7 +169,10 @@ export async function create(ctx) {
 
     update(dt) {
       if (!api.control) return;
-      const alive = hp > 0, phase = S.horde?.phase, i = S.input?.move && alive && phase !== 'menu' && phase !== 'over' ? S.input : held;
+      const alive = hp > 0, phase = S.horde?.phase;
+      // When the run is lost she goes from her knees to the floor and stays there until the next one.
+      if (phase === 'over' && anim.action !== 'collapse') { if (mover.state !== 'down') { mover.exitCover(true); mover.state = 'down'; mover.running = mover.crouch = false; } anim.play('collapse', { blend: 0.35, hold: true, gun: 'drop', left: false }); }
+      const i = S.input?.move && alive && phase !== 'menu' && phase !== 'over' ? S.input : held;
       const slow = friction(i.look, dt) * (mover.aiming ? 0.62 : 1) * api.sensitivity;
       yaw = wrap(yaw - i.look.x * slow);
       pitch = clamp(pitch - i.look.y * slow, -1.1, 1.0);
@@ -177,11 +181,11 @@ export async function create(ctx) {
       const venting = !!S.weapons?.venting, cooking = !!S.weapons?.cooking;
       const aim = i.down('aim') && !cooking, fire = i.down('fire');
       mover.slow = venting ? 0.8 : 1;
-      mover.update(dt, { x: i.move.x, y: i.move.y, yaw, aim: aim && alive, fire: fire && !venting, run: i.down('run'), evade: i.pressed('evade'), melee: i.pressed('melee'), busy: cooking });
+      mover.update(dt, { x: i.move.x, y: i.move.y, yaw, aim: aim && alive, fire: fire && !venting, run: i.down('run') && !venting, evade: i.pressed('evade'), melee: i.pressed('melee'), crouch: i.pressed('crouch'), busy: cooking });
 
       fireT = fire && api.canFire ? 0.9 : Math.max(0, fireT - dt);
       // The gun has to be up before the first round goes, or it would leave the muzzle sideways.
-      if (fire && api.canFire && Math.max(anim.weights.aim, anim.weights.blind) > 0.72) S.weapons?.fire?.();
+      if (fire && api.canFire && anim.weights.vent < 0.35 && Math.max(anim.weights.aim, anim.weights.blind) > 0.72) S.weapons?.fire?.();
       if (cooking !== pose.cooking) { pose.cooking = cooking; if (cooking) anim.throwHold(); else anim.throwRelease(); }
 
       calm += dt;
@@ -198,11 +202,11 @@ export async function create(ctx) {
         pose.facing = mover.facing; pose.grounded = b.grounded || mover.state === 'vault'; pose.fall = mover.fall;
         pose.aimYaw = yaw; pose.aimPitch = pitch; pose.aim = mover.aiming; pose.firing = fireT > 0 && !mover.blind; pose.run = mover.running;
         pose.low = mover.low; pose.cover = mover.cover; pose.coverSide = mover.coverSide; pose.plant = mover.plant; pose.blind = mover.blind; pose.lean = mover.lean;
-        pose.vent = S.weapons?.ventPhase || 0; pose.trigger = S.input?.down?.('fire') && api.canFire ? 1 : 0;
+        pose.vent = !!S.weapons?.venting; pose.trigger = S.input?.down?.('fire') && api.canFire ? 1 : 0;
         pose.weapon = armed;
         anim.update(dt, pose);
         const c = mover.cover;
-        const frame = hp <= 0 ? 'down' : mover.running ? 'run' : c ? (mover.aiming ? (c.high ? 'aim' : 'lowAim') : c.high ? 'high' : Math.sin(yaw) * c.normal.x + Math.cos(yaw) * c.normal.z > 0.3 ? 'over' : 'low') : mover.aiming ? 'aim' : 'walk';
+        const frame = hp <= 0 ? 'down' : mover.running ? 'run' : mover.crouch ? (mover.aiming ? 'crouchAim' : 'crouch') : c ? (mover.aiming ? (c.high ? 'aim' : 'lowAim') : c.high ? 'high' : Math.sin(yaw) * c.normal.x + Math.cos(yaw) * c.normal.z > 0.3 ? 'over' : 'low') : mover.aiming ? 'aim' : 'walk';
         const engaged = mover.aiming || pose.firing || mover.blind;
         if (engaged && cam.turn) yaw = wrap(yaw + cam.claim());
         cam.update(dt, { pos: draw, yaw, pitch, frame, engaged, phase: anim.phase, fovScale: api.fov / 62 });

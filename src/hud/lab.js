@@ -2,16 +2,16 @@
  * Bench for the interface: lab.html?sys=hud&view=<name>, or __TEST.view(name) to switch without a reload.
  * The backdrop is a busy mid-grey plate, with a bright band and a dark band to test legibility at both ends.
  *
- * Play: idle, aim, hit, weak, kill, hullgate, deepline, flask, hot, vent, window, missed, clean, hurt, critical,
- *       combat, boss, core, build, spot, fort, press, brief, poor, pad, down, toasts, banner, markers, safe, scores
+ * Play: idle, aim, hit, weak, kill, hullgate, deepline, flask, hot, banked, vent, locked, unlocking, cold, hurt, critical,
+ *       combat, boss, core, build, first, spot, fort, last, press, brief, rack, tipfire, tipvent, tipbank, tipcover, tipflask, tipswap, poor, pad, down, toasts, banner, markers, safe, scores
  * Menus: title, pause, settings, controls, credits, perk, over
  */
 import * as THREE from 'three';
 import { PERKS } from '../horde/perks.js';
 import { rulesFor } from '../horde/composer.js';
 
-export const VIEWS = ['idle', 'aim', 'hit', 'weak', 'kill', 'hullgate', 'deepline', 'flask', 'hot', 'vent', 'window', 'missed', 'clean', 'hurt', 'critical',
-  'combat', 'boss', 'core', 'build', 'spot', 'fort', 'press', 'brief', 'poor', 'pad', 'down', 'toasts', 'banner', 'markers', 'safe', 'scores',
+export const VIEWS = ['idle', 'aim', 'hit', 'weak', 'kill', 'hullgate', 'deepline', 'flask', 'hot', 'banked', 'vent', 'locked', 'unlocking', 'cold', 'hurt', 'critical',
+  'combat', 'boss', 'core', 'build', 'first', 'spot', 'fort', 'last', 'press', 'brief', 'rack', 'tipfire', 'tipvent', 'tipbank', 'tipcover', 'tipflask', 'tipswap', 'poor', 'pad', 'down', 'toasts', 'banner', 'markers', 'safe', 'scores',
   'title', 'pause', 'settings', 'controls', 'credits', 'perk', 'over'];
 
 function backdrop() {
@@ -43,17 +43,17 @@ export async function lab(ctx, hud) {
   const perks = PERKS.slice(0, 5);
   const best = { wave: 14, kills: 302, earned: 8410, time: 1922 };
   const base = () => ({
-    phase: 'combat', wave: 7, alloy: 1240, timer: 21.4, remaining: 14, total: 23, rules: rulesFor(7), boss: null, bleed: 0.6, bleedLeft: 6.4, canBuild: true,
+    phase: 'combat', wave: 7, alloy: 1240, timer: 21.4, remaining: 14, total: 23, rules: rulesFor(7), boss: null, bleed: 0.6, bleedLeft: 6.4, canBuild: true, untimed: false,
     canSelfRevive: true, forts: [], prompt: { options: [], sel: 0, hold: 0, rev: 0 }, choices: [PERKS[0], PERKS[9], PERKS[13]], rerollCost: 100, best,
-    stats: { kills: 118, executions: 9, cleanVents: 23, earned: 3920, downs: 2, built: 7, time: 742 }, perks: { list: perks.map((def) => ({ def })) },
+    stats: { kills: 118, executions: 9, hotKills: 41, earned: 3920, downs: 2, built: 7, time: 742 }, perks: { list: perks.map((def) => ({ def })) },
     summary: {
       wave: 12, cleared: 11, goal: false, record: false, best, accuracy: 0.46, perks,
-      stats: { kills: 241, executions: 17, cleanVents: 52, earned: 7630, built: 12, downs: 3, time: 1488 },
+      stats: { kills: 241, executions: 17, hotKills: 88, earned: 7630, built: 12, downs: 3, time: 1488 },
     },
     press: { pos: v3(-6, 0, -9) }, marked: () => null, start() {}, toMenu() {}, choosePerk() {}, reroll: () => false, skip() {},
   });
-  const horde = base(), player = { pos: v3(0, 0, 0), hp: 100, maxHp: 100 };
-  const weapons = { current: 'tidebreaker', hud: { id: 'tidebreaker', heat: 0.22, spread: 0.028, vent: null, flasks: 3 } }, enemies = { list: [] };
+  const horde = base(), player = { pos: v3(0, 0, 0), hp: 100, maxHp: 100, inCover: false };
+  const weapons = { current: 'tidebreaker', hud: null }, enemies = { list: [] };
   Object.assign(ctx.systems, { horde, player, weapons, enemies });
   const input = ctx.systems.input;
   let every = null;
@@ -69,6 +69,13 @@ export async function lab(ctx, hud) {
   const foe = (type, x, z) => ({ type, hp: 50, maxHp: 60, pos: v3(x, 0, z) });
   const repeat = (fn, s = 0.7) => { every = { fn, s, t: 0 }; };
 
+  const heat = (v) => { weapons.hud.heat = v; weapons.hud.banked = v <= 0.4 ? 0 : Math.min(1, (v - 0.4) / 0.55); };
+  /** Leaves one lesson to learn and marks the rest as known. */
+  function teach(id) {
+    hud.tips.again();
+    for (const k of ['cover', 'vent', 'bank', 'fire', 'flask', 'swap']) if (k !== id) hud.tips.learn(k);
+  }
+
   const SET = {
     idle() { weapons.hud.heat = 0; horde.phase = 'build'; horde.timer = 28; },
     aim() { weapons.hud.spread = 0.008; input.inject({ actions: ['aim'] }); },
@@ -78,17 +85,30 @@ export async function lab(ctx, hud) {
     hullgate() { weapons.hud.id = 'hullgate'; weapons.hud.spread = 0.06; },
     deepline() { weapons.hud.id = 'deepline'; weapons.hud.spread = 0.006; },
     flask() { weapons.hud.id = 'flask'; },
-    hot() { weapons.hud.heat = 0.88; weapons.hud.spread = 0.045; },
-    vent() { weapons.hud.vent = { t: 0.2, a: 0.45, b: 0.62 }; weapons.hud.heat = 0.9; },
-    window() { weapons.hud.vent = { t: 0.53, a: 0.45, b: 0.62 }; weapons.hud.heat = 0.9; },
-    missed() { weapons.hud.vent = { t: 0.35, a: 0.45, b: 0.62, missed: true }; weapons.hud.heat = 0.9; },
-    clean() { weapons.hud.heat = 0; repeat(() => ctx.events.emit('vent:clean'), 0.6); },
+    hot() { heat(0.9); weapons.hud.spread = 0.045; },
+    banked() { heat(0.66); },
+    vent() { heat(0.7); weapons.hud.vent = { from: 0.95 }; },
+    locked() { heat(1); weapons.hud.locked = true; },
+    unlocking() { heat(0.5); weapons.hud.locked = true; weapons.hud.vent = { from: 1 }; },
+    cold() { heat(0); repeat(() => ctx.events.emit('vent:cold', { from: 1 }), 0.6); },
     hurt() { player.hp = 62; repeat(() => ctx.events.emit('player:damage', { amount: 18, from: v3(8, 0, -3) }), 0.9); ctx.events.emit('player:damage', { amount: 30, from: v3(-5, 0, 6) }); },
     critical() { player.hp = 14; },
-    combat() { player.hp = 71; weapons.hud.heat = 0.55; ctx.events.emit('alloy', { amount: 20, why: 'Potter' }); },
+    combat() {
+      player.hp = 71; heat(0.55);
+      repeat(() => { for (const [amount, why] of [[20, 'Potter'], [20, 'Potter'], [3, 'Hot kill'], [-300, 'Rivet Turret']]) ctx.events.emit('alloy', { amount, why }); }, 3);
+    },
     boss() { horde.wave = 10; horde.rules = rulesFor(10); horde.boss = { type: 'saint', hp: 3300, maxHp: 6000, plates: [0, 0.45, 1] }; },
     core() { SET.boss(); ctx.events.emit('horde:note', { title: 'Break the core plates', text: 'It cannot fall while one is sealed', tone: 'warn' }); },
     build() { horde.phase = 'build'; horde.next = { boss: false }; },
+    first() { SET.build(); horde.wave = 1; horde.untimed = true; horde.rules = rulesFor(1); ctx.events.emit('phase', { phase: 'build', wave: 1 }); },
+    last() { horde.phase = 'build'; horde.prompt = prompt('fort', 'Rivet Turret, level 3', [{ id: 'scrap', label: 'Salvage', text: 'Take it down for half its worth', glyph: 'ingot', cost: -560 }], -1); },
+    rack() { weapons.hud.id = 'hullgate'; },
+    tipfire() { teach('fire'); enemies.list = [foe('potter', 4, -14)]; },
+    tipvent() { teach('vent'); SET.locked(); },
+    tipbank() { teach('bank'); hud.tips.learn('vent'); SET.banked(); },
+    tipcover() { teach('cover'); ctx.events.emit('player:damage', { amount: 12, from: v3(8, 0, -3) }); },
+    tipflask() { teach('flask'); enemies.list = [foe('shard', 3, -12), foe('shard', 4, -13), foe('shard', 5, -12)]; },
+    tipswap() { teach('swap'); SET.build(); },
     spot() { horde.phase = 'build'; horde.prompt = prompt('spot', 'Build a defence here', spots, 1, 0.55); },
     fort() { horde.prompt = prompt('fort', 'Rivet Turret, level 2', [{ id: 'repair', label: 'Repair', text: '46% standing', glyph: 'wrench', cost: 140 }, { id: 'upgrade', label: 'Upgrade to level 3', text: 'Fires on the nearest target it can see.', glyph: 'turret', cost: 480 }, { id: 'scrap', label: 'Salvage', text: 'Take it down for half its worth', glyph: 'ingot', cost: -145 }], 0); },
     press() {
@@ -117,7 +137,9 @@ export async function lab(ctx, hud) {
 
   function view(name) {
     Object.assign(horde, base()); player.hp = 100; enemies.list = []; every = null; input.usingPad = false; input.inject(null);
-    weapons.hud = { id: 'tidebreaker', heat: 0.22, spread: 0.028, vent: null, flasks: 3 };
+    weapons.hud = { id: 'tidebreaker', heat: 0.22, spread: 0.028, vent: null, banked: 0, locked: false, flasks: 3 };
+    teach('');
+    hud.tips.begin();
     hud.settings.set('safeMarkers', false);
     hud.markers.clear(); hud.menus.closeAll();
     hud.banner('', '', 1);
@@ -129,15 +151,15 @@ export async function lab(ctx, hud) {
     key: (code) => dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true })),
     focused: () => hud.menus.focused?.textContent.slice(0, 60) || null,
     cost: () => hud.cost,
-    /** Every visible text smaller than 22 px at 1080p, or its share of a smaller window. */
+    /** Every visible text smaller than 22 px at 1080p, or its share of a smaller window. Key caps may be a tenth smaller. */
     small() {
       const least = 22 * Math.min(innerHeight / 1080, 1) - 0.3, out = new Set();
       const walk = document.createTreeWalker(hud.root, NodeFilter.SHOW_TEXT);
       for (let t; (t = walk.nextNode());) {
         const e = t.parentElement;
-        if (!t.data.trim() || e.closest('style,.key,svg') || !e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true })) continue;
+        if (!t.data.trim() || e.closest('style,svg') || !e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true })) continue;
         const px = parseFloat(getComputedStyle(e).fontSize);
-        if (px < least) out.add(`${px.toFixed(1)} ${e.className || e.parentElement.className || e.tagName}: ${t.data.trim().slice(0, 24)}`);
+        if (px < least * (e.closest('.key') ? 0.9 : 1)) out.add(`${px.toFixed(1)} ${e.className || e.parentElement.className || e.tagName}: ${t.data.trim().slice(0, 24)}`);
       }
       return [...out];
     },

@@ -10,13 +10,15 @@ steps.json is a list run in order; every key is optional:
 The page is ready when window.__READY is truthy (override with --ready).
 Prints JSON: js results, console errors, page exceptions, files written.
 Exit code 1 if the page raised errors or never became ready.
-Captures are serialised by a lock, so many agents can call this at once.
+Captures queue up and run two at a time, so many agents can call this at once. Use --solo for anything timed.
 Standard library only.
 """
 import argparse
 import base64
 import json
+import msvcrt
 import os
+import re
 import shutil
 import socket
 import struct
@@ -28,48 +30,77 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCK = os.path.join(tempfile.gettempdir(), "cinderwake_capture.lock")
+QUEUE = os.path.join(tempfile.gettempdir(), "cinderwake_capture_queue")
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 
 
 class Lock:
-    """Exclusive file lock; released by the OS if this process dies.
+    """Two capture slots, first come first served. A solo run takes both, so nothing else loads the GPU.
 
-    A --priority run marks itself as waiting, and ordinary runs hold back while the mark is fresh.
+    Slots are byte locks, which the OS releases if this process dies. Each waiting run keeps a ticket file fresh, and
+    only the oldest fresh ticket may take a slot. --priority tickets sort first.
     """
+    SLOTS = (0, 1)
+    PATIENCE = 2400
 
-    def __init__(self, priority=False):
-        self.priority = priority
+    def __init__(self, priority=False, solo=False):
+        self.solo, self.held = solo, []
+        os.makedirs(QUEUE, exist_ok=True)
+        self.ticket = os.path.join(QUEUE, f"{0 if priority else 1}_{time.time():.3f}_{os.getpid()}")
 
-    def _should_hold_back(self):
-        try:
-            return not self.priority and time.time() - os.path.getmtime(LOCK + ".first") < 5
-        except OSError:
-            return False
+    def _first(self):
+        with open(self.ticket, "w"):
+            pass
+        for name in sorted(os.listdir(QUEUE)):
+            path = os.path.join(QUEUE, name)
+            if path == self.ticket:
+                return True
+            try:
+                if time.time() - os.path.getmtime(path) < 10:
+                    return False
+                os.remove(path)
+            except OSError:
+                pass
+        return True
+
+    def _lock(self, slot, mode):
+        self.f.seek(slot)
+        msvcrt.locking(self.f.fileno(), mode, 1)
+
+    def _take(self):
+        for slot in self.SLOTS:
+            try:
+                self._lock(slot, msvcrt.LK_NBLCK)
+                self.held.append(slot)
+            except OSError:
+                continue
+            if not self.solo:
+                return True
+        if self.solo and len(self.held) == len(self.SLOTS):
+            return True
+        self._release()
+        return False
+
+    def _release(self):
+        for slot in self.held:
+            self._lock(slot, msvcrt.LK_UNLCK)
+        self.held = []
 
     def __enter__(self):
-        import msvcrt
         self.f = open(LOCK, "a+")
-        end = time.time() + 900
-        while True:
-            if self.priority:
-                with open(LOCK + ".first", "w"):
-                    pass
-            elif self._should_hold_back() and time.time() < end:
-                time.sleep(0.4)
-                continue
-            try:
-                self.f.seek(0)
-                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
-                return self
-            except OSError:
+        end = time.time() + self.PATIENCE
+        try:
+            while not (self._first() and self._take()):
                 if time.time() > end:
-                    raise TimeoutError("capture lock busy for 15 minutes")
+                    raise TimeoutError("no capture slot within 40 minutes")
                 time.sleep(0.4)
+        finally:
+            if os.path.exists(self.ticket):
+                os.remove(self.ticket)
+        return self
 
     def __exit__(self, *exc):
-        import msvcrt
-        self.f.seek(0)
-        msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+        self._release()
         self.f.close()
 
 
@@ -216,14 +247,19 @@ def gpu_flags(choice):
     sys.exit("no Intel adapter found")
 
 
-def run(a):
+def run(a, slot=0):
     steps = [{"out": a.out}] if a.out else []
     if a.steps:
         with open(a.steps, encoding="utf-8-sig") as f:
             steps = json.load(f) + steps
     w, h = (int(v) for v in a.size.split("x"))
     url = a.url if a.url.startswith("http") else f"http://localhost:{a.port}{a.url}"
-    profile = tempfile.mkdtemp(prefix="cw_edge_")
+    # A profile kept per slot saves compiled shaders, which are most of the loading time. Page storage is cleared below.
+    profile = tempfile.mkdtemp(prefix="cw_edge_") if a.cold else os.path.join(QUEUE + "_profiles", f"cw_edge_{slot}")
+    os.makedirs(profile, exist_ok=True)
+    port_file = os.path.join(profile, "DevToolsActivePort")
+    if os.path.exists(port_file):
+        os.remove(port_file)
     proc = subprocess.Popen([
         EDGE, "--headless=new", f"--user-data-dir={profile}", "--remote-debugging-port=0",
         "--remote-allow-origins=*", "--no-first-run", "--no-default-browser-check",
@@ -231,11 +267,11 @@ def run(a):
         "--use-angle=d3d11", "--ignore-gpu-blocklist", *gpu_flags(a.gpu),
         "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
         "--autoplay-policy=no-user-gesture-required", "--force-device-scale-factor=1",
+        "--gpu-disk-cache-size-kb=1048576", "--gpu-program-cache-size-kb=524288", "--hide-crash-restore-bubble",
         f"--window-size={w},{h}", "about:blank",
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     report = {"ready": False, "steps": [], "errors": [], "files": []}
     try:
-        port_file = os.path.join(profile, "DevToolsActivePort")
         end = time.time() + 30
         while not (os.path.exists(port_file) and os.path.getsize(port_file)):
             if time.time() > end:
@@ -250,6 +286,8 @@ def run(a):
             page.call(domain + ".enable")
         page.call("Emulation.setDeviceMetricsOverride", width=w, height=h,
                   deviceScaleFactor=1, mobile=False)
+        page.call("Storage.clearDataForOrigin", origin="/".join(url.split("/")[:3]),
+                  storageTypes="cookies,local_storage,indexeddb,cache_storage,service_workers")
         t0 = time.time()
         page.call("Page.navigate", url=url)
         time.sleep(0.3)
@@ -280,7 +318,8 @@ def run(a):
         except subprocess.TimeoutExpired:
             proc.kill()
         time.sleep(0.3)
-        shutil.rmtree(profile, ignore_errors=True)
+        if a.cold:
+            shutil.rmtree(profile, ignore_errors=True)
     return report
 
 
@@ -297,8 +336,14 @@ if __name__ == "__main__":
     p.add_argument("--gpu", choices=["fast", "default", "intel"], default="fast",
                    help="default: whatever Edge picks by itself; intel: also add &power=low-power to the URL")
     p.add_argument("--priority", action="store_true", help="go next in the queue; for the lead's measurements only")
+    p.add_argument("--solo", action="store_true",
+                   help="run with no other capture alongside, for any timing; automatic for &gpu, &stats, &bench and --gpu intel")
+    p.add_argument("--cold", action="store_true",
+                   help="start with no saved shaders, as on a first visit; for loading time and hitches from shader compiles")
     args = p.parse_args()
-    with Lock(args.priority):
-        result = run(args)
+    solo = args.solo or args.gpu == "intel" or bool(re.search(r"[?&](gpu|stats|bench)\b", args.url))
+    with Lock(args.priority, solo) as lock:
+        result = run(args, lock.held[0])
+    result["solo"] = solo
     print(json.dumps(result, indent=1))
     sys.exit(0 if result["ready"] and not result["errors"] else 1)

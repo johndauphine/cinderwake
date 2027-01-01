@@ -5,7 +5,7 @@
  * no token keeps moving, flanks or stays down. Every attack has a wind-up of at least 0.45 s before it can hurt.
  */
 import * as THREE from 'three';
-import { clamp, damp, kick, wrap } from './motion/common.js';
+import { clamp, damp, kick, wrap, LEAP } from './motion/common.js';
 import { MUZZLE } from './models/potter.js';
 
 const TOKENS = { rifle: 3, blade: 2, heavy: 1 };
@@ -135,16 +135,19 @@ export function createBrain(ctx, api, slag, ground) {
     const s = e.spec, a = s.accel * dt, dx = e.want.x - e.vel.x, dz = e.want.z - e.vel.z, d = Math.hypot(dx, dz), k = d > a ? a / d : 1;
     e.vel.x += dx * k; e.vel.z += dz * k; e.vel.y = 0;
     const speed = Math.hypot(e.want.x, e.want.z);
-    const x = e.pos.x, z = e.pos.z;
+    const x = e.pos.x, z = e.pos.z, sh = e.shove, n = nav();
+    // A shove carries it to the edge of the open ground and no further.
+    if (sh.lengthSq() < 0.02 || (n?.isWalkable && n.isWalkable(x, z) && !n.isWalkable(x + sh.x * (dt + 0.05), z + sh.z * (dt + 0.05)))) sh.set(0, 0, 0);
     if (e.capsule && live(S.physics) && S.physics.moveCapsule && !(e.mood === 'enter' && e.rise > 0)) {
       e.fall = e.capsule.grounded ? 1 : Math.min(25, e.fall + 13 * dt);
-      _a.set(e.vel.x, -e.fall, e.vel.z);
+      _a.set(e.vel.x + sh.x, -e.fall, e.vel.z + sh.z);
       S.physics.moveCapsule(e.capsule, _a, dt);
-      if (e.capsule.wall && dt > 0) { e.vel.x = (e.pos.x - x) / dt; e.vel.z = (e.pos.z - z) / dt; }
+      if (e.capsule.wall && dt > 0) { e.vel.x = (e.pos.x - x) / dt; e.vel.z = (e.pos.z - z) / dt; sh.set(0, 0, 0); }
     } else {
-      e.pos.x += e.vel.x * dt; e.pos.z += e.vel.z * dt;
+      e.pos.x += (e.vel.x + sh.x) * dt; e.pos.z += (e.vel.z + sh.z) * dt;
       e.pos.y = e.capsule ? ground(e.pos.x, e.pos.z) : damp(e.pos.y, ground(e.pos.x, e.pos.z), 3, dt);
     }
+    sh.multiplyScalar(Math.exp(-4.5 * dt));
     // Stuck: wants to move and is not. Try another way, then step to the nearest open ground.
     e.stuckT = speed > 0.6 && Math.hypot(e.pos.x - x, e.pos.z - z) < speed * dt * 0.2 ? e.stuckT + dt : Math.max(0, e.stuckT - dt * 2);
     if (e.stuckT > 0.8) {
@@ -358,14 +361,14 @@ export function createBrain(ctx, api, slag, ground) {
     const s = e.spec, d = flat(e.pos, target), a = e.act;
     e.cool -= dt;
     if (a.name === 'leap') {
-      if (a.k < 0.42) { e.want.set(0, 0, 0); faceTarget(e, dt); return; }
+      if (a.k < LEAP.go) { e.want.set(0, 0, 0); faceTarget(e, dt); e.primed = Math.max(e.primed, clamp(a.k / 0.1)); return; }
       if (!a.fired) {
         a.fired = 1;
         const v = clamp((d - 1.4) / 0.375, 2, 10.5), dx = target.x + targetVel.x * 0.25 - e.pos.x, dz = target.z + targetVel.z * 0.25 - e.pos.z, l = Math.hypot(dx, dz) || 1;
         e.jump.set((dx / l) * v, 0, (dz / l) * v); e.yaw = Math.atan2(dx, dz); e.turn = 0;
         S.audio.play?.('shard_voice', { pos: e.pos, rate: 1.25 });
       }
-      const f = clamp((a.k - 0.42) / 0.3);
+      const f = clamp((a.k - LEAP.go) / LEAP.air);
       e.want.copy(e.jump).multiplyScalar(f < 1 ? 1 : 0); e.vel.x = e.want.x; e.vel.z = e.want.z;
       e.pounce = Math.sin(f * Math.PI) * 0.85;
       if (a.fired === 1 && f > 0.55 && hitPlayer(e, 1.95, 1.2, 15)) a.fired = 2;
@@ -397,7 +400,7 @@ export function createBrain(ctx, api, slag, ground) {
     if (d > 4 && !wary) face(e, e.vel.x + (target.x - e.pos.x) * 0.05, e.vel.z + (target.z - e.pos.z) * 0.05, dt); else faceTarget(e, dt);
     if (e.cool > 0 || Math.abs(target.y - e.pos.y) > 1.2) return;
     if (d < 2.1 && claim(e, 'blade')) { e.begin('slash', 1.0, rng() < 0.5 ? -1 : 1); done(e, 0.9 + rng()); }
-    else if (d > 3 && d < 5.8 && e.sees && claim(e, 'blade')) { e.begin('leap', 1.25); done(e, 1.6 + rng() * 1.2); }
+    else if (d > 3 && d < 5.8 && e.sees && claim(e, 'blade')) { e.begin('leap', 1.45); done(e, 1.6 + rng() * 1.2); }
   }
   const done = (e, cool) => { e.cool = e.act.dur + cool / e.aggression; e.mood = 'away'; e.moodT = 0.7 + rng() * 0.7; e.side = rng() < 0.5 ? -1 : 1; e.freeAt = ctx.time.t + e.act.dur; };
 
@@ -478,6 +481,7 @@ export function createBrain(ctx, api, slag, ground) {
     if (a.name === 'pour') {
       e.want.set(Math.sin(e.yaw), 0, Math.cos(e.yaw)).multiplyScalar(a.k > 0.3 && a.k < 0.8 ? 0.7 : 0);
       faceTarget(e, dt, a.k > 0.3 ? 0.55 : 1);
+      if (a.k < 0.8) e.primed = Math.max(e.primed, clamp(a.k / 0.22));
       if (a.k > 0.31 && a.k < 0.82) {
         e.point('crucible', 0, 0.3, 0.64, _a);
         e.pourFx ||= S.vfx.emitter?.('slag', { pos: _a, level: 2.4, radius: 0.12, rate: 9 }) || null;
@@ -506,6 +510,7 @@ export function createBrain(ctx, api, slag, ground) {
     }
     if (a.name === 'lob') {
       e.want.set(0, 0, 0); if (a.k < 0.45) faceTarget(e, dt);
+      if (a.k < 0.5) e.primed = Math.max(e.primed, clamp(a.k / 0.2));
       const n = 3 + (e.cores || 0), next = 0.49 + a.fired * 0.035;
       if (a.fired < n && a.k > next) {
         const i = a.fired++;
@@ -533,6 +538,14 @@ export function createBrain(ctx, api, slag, ground) {
   return {
     berth,
     begin, enter, release, claim, resolve,
+    /** Shove an enemy along the ground; `force` is the speed in m/s given to a Potter, which slides about a fifth of that in metres. */
+    push(e, dir, force) {
+      if (!e || e.dead || e.type === 'saint' || !(force > 0)) return;
+      const l = Math.hypot(dir.x, dir.z);
+      if (l < 1e-4) return;
+      const v = Math.min(8, force * clamp(Math.sqrt(120 / e.spec.mass), 0.45, 1.3)) / l;
+      e.shove.set(dir.x * v, 0, dir.z * v);
+    },
     lure(e, fort) { if (e && !e.dead && e.type !== 'saint') e.lured = { fort, t: 5 }; },
     /** One enemy, one frame: senses, decision, movement. */
     step(e, dt) {

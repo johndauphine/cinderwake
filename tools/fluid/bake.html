@@ -1,0 +1,98 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Effect flipbook baker</title>
+<link rel="icon" href="data:,">
+<style>body{margin:0;background:#4a5254}canvas{display:block}</style>
+<script type="importmap">{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}</script>
+<canvas id="sheet"></canvas>
+<script type="module">
+// Runs a clip, shows its frames relit the way the game does it, and hands the data to tools/bake_vfx.py.
+//   __bake(['blast', ...], size)   simulate and draw a contact sheet
+//   __take(name)                   the baked clip: { frames, small, image (base64 WebP, 8 grey planes), motion (base64 int8) }
+import { Solver } from './solver.js';
+import { CLIPS } from './clips.js';
+import { Splashes, parcels } from './splash.js';
+
+const gl = document.createElement('canvas').getContext('webgl2', { powerPreference: 'high-performance' }), solver = new Solver(gl), splashes = new Splashes(solver);
+const sheet = document.getElementById('sheet'), ctx = sheet.getContext('2d', { willReadFrequently: true }), baked = {};
+sheet.width = innerWidth; sheet.height = innerHeight;
+const SMALL = 48;
+/** Lets the GPU drain, so a long clip never trips the driver's watchdog. */
+const settle = () => new Promise((done) => { const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); const poll = () => { gl.clientWaitSync(f, 0, 0) === gl.TIMEOUT_EXPIRED ? setTimeout(poll, 1) : done(); }; poll(); });
+
+async function run(name, size, alter) {
+  const c = { ...CLIPS[name], k: { ...CLIPS[name].k, ...alter }, look: { ...CLIPS[name].look, ...alter } }, frames = [];
+  if (solver.out && solver.out.w !== size) { solver.free(solver.out); solver.out = null; }
+  if (c.water !== undefined) {
+    const list = parcels(c.water);
+    c.times.forEach((t, i) => frames.push(splashes.frame(list, t, (c.times[i + 1] ?? t) - t, size, SMALL)));
+    return baked[name] = { size, frames };
+  }
+  solver.begin(c);
+  const take = (t, span) => frames.push(solver.frame(size, SMALL, typeof c.view === 'function' ? c.view(t) : c.view, c.look, span));
+  let times = c.times;
+  if (c.loop) times = Array.from({ length: c.loop + c.blend }, (_, i) => c.warm + i * c.every);
+  for (let i = 0; i < times.length; i++) {
+    while (solver.time < times[i] - 1e-6) {
+      const dt = Math.min(c.dt, times[i] - solver.time);
+      solver.step(dt); await settle();
+    }
+    // Motion is measured forward to the next frame; the last one has nowhere to go.
+    take(times[i], (times[i + 1] ?? times[i]) - times[i]);
+  }
+  if (c.loop) {
+    const mix = (x, y, k) => { for (let i = 0; i < x.length; i++) x[i] = x[i] * k + y[i] * (1 - k); };
+    for (let i = 0; i < c.blend; i++) for (const key of ['a', 'b', 'm']) mix(frames[i][key], frames[c.loop + i][key], (i + 0.5) / c.blend);
+    frames.length = c.loop;
+  }
+  return baked[name] = { size, frames };
+}
+
+const ramp = (t) => { t = Math.max(t - 0.09, 0); return [2.9 * t ** 1.45, 1.06 * t ** 1.95, 0.15 * t ** 3.1]; };
+const tone = (x) => 255 * Math.min(1, (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)) ** (1 / 2.2);
+function show(name, x0, y0, cellSize) {
+  const { size, frames } = baked[name], fire = /muzzle|star|flame/.test(name), pale = /steam|dust|splash/.test(name), albedo = pale ? 0.6 : 0.07, cell = document.createElement('canvas'); cell.width = cell.height = size;
+  frames.forEach((f, i) => {
+    const img = new ImageData(size, size), d = img.data, hot = fire ? 1.5 : 1.6 * Math.exp(-2.2 * i / frames.length);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const s = ((size - 1 - y) * size + x) * 4, o = (y * size + x) * 4, a = f.a, b = f.b, al = b[s + 3] / 255, e = ramp(b[s + 2] / 255 * hot);
+      for (let q = 0; q < 3; q++) {
+        const sun = [2.2, 1.75, 1.4][q], sky = [0.34, 0.42, 0.46][q], lit = (sun * (0.55 * a[s] + 0.6 * a[s + 2] + 0.35 * b[s]) + sky * (a[s + 1] + a[s + 2] + b[s] * 1.4 + a[s + 3] * 0.4)) / 255;
+        d[o + q] = tone(lit * albedo * al * (fire ? 0.2 : 1) + e[q] + [0.10, 0.12, 0.125][q] * (1 - al * (fire ? 0.2 : 1)));
+      }
+      d[o + 3] = 255;
+    }
+    cell.getContext('2d').putImageData(img, 0, 0);
+    const per = Math.floor(sheet.width / cellSize); ctx.drawImage(cell, x0 + (i % per) * cellSize, y0 + Math.floor(i / per) * cellSize, cellSize - 2, cellSize - 2);
+  });
+  return Math.ceil(frames.length / Math.floor(sheet.width / cellSize)) * cellSize;
+}
+
+window.__bake = async (names, size = 256, cellSize = 236, alter = {}) => {
+  ctx.fillStyle = '#4a5254'; ctx.fillRect(0, 0, sheet.width, sheet.height); let y = 0; const out = {};
+  for (const n of names) {
+    const t = performance.now(); await run(n, size, alter); out[n] = `${baked[n].frames.length} frames, ${((performance.now() - t) / 1000).toFixed(1)} s`;
+    if (baked[n].frames.length === 1) { const i = names.indexOf(n), per = Math.floor(sheet.width / cellSize); show(n, (i % per) * cellSize, Math.floor(i / per) * cellSize, cellSize); } else y += show(n, 0, y, cellSize);
+  }
+  return out;
+};
+
+const base64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
+window.__take = async (name, quality = 0.9) => {
+  const { size, frames } = baked[name], n = frames.length, c = new OffscreenCanvas(size * n, size * 8), g = c.getContext('2d'), img = new ImageData(size, size), d = img.data;
+  frames.forEach((f, i) => { for (let p = 0; p < 8; p++) {
+    const src = p < 4 ? f.a : f.b, ch = p & 3;
+    for (let k = 0; k < size * size; k++) { d[k * 4] = d[k * 4 + 1] = d[k * 4 + 2] = src[k * 4 + ch]; d[k * 4 + 3] = 255; }
+    g.putImageData(img, i * size, p * size);
+  } });
+  let reach = 1e-4; for (const f of frames) for (let k = 0; k < f.m.length; k += 4) if (f.m[k + 3] > 0.05) reach = Math.max(reach, Math.abs(f.m[k]), Math.abs(f.m[k + 1]));
+  reach = Math.min(reach, 0.35);
+  const motion = new Int8Array(n * SMALL * SMALL * 2);
+  frames.forEach((f, i) => { for (let k = 0; k < SMALL * SMALL; k++) for (let q = 0; q < 2; q++) motion[(i * SMALL * SMALL + k) * 2 + q] = Math.round(Math.max(-1, Math.min(1, f.m[k * 4 + q] / reach)) * 127); });
+  const blob = await c.convertToBlob({ type: 'image/webp', quality });
+  return { name, size, small: SMALL, frames: n, reach, power: CLIPS[name].power || 1, loop: !!CLIPS[name].loop, image: base64(new Uint8Array(await blob.arrayBuffer())), motion: base64(new Uint8Array(motion.buffer)) };
+};
+window.__READY = true;
+</script>

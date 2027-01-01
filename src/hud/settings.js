@@ -6,10 +6,10 @@ const KEY = 'cinderwake.settings.v1';
 
 export const DEFAULTS = {
   sensitivity: 1, invertY: false, fov: 62, quality: 'high', master: 0.9, music: 0.8, effects: 1,
-  shake: 1, safeMarkers: false, reducedFlash: false,
+  shake: 1, safeMarkers: false, reducedFlash: false, tips: true,
 };
 
-/** Rows for the settings screen. `from` and `to` make a slider, `pick` a choice, neither a switch. */
+/** Rows for the settings screen. `from` and `to` make a slider, `pick` a choice, `run` a button, none of them a switch. */
 export const ROWS = [
   { group: 'Aim' },
   { key: 'sensitivity', label: 'Look sensitivity', from: 0.2, to: 3, step: 0.05, show: (v) => v.toFixed(2) },
@@ -20,6 +20,9 @@ export const ROWS = [
   { key: 'shake', label: 'Screen shake', from: 0, to: 1, step: 0.05, show: (v) => `${Math.round(v * 100)}%` },
   { key: 'reducedFlash', label: 'Reduced flashing' },
   { key: 'safeMarkers', label: 'Colour-blind-safe markers' },
+  { group: 'Help' },
+  { key: 'tips', label: 'Tips while you play' },
+  { run: 'tips', label: 'Show every tip again', button: 'Show again', done: 'They will show' },
   { group: 'Sound' },
   { key: 'master', label: 'Master volume', from: 0, to: 1, step: 0.05, show: (v) => `${Math.round(v * 100)}%` },
   { key: 'music', label: 'Music', from: 0, to: 1, step: 0.05, show: (v) => `${Math.round(v * 100)}%` },
