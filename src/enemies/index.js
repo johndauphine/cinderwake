@@ -16,6 +16,7 @@
  *
  * Events out: hit, kill { enemy, type, pos, part, weak, execution, weapon, source }, boss:core { broken, total }.
  */
+import { LIP } from './models/saint.js';
 import * as THREE from 'three';
 import { SPECIES } from './species.js';
 import { createSurfaces } from './surface.js';
@@ -213,7 +214,7 @@ export async function create(ctx) {
       harm.shed(e, e.plate[`guard${leg}`], null, 3);
     });
     if (k > FALL.spill && k < FALL.dry) {
-      e.point('crucible', 0, 0.3, 0.64, _p);
+      e.point('crucible', ...LIP, _p);
       _ahead.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
       e.pourFx ||= S.vfx.emitter?.('pour', { pos: _p, dir: _ahead, level: 1, radius: 0.22 }) || null;
       if (e.pourFx) { e.pourFx.pos.copy(_p); e.pourFx.dir.copy(_ahead); }

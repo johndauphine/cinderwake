@@ -158,8 +158,10 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
 #if KILN_KIND == 0
 {
   float inner = step(0.6, vKPaint.w), grain = kHi.a;
-  // No piece left the kiln whole: even unhurt ones carry a few open fissures.
-  float kDmg = max(vKState.x, 0.3 * (1.0 - inner));
+  // Stress gathers in places: round an old knock, along a chipped edge, over some pieces more than others. The rest stays calm.
+  float stress = smoothstep(0.5, 0.66, kLo.b + (fract(kSeed * 17.3) - 0.5) * 0.16 + vKPaint.x * 0.12 + vKState.x * 0.25);
+  // No piece left the kiln whole: even unhurt ones carry a few open fissures there.
+  float kDmg = max(vKState.x, 0.3 * (1.0 - inner) * stress);
   vec3 glaze = diffuseColor.rgb;
   // Glaze is coloured glass: deep in hollows and behind the rim it goes dark and green, over ridges it runs thin and pale.
   float pool = clamp(smoothstep(0.92, 0.3, kAO) + (kLo.b - 0.5) * 0.8, 0.0, 1.0);
@@ -167,16 +169,17 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   glaze = mix(glaze, glaze * vec3(1.02, 0.82, 0.64), smoothstep(0.52, 0.74, kLo.b + (kHi.b - 0.5) * 0.35) * 0.3);
   // Iron specks.
   glaze *= 1.0 - 0.55 * smoothstep(0.73, 0.8, kHi.a) * kNear;
-  // Crackle at two scales, each line held at a pixel or so however far off: a net over the whole piece, a finer one in patches.
-  float patchy = smoothstep(0.3, 0.55, kLo.b + (kHi.b - 0.5) * 0.3), away = clamp(kPix * 70.0, 0.0, 1.0);
-  float net = 1.0 - smoothstep(0.012, 0.035 + kPix * 5.0, kLo.r + (kHi.b - 0.5) * 0.035);
-  float web = (1.0 - smoothstep(0.02, 0.06 + kPix * 13.0, kHi.r)) * patchy, craze = (1.0 - smoothstep(0.0, 0.07 + kPix * 9.0, kHi.g)) * patchy * kNear;
-  glaze *= (1.0 - 0.62 * net) * (1.0 - web * mix(0.5, 0.36, away)) * (1.0 - 0.3 * craze);
+  // Crackle at two scales, each line held near a pixel's width and paler the further off: a net where the piece is stressed, a finer one in patches.
+  float patchy = smoothstep(0.4, 0.62, kLo.b + (kHi.b - 0.5) * 0.3 + stress * 0.1), away = clamp(kPix * 70.0, 0.0, 1.0);
+  float net = 1.0 - smoothstep(0.004 + 0.008 * stress, 0.014 + 0.016 * stress + kPix * 2.6, kLo.r + (kHi.b - 0.5) * 0.035);
+  net *= (0.1 + 0.9 * stress) * (1.0 - 0.4 * away);
+  float web = (1.0 - smoothstep(0.02, 0.05 + kPix * 9.0, kHi.r)) * patchy, craze = (1.0 - smoothstep(0.0, 0.07 + kPix * 9.0, kHi.g)) * patchy * kNear;
+  glaze *= (1.0 - 0.62 * net) * (1.0 - web * mix(0.42, 0.14, away)) * (1.0 - 0.3 * craze);
   // Soot and slurry run downwards from lips and joints.
   float run = texture2D(tCrackle, vec2(vKPos.x + vKPos.z + kSeed * 5.0, vKPos.y * 0.13) * 2.6).b;
   float smoke = smoothstep(0.46, 0.62, kLo.b * 0.7 + kHi.b * 0.3 + (1.0 - kAO) * 0.2);
   float dirt = smoothstep(0.5, 0.66, run) * 0.42 + smoothstep(0.7, 0.2, kAO) * 0.6 + smoke * 0.14;
-  glaze = mix(glaze, vec3(0.058, 0.05, 0.043), clamp(dirt, 0.0, 0.92) * 0.7);
+  glaze = mix(glaze, vec3(0.058, 0.05, 0.043), clamp(dirt, 0.0, 0.92) * mix(0.7, 0.3, smoothstep(0.012, 0.03, kPix)));
   // Escaping heat flashes the glaze toast-brown, then lays soot over it in tongues.
   float lick = kScorch * 1.9 + (kHi.b - 0.5) * 0.5 + (run - 0.5) * 0.7, burn = smoothstep(0.5, 0.95, lick) * step(0.02, kScorch);
   glaze *= mix(vec3(1.0), vec3(0.8, 0.5, 0.31), smoothstep(0.08, 0.36, lick) * step(0.02, kScorch) * 0.6);
@@ -211,11 +214,12 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   if (kDmg > 0.001) {
     // Where a break is open, how wide, and the flakes of glaze it has thrown off along its edges.
     float open = clamp((kLo.b * 0.8 + 0.1 - (1.0 - kDmg)) * 3.2 + kDmg * 0.55, 0.0, 1.0);
-    float d = kLo.r + (kHi.b - 0.5) * 0.035 + (grain - 0.5) * 0.012, aa = kPix * 5.0;
+    float d = kLo.r + (kHi.b - 0.5) * 0.035 + (grain - 0.5) * 0.012, aa = kPix * 2.6;
     float wide = open * mix(0.03, 0.12, kDmg) * (0.55 + 0.9 * kHi.b);
-    float gap = (1.0 - smoothstep(wide - aa, wide + aa, d)) * step(0.004, wide);
+    // A break narrower than a pixel darkens only its share of it.
+    float seen = clamp(wide / aa, 0.0, 1.0) * step(0.004, wide), gap = (1.0 - smoothstep(wide - aa, wide + aa, d)) * seen;
     float lip = wide + open * 0.16 * smoothstep(0.44, 0.52, kHi.b + (kHi.r - 0.3) * 0.25);
-    float flake = (1.0 - smoothstep(lip - aa, lip + aa, d)) * step(0.004, wide);
+    float flake = (1.0 - smoothstep(lip - aa, lip + aa, d)) * seen;
     // Fine secondary fractures run off the main ones.
     float hair = (1.0 - smoothstep(0.012, 0.012 + aa * 4.0, kHi.r)) * smoothstep(0.35, 0.8, open) * (1.0 - flake) * kNear;
     col = mix(col, clay * mix(1.0, 0.55, smoothstep(lip, wide, d)), flake);
@@ -290,10 +294,16 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   vec4 f = kTri(kp * 1.15 + drift + (kLo.gba - 0.5) * vec3(0.05, 0.16, 0.05), kw);
   vec4 f2 = kTri((kp - sunk * 0.03) * 1.9 + 3.7 + drift * 2.2 + (f.b - 0.5) * 0.3, kw);
   float body = (0.3 + 0.72 * smoothstep(0.0, 0.55, kAO) * smoothstep(0.15, 1.0, facing)) * (1.0 - 0.66 * cold);
-  float skin = smoothstep(0.52, 0.66, f.b + (f2.a - 0.5) * 0.16 + (1.0 - body) * 0.16 - heat * 0.06) * (1.0 - 0.85 * melt);
-  float temp = heat * body * (0.95 + (f2.b - 0.5) * 1.1 * (1.0 - 0.7 * melt));
-  temp *= mix(1.0, 0.4 + 0.2 * smoothstep(0.4, 0.6, f2.b), skin);
-  kEm += kFire(temp) * 1.5;
+  // Rafts of crust a hand wide, so that they still read from across a room; heat thins them out.
+  float raft = f.b + (f2.a - 0.5) * 0.14 + (1.0 - body) * 0.14 - heat * 0.05;
+  float skin = smoothstep(0.45, 0.55, raft) * (1.0 - 0.45 * melt);
+  float temp = heat * body * (0.95 + (f2.b - 0.5) * 1.1);
+  // Most of it never gets past orange, or it would bloom into one pale shape; only small upwellings run white.
+  float cap = 0.72 + 0.15 * heat;
+  temp = cap * (1.0 - exp(-temp / cap * 1.6));
+  temp *= mix(1.0, 0.42 + 0.2 * smoothstep(0.4, 0.6, f2.b), skin);
+  temp += 0.55 * smoothstep(0.6, 0.72, f2.b + 0.05 * (heat - 1.0)) * (1.0 - skin) * body;
+  kEm += kFire(temp) * 1.3;
   diffuseColor.rgb = mix(vec3(0.06, 0.03, 0.02), vec3(0.024, 0.018, 0.016), skin);
   kH += skin * 0.005 + (f.b - 0.5) * 0.008 + (kHi.b - 0.5) * 0.003 * skin;
   kRough = mix(0.42, 0.85, skin); kMetal = 0.0; kAO = mix(1.0, kAO, 0.5);

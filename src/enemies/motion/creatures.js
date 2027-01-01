@@ -119,7 +119,7 @@ lantern.homes = [];
  * The Saint's fall: seconds in all, then shares of that. The legs fail one by one while the bowl spills, the halo snaps off
  * its post, the body goes over, and the three burnt-out windows blow before the furnace behind them does.
  */
-export const FALL = { time: 4.9, first: 0.02, gap: 0.07, leg: 0.085, spill: 0.13, dry: 0.5, halo: 0.42, down: 0.58, windows: [0.68, 0.77, 0.86], last: 0.96 };
+export const FALL = { time: 4.9, first: 0.02, gap: 0.07, leg: 0.085, spill: 0.13, dry: 0.4, halo: 0.42, down: 0.58, windows: [0.68, 0.77, 0.86], last: 0.96 };
 const ruin = { give: [0, 0, 0, 0, 0, 0], y: 0, tip: 0, slide: 0, over: 0, flop: 0, leanX: 0, leanZ: 0, spill: 0 };
 /** Legs on the side it was struck towards fail first, one after another; then the column goes over on to them. */
 function topple(e, k) {

@@ -4,6 +4,7 @@
  * Attack tokens keep a fight readable: at most three rifles, two blades and one heavy attack at a time. Whoever holds
  * no token keeps moving, flanks or stays down. Every attack has a wind-up of at least 0.45 s before it can hurt.
  */
+import { LIP } from './models/saint.js';
 import * as THREE from 'three';
 import { clamp, damp, kick, wrap, LEAP } from './motion/common.js';
 import { MUZZLE } from './models/potter.js';
@@ -391,8 +392,8 @@ export function createBrain(ctx, api, slag, ground) {
       return;
     }
     // Without a turn to strike, or still recovering, it prowls round the player just out of reach.
-    // A couple of seconds of that is enough: then it stops resting and comes as soon as another has finished.
-    if (e.prowl > 2.2) e.cool = Math.min(e.cool, 0);
+    // A couple of seconds of that is enough: then it breaks off and comes in again from the other side. Its rest is not cut short.
+    if (e.prowl > 2.5) { e.prowl = 0; e.mood = 'away'; e.moodT = 1 + rng() * 0.8; e.side = -e.side; return; }
     const wary = d < 7 && (e.cool > 0.25 || (!held.blade.has(e) && held.blade.size >= TOKENS.blade));
     if (wary) { e.prowl += dt; strafe(e, d, dt, 1.5, 3.9 + e.seed * 1.3); } else if (d < 1.7) e.want.set(0, 0, 0); else {
       // Come in on a curve; a straight charge is easy to read and dull to watch.
@@ -499,7 +500,7 @@ export function createBrain(ctx, api, slag, ground) {
       faceTarget(e, dt, a.k > 0.3 ? 0.55 : 1);
       if (a.k < 0.8) e.primed = Math.max(e.primed, clamp(a.k / 0.22));
       if (a.k > 0.31 && a.k < 0.82) {
-        e.point('crucible', 0, 0.3, 0.64, _a);
+        e.point('crucible', ...LIP, _a);
         _b.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
         e.pourFx ||= S.vfx.emitter?.('pour', { pos: _a, dir: _b, level: 1, radius: 0.19 }) || null;
         if (e.pourFx) { e.pourFx.pos.copy(_a); e.pourFx.dir.copy(_b); }
@@ -515,8 +516,8 @@ export function createBrain(ctx, api, slag, ground) {
     }
     if (e.pourFx) { e.pourFx.release(); e.pourFx = null; }
     if (a.name === 'stamp') {
-      // It strides in under the raised pair, and only as far as the blow needs.
-      const stride = a.k < 0.44 ? clamp((d - 5.3) / ((0.5 - a.k) * a.dur), 0, 2.8) : 0;
+      // It strides in under the raised pair, and only as far as the blow needs; then it draws back behind its own dust.
+      const stride = a.k < 0.44 ? clamp((d - 6.2) / ((0.5 - a.k) * a.dur), 0, 2.8) : a.k > 0.7 ? clamp(d - NEAR - 0.3, -2, 0) : 0;
       e.want.set(Math.sin(e.yaw) * stride, 0, Math.cos(e.yaw) * stride);
       e.vel.x = damp(e.vel.x, e.want.x, 5, dt); e.vel.z = damp(e.vel.z, e.want.z, 5, dt);
       if (a.k < 0.4) faceTarget(e, dt);
@@ -549,7 +550,7 @@ export function createBrain(ctx, api, slag, ground) {
     faceTarget(e, dt);
     if (e.cool > 0 || Math.abs(e.lookYaw) > 0.6 || left > 40) return;
     // Too close to throw or pour, it makes room first, unless it is cornered or chased.
-    if (d < NEAR - 0.8 && e.used.stamp > ctx.time.t - 8 && e.cool > -2.5) return;
+    if (d < NEAR - 0.4 && e.used.stamp > ctx.time.t - 8 && e.cool > -2.5) return;
     // Whatever it has gone longest without, among the attacks that can reach.
     const haste = Math.max(0.85, 1 / Math.sqrt(rage)), can = { stamp: d < 9.5, pour: d < 10.5, lob: d > 5.5 };
     let name = 'lob', longest = -1;

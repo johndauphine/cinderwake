@@ -9,6 +9,8 @@ import { mix, smooth } from '../kit.js';
 import { HALF, forward, rod, ram, hinge, cable, lug } from './parts.js';
 
 export const DIM = { stand: 2.55, upper: 1.5, lower: 2.75, hipR: 0.74, hipY: 0.02, reach: 2.2 };
+/** The pouring edge of the trough, in the middle of its width and level with the slag, in the crucible's own space. */
+export const LIP = [0, 0.14, 0.66];
 /** Limb bearings from +Z, left side then right side, front to back. */
 export const LEGS = [0.62, 1.6, 2.6, -0.62, -1.6, -2.6];
 
