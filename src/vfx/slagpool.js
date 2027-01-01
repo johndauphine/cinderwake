@@ -20,7 +20,7 @@ vec3 body(vec2 d, float width, float seed){
   vec2 ring = vec2(cos(d.y), sin(d.y));
   float lobe = textureLod(uNoise, vec3(ring * 0.24 + seed, seed * 1.7), 0.0).r + 0.5 * textureLod(uNoise, vec3(ring * 0.62 + seed, seed * 2.3), 0.0).g;
   float R = width * 0.5 * (0.45 + 0.72 * lobe); vec2 p = ring * d.x * R;
-  float lump = textureLod(uNoise, vec3(p * 1.5 + seed, seed), 0.0).b - 0.5, thick = min(0.035 + 0.055 * width, 0.085);
+  float lump = textureLod(uNoise, vec3(p * 1.5 + seed, seed), 0.0).b - 0.5, thick = min(0.040 + 0.060 * width, 0.13);
   float h = thick * ((0.62 + 0.38 * smoothstep(0.35, 0.82, d.x)) * sqrt(max(1.0 - pow(d.x, 7.0), 0.0)) + lump * 0.9 * (1.0 - d.x * d.x));
   return vec3(p.x, max(h, 0.0), p.y);
 }
@@ -45,15 +45,20 @@ varying vec3 vW, vAmb, vKey; varying vec4 vP;
 void main(){
   vec2 q = vP.xy; float u = vP.w, out_ = vP.z;
   vec4 n = texture(uNoise, vec3(q * 0.9 + vLook.y, vLook.y * 3.0 + uTime * 0.012)), m = texture(uNoise, vec3(q * 3.1 + (n.rg - 0.5) * 0.5, vLook.y));
+  // The skin is carried away from where the slag strikes: two copies of it slide outward in turn, so neither stretches.
+  float run = uTime * 0.45 * (1.0 - u), pa = fract(run), pb = fract(run + 0.5); vec2 away = q / (length(q) + 0.15) * 0.42;
+  vec4 fa = texture(uNoise, vec3((q - away * pa) * 1.5 + (n.rg - 0.5) * 0.35, vLook.y + 0.3)), fb = texture(uNoise, vec3((q - away * pb) * 1.5 + (n.rg - 0.5) * 0.35, vLook.y + 0.7));
+  float plates = smoothstep(0.40, 0.60, mix(fa.r * 0.6 + fa.b * 0.4, fb.r * 0.6 + fb.b * 0.4, abs(pa * 2.0 - 1.0)) + 0.24 * out_ - 0.05 + 0.25 * u);
   // How far the crust has closed here: from the rim inward, in ragged tongues.
-  float closed = smoothstep(-0.10, 0.22, u * 1.5 - (1.0 - out_) * 0.85 - 0.04 + (n.r - 0.5) * 0.75);
+  // The rolled rim touches cold wet stone and is black almost at once.
+  float closed = max(smoothstep(-0.10, 0.22, u * 1.5 - (1.0 - out_) * 0.85 - 0.04 + (n.r - 0.5) * 0.75), 0.95 * smoothstep(0.70, 0.90, out_ + (m.r - 0.5) * 0.36));
   float crack = smoothstep(0.10, 0.0, abs(m.r - 0.5)) * smoothstep(0.35, 0.60, n.g);
-  // A thin skin drifts over the melt from the start, so even fresh slag shows its swell.
-  float skin = smoothstep(0.42, 0.62, n.b * 0.55 + m.r * 0.45), heat = vLook.x * mix(0.66 + 0.24 * skin + (m.g - 0.5) * 0.30, 0.18 + crack * 0.62, closed) * (1.0 - 0.72 * smoothstep(0.25, 1.0, u)) * (1.0 - 0.45 * out_ * out_);
+  // Cooler plates drift over the melt from the start; the white-hot body shows in the seams between them.
+  float heat = vLook.x * mix(mix(1.0, 0.20, plates) + (m.g - 0.5) * 0.26, 0.18 + crack * 0.62, closed) * (1.0 - 0.72 * smoothstep(0.25, 1.0, u)) * (1.0 - 0.45 * out_ * out_);
   // Crust: near black, a little glassy, wrinkled where it has been pushed along.
   float wrinkle = 0.7 + 0.9 * (m.g - 0.25);
   vec3 crust = vec3(0.060, 0.056, 0.054) * (vAmb * 0.8 + vKey) * wrinkle + (vAmb * 0.5 + vKey * 0.6) * pow(clamp(m.b + 0.12, 0.0, 1.0), 8.0) * 0.25;
-  vec3 col = crust * mix(0.25, 1.0, closed) + heatColor(heat) * 1.05;
+  vec3 col = crust * mix(0.25, 1.0, max(closed, plates * 0.8)) + heatColor(heat) * 1.05;
   float a = smoothstep(1.0, 0.97, out_) * smoothstep(1.0, 0.86, u);
   if (a < 0.004) discard;
   gl_FragColor = vec4(col * a, a);

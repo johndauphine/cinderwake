@@ -44,6 +44,28 @@ function make(pos, nor, uv, idx, col) {
   return g;
 }
 
+const triA = new THREE.Vector3(), triB = new THREE.Vector3(), triC = new THREE.Vector3(), triN = new THREE.Vector3();
+/** Keeps the triangles for which keep(a, b, c) is true. The corners are shared vectors. */
+export function sift(g, keep) {
+  const p = g.attributes.position, idx = g.index.array, out = [];
+  for (let i = 0; i < idx.length; i += 3) if (keep(triA.fromBufferAttribute(p, idx[i]), triB.fromBufferAttribute(p, idx[i + 1]), triC.fromBufferAttribute(p, idx[i + 2]))) out.push(idx[i], idx[i + 1], idx[i + 2]);
+  return g.setIndex(out);
+}
+/** Whether any eye inside the box lo..hi is in front of the triangle. The corner furthest along its normal decides for all. */
+export function faces(a, b, c, lo, hi) {
+  const e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z, e2x = c.x - a.x, e2y = c.y - a.y, e2z = c.z - a.z;
+  triN.set(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
+  return triN.x * ((triN.x > 0 ? hi[0] : lo[0]) - a.x) + triN.y * ((triN.y > 0 ? hi[1] : lo[1]) - a.y) + triN.z * ((triN.z > 0 ? hi[2] : lo[2]) - a.z) > 0;
+}
+
+/** Upright sheet in the XY plane, facing +Z, with its vertices at the given columns and rows (both ascending). */
+export function sheetGrid(xs, ys) {
+  const pos = [], nor = [], uv = [], idx = [], w = xs.length;
+  for (const y of ys) for (const x of xs) { pos.push(x, y, 0); nor.push(0, 0, 1); uv.push(x, y); }
+  for (let j = 0; j < ys.length - 1; j++) for (let i = 0; i < w - 1; i++) { const a = j * w + i; idx.push(a, a + 1, a + w + 1, a, a + w + 1, a + w); }
+  return make(pos, nor, uv, idx);
+}
+
 /** Planar UVs from the dominant axis of each vertex normal. */
 export function boxUV(g, ox = 0, oy = 0) {
   const p = g.attributes.position, n = g.attributes.normal;
@@ -147,6 +169,9 @@ export function chamferBox(w, h, d, c = 0.02) {
   return g;
 }
 
+/** How far a point `over` a cutting plane is pushed back. The arris is worn round over a width of 2 * s. */
+const worn = (over, s) => (over <= -s ? 0 : over >= s ? over : (over + s) ** 2 / (4 * s));
+
 /** Rough-hewn stone block: worn corners, uneven faces, the odd broken edge. */
 export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, chip = 0.5, slant = false, joint = false, open = false, flank = false, seam = null, cuts: broken = 0, wear = 0 } = {}) {
   const n = (v) => Math.max(1, Math.min(6, Math.round(v / seg)));
@@ -178,11 +203,11 @@ export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, 
     q.z -= (q.z / l) * e - Math.sign(q.z) * (ez > 0.99 ? wob * 1.5 : 0);
     for (const c of cuts) {
       const over = q.dot(c.dir) - c.off + (noise3(q.x * 7 + s, q.y * 7, q.z * 7) - 0.5) * 0.05;
-      if (over > 0) q.addScaledVector(c.dir, -over);
+      q.addScaledVector(c.dir, -worn(over, broken ? 0.07 : 0.02));
     }
     p.setXYZ(i, q.x, q.y, q.z);
   }
-  const g = crease(src, broken ? 0.38 : 0.62);
+  const g = crease(src, broken ? 0.7 : 0.62);
   if (joint) {
     // Faces inside a wall joint see little light; without this, lamps outline every block.
     const r = g.attributes.position, nr = g.attributes.normal, sh = new Float32Array(r.count);
@@ -199,10 +224,12 @@ export function hewnBlock(w, h, d, rng, { amp = 0.03, round = 0.06, seg = 0.42, 
   }
   if (seam !== null) {
     // A stone laid against others: its bed is always hidden, 'x' hides the ends too and 't' the top.
-    const nr = g.attributes.normal, sh = new Float32Array(nr.count);
+    // Only what lies in the joint itself is dark. A face left open by a chip is weathered stone like the front.
+    const r = g.attributes.position, nr = g.attributes.normal, sh = new Float32Array(nr.count), clamp = (v) => Math.min(1, Math.max(0, v));
+    const shut = (n, at, half) => clamp((Math.abs(n) - 0.72) * 5) * clamp(1.5 - (half - Math.abs(at)) * 16);
     for (let i = 0; i < nr.count; i++) {
-      const y = nr.getY(i), hidden = Math.max(seam.includes('x') ? Math.abs(nr.getX(i)) : 0, y < 0 || seam.includes('t') ? Math.abs(y) : 0);
-      sh[i] = 1 - 0.86 * Math.min(1, Math.max(0, hidden * 1.5 - 0.35));
+      const y = nr.getY(i);
+      sh[i] = 1 - 0.86 * Math.max(seam.includes('x') ? shut(nr.getX(i), r.getX(i), w / 2) : 0, y < 0 || seam.includes('t') ? shut(y, r.getY(i), h / 2) : 0);
     }
     g.setAttribute('shade', new THREE.BufferAttribute(sh, 1));
   }
@@ -239,11 +266,11 @@ export function rock(rng, size = 1, detail = 1, flat = 0.75) {
   const sx = rng.range(0.8, 1.35), sy = flat * rng.range(0.7, 1.1), sz = rng.range(0.7, 1.1), q = V();
   for (let i = 0; i < p.count; i++) {
     q.fromBufferAttribute(p, i);
-    for (const c of cuts) { const o = q.dot(c.d) - c.o; if (o > 0) q.addScaledVector(c.d, -o); }
+    for (const c of cuts) q.addScaledVector(c.d, -worn(q.dot(c.d) - c.o, 0.16));
     q.multiplyScalar(1 + (fbm3(q.x * 2.3 + s, q.y * 2.3, q.z * 2.3, 2) - 0.5) * 0.28);
     p.setXYZ(i, q.x * sx * size, q.y * sy * size, q.z * sz * size);
   }
-  return crease(src, 0.5);
+  return crease(src, detail < 0 ? 0.5 : 0.72);
 }
 
 /**
@@ -586,7 +613,10 @@ export function roofSheet(w, len, rng, tear = 0.4) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
-  const out = crease(g, 0.12);
+  const out = crease(g, 0.12), p = out.attributes.position, n = out.attributes.normal, uv = out.attributes.uv, sh = new Float32Array(p.count);
+  // The ribs of the material run along v, and so does the rust: down the slope. Little light reaches the underside.
+  for (let i = 0; i < p.count; i++) { uv.setXY(i, p.getZ(i), p.getX(i)); sh[i] = n.getY(i) < 0 ? 0.6 : 1; }
+  out.setAttribute('shade', new THREE.BufferAttribute(sh, 1));
   /** Height of the sheet at x, z, or null where it is torn away. */
   out.userData.at = (x, z) => {
     const v = (z / len + 0.5) * nz, j = Math.min(nz - 1, Math.max(0, Math.floor(v))), [a, b] = ends.map((e) => e[j][0] + (e[j][1] - e[j][0]) * (v - j));

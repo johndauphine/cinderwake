@@ -17,9 +17,11 @@ export class Being {
     this.pose = new Pose(spec.rig);
     this.springs = new Float32Array(64);
     this.feet = new Float32Array(Math.max(1, spec.homes.length) * FOOT);
+    this.spill = new THREE.Vector3(); this.runs = new THREE.Vector3(); // where a pour first struck the floor, and which way it runs
+    this.tread = new Float32Array(this.feet.length / FOOT * 3); // where each foot is drawn, lifted or not
     this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3(); this.want = new THREE.Vector3(); this.look = new THREE.Vector3(); this.was = new THREE.Vector3();
     this.radius = spec.radius; this.height = spec.height;
-    this.capsule = spec.flies ? null : { pos: this.pos, radius: spec.radius, height: spec.height, stepHeight: type === 'saint' ? 0.7 : 0.4, mass: spec.mass, solid: true };
+    this.capsule = spec.flies ? null : { pos: this.pos, radius: type === 'saint' ? 0.9 : spec.radius, height: spec.height, stepHeight: type === 'saint' ? 0.7 : 0.4, mass: spec.mass, solid: true };
     this.react = { clip: null, t: 0, rate: 1, gain: 0, last: 0, yaw: 0 };
     this.push = { x: 0, z: -1 };        // which way the last blow sent it, in its own frame
     this.knock = { t: 9, k: 0, x: 0, z: 0, plate: -1 }; // the last hit: time since, strength, direction in its own frame, plate struck
@@ -56,7 +58,7 @@ export class Being {
     this.springs.fill(0);
     this.knock.t = 9;
     this.act.name = ''; this.act.hold = false; this.react.clip = null;
-    this.dead = false; this.staggered = false; this.poise = s.poise; this.calm = 0; this.deadT = 0; this.gone = 0; this.lag = 0;
+    this.dead = false; this.staggered = false; this.poise = s.poise; this.calm = 0; this.deadT = 0; this.gone = 0; this.lag = 0; this.fading = null; this.rocked = -9; this.blow = 0; this.blowAt = -9;
     this.holds = null; this.doll = null; this.pinned = null; this.collapse = 0; this.flare = 0; this.hurt = 0;
     this.pose.reset();
     this.pose.heat.set(this.rest); this.pose.molten.set(this.melt); this.pose.seed = this.seed;

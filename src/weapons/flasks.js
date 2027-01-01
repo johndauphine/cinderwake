@@ -19,8 +19,10 @@ export function createFlasks(ctx, arsenal, ballistics) {
     const mesh = arsenal.build('flask');
     mesh.visible = false;
     group.add(mesh);
-    return { mesh, live: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), spin: new THREE.Vector3(), fuse: 0, rest: false, ember: 0, acc: 0 };
+    return { mesh, live: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), spin: new THREE.Vector3(), fuse: 0, rest: false, trail: null };
   });
+
+  function dropTrail(b) { b.trail?.release(); b.trail = null; }
 
   /** One fixed step of flight. Returns the speed of an impact, or 0. */
   function integrate(b, dt) {
@@ -141,16 +143,17 @@ export function createFlasks(ctx, arsenal, ballistics) {
       if (!b) return false;
       api.count--;
       throwFrom();
-      b.pos.copy(start); b.vel.copy(launch); b.fuse = fuse; b.live = true; b.rest = false; b.acc = 0; b.ember = 0;
+      b.pos.copy(start); b.vel.copy(launch); b.fuse = fuse; b.live = true; b.rest = false;
       b.spin.set(-9, 2.5, -3);
       b.mesh.visible = true;
       b.mesh.position.copy(start);
+      b.trail = S.vfx?.emitter?.('flask', { pos: start }) || null;
       S.audio?.play?.('flask_throw', { pos: start });
       ctx.events.emit('throw', { weapon: 'flask', pos: start.clone(), fuse });
       return true;
     },
     cancel() { api.held = null; arc.visible = ring.visible = false; },
-    reset() { api.cancel(); api.count = FLASK.start; pool.forEach((b) => { b.live = false; b.mesh.visible = false; }); },
+    reset() { api.cancel(); api.count = FLASK.start; pool.forEach((b) => { b.live = false; b.mesh.visible = false; dropTrail(b); }); },
 
     fixedUpdate(dt) {
       for (const b of pool) {
@@ -186,17 +189,18 @@ export function createFlasks(ctx, arsenal, ballistics) {
         u.heat.w += dt * (0.02 + 0.1 * age);
         u.parts.lever.rotation.y = Math.PI / 2;
         b.mesh.position.copy(b.pos);
+        b.trail?.pos.copy(b.pos);
         const w = b.spin.length();
         if (w > 0.01) b.mesh.quaternion.premultiply(q.setFromAxisAngle(n.copy(b.spin).divideScalar(w), w * dt));
-        if ((b.ember -= dt) <= 0) { b.ember = 0.045; S.vfx?.ember?.({ pos: b.pos, count: 1, speed: 0.6, spread: 0.6 }); }
         if (b.fuse <= 0) {
           b.live = false;
           b.mesh.visible = false;
+          dropTrail(b);
           ballistics.blast(b.pos, { radius: FLASK.blast, damage: FLASK.damage, selfDamage: FLASK.selfDamage });
         }
       }
     },
-    dispose() { ctx.scene.remove(group); geo.dispose(); arc.material.dispose(); ring.geometry.dispose(); ring.material.dispose(); },
+    dispose() { pool.forEach(dropTrail); ctx.scene.remove(group); geo.dispose(); arc.material.dispose(); ring.geometry.dispose(); ring.material.dispose(); },
   };
   return api;
 }

@@ -15,6 +15,7 @@ Standard library only.
 """
 import argparse
 import base64
+import ctypes
 import json
 import msvcrt
 import os
@@ -34,8 +35,16 @@ QUEUE = os.path.join(tempfile.gettempdir(), "cinderwake_capture_queue")
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 
 
+def free_gb():
+    """Physical memory available now, in GB."""
+    buf = (ctypes.c_uint64 * 8)()
+    ctypes.cast(buf, ctypes.POINTER(ctypes.c_uint32))[0] = 64
+    return buf[2] / 2**30 if ctypes.windll.kernel32.GlobalMemoryStatusEx(buf) else 99
+
+
 class Lock:
     """Two capture slots, first come first served. A solo run takes both, so nothing else loads the GPU.
+    With less than 4 GB of memory free, captures run one at a time.
 
     Slots are byte locks, which the OS releases if this process dies. Each waiting run keeps a ticket file fresh, and
     only the oldest fresh ticket may take a slot. --priority tickets sort first.
@@ -68,15 +77,18 @@ class Lock:
         msvcrt.locking(self.f.fileno(), mode, 1)
 
     def _take(self):
+        short = free_gb() < 4   # one game in a browser needs about 2.6 GB
         for slot in self.SLOTS:
             try:
                 self._lock(slot, msvcrt.LK_NBLCK)
                 self.held.append(slot)
             except OSError:
                 continue
-            if not self.solo:
+            if not self.solo and not short:
                 return True
-        if self.solo and len(self.held) == len(self.SLOTS):
+        if len(self.held) == len(self.SLOTS):
+            if not self.solo:   # short of memory: start only when no other capture runs, then let the spare slot go
+                self._lock(self.held.pop(), msvcrt.LK_UNLCK)
             return True
         self._release()
         return False

@@ -1,7 +1,7 @@
 /**
  * World markers projected to the screen and held inside the same margin as the rest of the HUD. Kinds differ by outline
  * as well as colour: objective is a square on its corner, press a hexagon, fort a shield, foe a downward wedge, brand a
- * double lozenge.
+ * double lozenge, gate an arch, and the Saint a large halo round a wedge. The last two keep their names at the edge.
  *
  * Off-screen markers run along a frame that stays clear of the corner instruments, and those that would stack become one
  * with a count. On screen, a marker never sits on the header, the reticle, an instrument or an open panel: goals step
@@ -15,10 +15,12 @@ const SHAPES = {
   press: '<path d="M7 3h10l5 9-5 9H7l-5-9z"/><path class="solid" d="M7 15h10v2.500H7zM10.500 7h3v6h-3z"/>',
   fort: '<path d="M3 4h18v9l-9 8-9-8z"/><path class="solid" d="M11 7h2v5h-2zM11 14h2v2h-2z"/>',
   foe: '<path d="M3 5h18L12 21z"/><path class="solid" d="M9 8.500h6L12 14z"/>',
+  saint: '<path d="M12 1a11 11 0 1 0 .01 0z"/><path class="solid" d="M5.500 7.500h13L12 19z"/>',
   brand: '<path d="M12 1L20 12L12 23L4 12z"/><path d="M12 6.500L16 12L12 17.500L8 12z"/>',
+  gate: '<path d="M3 22V11a9 9 0 0 1 18 0v11z"/><path class="solid" d="M8 12h8l-4 6z"/>',
   strike: '<path d="M12 2L22 20H2z"/><path class="solid" d="M11 8h2v6h-2zM11 15.500h2v2h-2z"/>',
 };
-const FOE = new Set(['foe', 'brand', 'strike', 'fort']);
+const FOE = new Set(['foe', 'brand', 'strike', 'fort', 'saint', 'gate']);
 /** Kinds that tell the player where to go: these step aside rather than vanish. */
 const GOAL = new Set(['objective', 'press']);
 /** Corners the instruments own, in em: [side (-1 left, 1 right), end (-1 top, 1 bottom), width, height]. */
@@ -27,9 +29,13 @@ const KEEP = [[-1, -1, 24, 8], [1, -1, 17, 9], [-1, 1, 11, 10], [1, 1, 27, 10]];
 const HEADER_X = 21, HEADER_Y = 13.6, RING = 5.2;
 /** Where a first-time prompt sits, in em: left and right of the middle, top and bottom above the lower edge. */
 const TIP = [4.5, 31.5, 20.8, 8.6];
+/** Top and bottom of the words under the reticle, in em below the middle. They come first: no marker covers them. */
+const WORDS = [10.1, 13.6];
 /** The notices at the right: width, and top and bottom below the upper edge. */
 const NOTE = [29, 11, 21];
 const SAFE_EM = 116, MARGIN_EM = 4.6;
+/** Half the width and height a marker takes up at the edge of the screen, in em, and the gap left between two. */
+const SIZE = { saint: [4.6, 4.2], gate: [3.4, 2.3] }, PLAIN = [2.3, 2.3], GAP = 0.5;
 const _v = new THREE.Vector3();
 
 /** @param crosses (x, y) => true when a damage arc lies over that place, in em from the centre */
@@ -41,7 +47,7 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
     return { h, arrow, sh, lb, kind: '', out: false, x: 0, y: 0, count: 1, label: '' };
   });
   const custom = new Map(), hero = { on: false, x0: 0, x1: 0, y0: 0, y1: 0 };
-  let n = 0, W = 1, H = 1, em = 16, half = 1, titled = false, panel = null, tip = false, noted = false;
+  let n = 0, W = 1, H = 1, em = 16, half = 1, titled = false, panel = null, tip = false, noted = false, words = 0;
 
   const behindHero = (x, y) => hero.on && x > hero.x0 && x < hero.x1 && y > hero.y0 && y < hero.y1;
 
@@ -55,15 +61,56 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
       || (noted && meets(at.x, at.y, side, below, half / em - NOTE[0], half / em + 3, NOTE[1] - low, NOTE[2] - low));
   }
   /**
+   * Stacks an edge marker clear of those already there, along the side it is on. Threats are put first and go to the nearer
+   * side of each other; gates and goals go under them, or above where there is no more room below. Markers of one kind that
+   * meet become one with a count, but a gate keeps its name. Returns false when it was counted in or nothing is free.
+   */
+  function stack(kind, hx, top, bottom) {
+    const [w, h] = SIZE[kind] || PLAIN, under = kind === 'gate' || GOAL.has(kind), upright = Math.abs(at.x) > hx - 2, x0 = at.x, y0 = at.y;
+    for (const turn of [1, -1]) {
+      let way = 0;
+      at.x = x0; at.y = y0;
+      for (let tries = 0; tries <= n; tries++) {
+        let hit = null;
+        for (let i = 0; i < n && !hit; i++) {
+          const o = pool[i], ox = o.x / em, oy = o.y / em, [ow, oh] = SIZE[o.kind] || PLAIN;
+          if (!o.out) continue;
+          if (o.kind === kind && kind !== 'gate' && Math.hypot(ox - at.x, oy - at.y) < 4.2) { o.count++; return false; }
+          if (Math.abs(ox - at.x) < w + ow + GAP - 0.01 && Math.abs(oy - at.y) < h + oh + GAP - 0.01) hit = { x: ox, y: oy, w: ow, h: oh };
+        }
+        if (!hit) return true;
+        way = way || turn * (upright ? (under || at.y >= hit.y ? 1 : -1) : at.x < hit.x ? -1 : 1);
+        if (upright) at.y = hit.y + way * (h + hit.h + GAP); else at.x = hit.x + way * (w + hit.w + GAP);
+        if (upright ? at.y > bottom || at.y < top : Math.abs(at.x) > hx) break;
+      }
+    }
+    return false;
+  }
+  const overWords = (side, below) => words > 0 && meets(at.x, at.y, side, below, -words, words, WORDS[0], WORDS[1]);
+  /** Moves `at` to the nearer free side of the words, never behind the hero or onto a marker. False when there is no room. */
+  function beside(side) {
+    const x = (words + side + 0.5) * (at.x < 0 ? -1 : 1);
+    for (const to of [x, -x]) {
+      if (behindHero(to * em, at.y * em) || pool.some((o, i) => i < n && Math.abs(o.x / em - to) < 2 * side && Math.abs(o.y / em - at.y) < (SIZE[o.kind] || PLAIN)[1] + PLAIN[1] + GAP)) continue;
+      at.x = to;
+      return true;
+    }
+    return false;
+  }
+  /**
    * Finds a free place near `at` for a marker and its label. Goals move below the header and off the reticle; anything
    * else there is dropped. Returns the share of opacity to keep.
    */
   function place(kind, label) {
     const goal = GOAL.has(kind), side = label ? 0.31 * label.length + 0.5 : 1.4, below = label ? 3.4 : 1.4, low = H / 2 / em;
-    const veiled = behindHero(at.x * em, at.y * em);
+    let veiled = behindHero(at.x * em, at.y * em);
     if (goal && veiled) at.x = at.x * em > (hero.x0 + hero.x1) / 2 ? hero.x1 / em + side : hero.x0 / em - side;
     if (goal && meets(at.x, at.y, side, below, -RING, RING, -RING, RING)) at.y = at.y < -1 ? -RING - below : RING + 1.4;
     if (!goal && kind !== 'strike' && Math.hypot(at.x, at.y) < RING) return 0;
+    if (overWords(side, below)) {
+      if (!(goal || kind === 'gate') || !beside(side)) return 0;
+      veiled = false;
+    }
     if (meets(at.x, at.y, side, below, -HEADER_X, HEADER_X, -low, HEADER_Y - low)) { if (goal) at.y = HEADER_Y - low + 1.5; else return 0; }
     // The banner's band starts 27% down the screen.
     if (titled && meets(at.x, at.y, side, below, -24, 24, -0.46 * low, 10 - 0.46 * low)) return 0;
@@ -75,11 +122,13 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
   function put(pos, kind, label, alpha = 1, edgeOnly = false) {
     if (n >= pool.length || !pos) return;
     _v.copy(pos).project(ctx.camera);
+    // Exactly level with the camera there is no direction to show.
+    if (!Number.isFinite(_v.x + _v.y)) return;
     // Behind the camera the projection is mirrored.
     const back = _v.z > 1, px = _v.x * (back ? -1 : 1);
     let py = _v.y * (back ? -1 : 1);
     if (back && Math.abs(py) < 0.3) py = -0.6;
-    const hx = half - 2.4 * em;
+    const big = kind === 'saint', named = big || kind === 'gate', hx = half - (named ? 3.4 : 2.4) * em;
     let sx = (px * W) / 2, sy = (-py * H) / 2;
     const out = back || Math.abs(sx) > hx || Math.abs(sy) > H / 2 - 2.4 * em;
     if (!out && edgeOnly) return;
@@ -88,10 +137,10 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
       sx *= k; sy *= k;
       at.x = sx / em; at.y = sy / em;
       if (covered(1.4, 1.4)) return;
-      for (let i = 0; i < n; i++) {
-        const o = pool[i];
-        if (o.out && o.kind === kind && Math.hypot(o.x - sx, o.y - sy) < 4.2 * em) { o.count++; return; }
-      }
+      const side = big ? 4.6 : named ? 3 : 1.4;
+      if (overWords(side, named ? 4.6 : 1.4)) { if (!beside(side)) return; sx = at.x * em; }
+      if (!stack(kind, hx / em, 13 - H / 2 / em, H / 2 / em - 14.5) || covered(1.4, 1.4)) return;
+      sx = at.x * em; sy = at.y * em;
     } else {
       at.x = sx / em; at.y = sy / em;
       const keep = place(kind, label);
@@ -105,19 +154,19 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
       m.kind = kind;
       const d = SHAPES[kind] || SHAPES.objective;
       m.sh.innerHTML = `<svg class="sh" viewBox="0 0 24 24"><g class="u">${d}</g>${d}</svg>`;
-      setClass(m.h, 'foe', FOE.has(kind));
+      setClass(m.h, 'foe', FOE.has(kind)); setClass(m.h, 'saint', big);
     }
     setTransform(m.h, `translate(${Math.round((W / 2 + sx) * 2) / 2}px,${Math.round((H / 2 + sy) * 2) / 2}px)`);
     setOpacity(m.h, alpha);
     setOpacity(m.arrow, out ? 1 : 0);
     if (out) setTransform(m.arrow, `rotate(${Math.atan2(sx, -sy).toFixed(2)}rad)`);
-    m.out = out; m.x = sx; m.y = sy; m.count = 1; m.label = out ? '' : label || '';
+    m.out = out; m.x = sx; m.y = sy; m.count = 1; m.label = out && !named ? '' : label || '';
   }
 
   return {
-    /** Call first each frame with the window size, the interface scale in pixels per em, the hero's feet or null, and what is open: a banner, the rectangle of a panel, a tip, notices. */
-    begin(w, h, scale, feet = null, banner = false, rect = null, tipped = false, notices = false) {
-      W = w; H = h; em = scale; n = 0; titled = banner; panel = rect; tip = tipped; noted = notices;
+    /** Call first each frame with the window size, the interface scale in pixels per em, the hero's feet or null, and what is open: a banner, the rectangle of a panel, a tip, notices, and half the width in em of the words under the reticle. */
+    begin(w, h, scale, feet = null, banner = false, rect = null, tipped = false, notices = false, telling = 0) {
+      W = w; H = h; em = scale; n = 0; titled = banner; panel = rect; tip = tipped; noted = notices; words = telling;
       half = Math.min(W - MARGIN_EM * em, SAFE_EM * em) / 2;
       hero.on = false;
       if (!feet) return;

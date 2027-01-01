@@ -13,6 +13,9 @@ varying vec3 vMtP; varying vec3 vMtN; varying vec3 vMtW; varying vec3 vMtWN;
 #ifdef MT_ALONG
   attribute vec4 grainDir; // optional: unit direction of the board's length, and a random number per board. Zero when absent
 #endif
+#if MT_MAP == 1 && ! defined( MT_CHIP )
+  attribute float piece; // optional: a random number per part of a merged mesh. Zero when absent. Paint has its own chips
+#endif
 `;
 
 const VERT_MAIN = /* glsl */`
@@ -34,6 +37,9 @@ const VERT_MAIN = /* glsl */`
   #elif MT_MAP == 1
     // Rest pose in metres, so the pattern sticks to moving and skinned parts and ignores object scale.
     vMtP = position * mtS; vMtN = normal / mtS;
+    #ifndef MT_CHIP
+      vMtP += fract( piece * vec3( 7.549, 5.698, 3.247 ) ) * 9.0;
+    #endif
     #ifdef USE_INSTANCING
       vMtP += fract( float( gl_InstanceID ) * vec3( 0.7549, 0.5698, 0.3247 ) ) * 7.0;
     #endif
@@ -103,7 +109,7 @@ uniform vec4 mtFlow;   // direction xy, speed, opacity
 
 float mtRough, mtMetal, mtAO, mtLift; vec3 mtSlope, mtEmis; // mtLift: height in metres of layers added at runtime
 float mtPool = 0.0; // standing water
-float mtTooth; // value of the arm's length layer, about -0.5..0.5
+float mtTooth, mtSpeck; // the arm's length layer, about -0.5..0.5: its height, and the grains of mineral in stone
 struct MtTex { vec4 a; vec4 b; vec4 m; };
 
 float mtHash( float n ) { return fract( sin( n * 91.345 + 1.7 ) * 47453.545 ); }
@@ -158,7 +164,7 @@ void mtPlane( vec2 q, vec2 qx, vec2 qy, float w, float near, float close, inout 
     #endif
     vec4 d = textureGrad( mtDetail, r * q * mtFine.x, r * qx * mtFine.x, r * qy * mtFine.x );
     slope += ( mtUnpack( d.rg ) * r ) * mtFine.y * close;
-    mtTooth += ( d.b - 0.55 ) * 2.6 * close * w;
+    mtTooth += ( d.b - 0.55 ) * 2.6 * close * w; mtSpeck += ( d.a - 0.5 ) * close * w;
   }
   s.a += t.a * w; s.b += t.b * w; s.m += t.m * w;
 }
@@ -218,15 +224,15 @@ void mtSurface( inout vec4 diffuseColor ) {
   vec3 px = dFdx( vMtP ), py = dFdy( vMtP );
   MtTex s = MtTex( vec4( 0.0 ), vec4( 0.0 ), vec4( 0.0 ) );
   mtSlope = vec3( 0.0 ); mtEmis = vec3( 0.0 );
-  float grain = 0.0; vec2 g; mtLift = 0.0; mtTooth = 0.0;
+  float grain = 0.0; vec2 g; mtLift = 0.0; mtTooth = mtSpeck = 0.0;
 
   // Skewed projection of the position: continuous everywhere, so broad variation needs one fetch per scale.
   vec2 mp = vMtP.xz + vMtP.y * vec2( 0.37, 0.71 );
   vec4 lo = texture2D( mtNoise, mp * 0.071 ), mi = texture2D( mtNoise, mp * 0.43 + 0.2 );
   float broad = lo.r * 0.65 + mi.g * 0.45;
-  float close = ( 1.0 - smoothstep( 1.4, 4.2, dist ) ) * clamp( 0.8 + mi.a * 0.7, 0.4, 1.3 );
+  float close = ( 1.0 - smoothstep( 1.4, 4.2, dist ) ) * clamp( 0.95 + mi.a * 0.5, 0.65, 1.3 );
   // Seen almost edge on, grit is squeezed into upright fibres and stone passes for timber. Let it fade with the angle.
-  float edgeOn = ( 1.0 - smoothstep( 0.12, 0.5, abs( dot( normalize( vViewPosition ), normalize( MT_VIEW_N ) ) ) ) ) * step( 0.95, mtMisc.z ) * ( 1.0 - smoothstep( 0.6, 0.9, abs( normalize( MT_WORLD_N ).y ) ) );
+  float edgeOn = ( 1.0 - smoothstep( 0.12, 0.62, abs( dot( normalize( vViewPosition ), normalize( MT_VIEW_N ) ) ) ) ) * step( 0.95, mtMisc.z ) * ( 1.0 - smoothstep( 0.6, 0.9, abs( normalize( MT_WORLD_N ).y ) ) );
   near *= 1.0 - 0.85 * edgeOn; close *= 1.0 - 0.9 * edgeOn;
   #ifdef MT_WATER
     // Water has no use for the packed maps here: its waves and foam are read below.
@@ -245,9 +251,14 @@ void mtSurface( inout vec4 diffuseColor ) {
     mtSlope *= mix( 0.25, 1.0, flush );
   #endif
 
-  mtSlope *= 1.0 - 0.55 * edgeOn;
+  mtSlope *= 1.0 - 0.75 * edgeOn;
   vec3 col = s.a.rgb; float h = s.a.a, keep = s.m.a;
   col = mix( col, vec3( dot( col, vec3( 0.3333 ) ) * 0.5 + 0.055 ), edgeOn * 0.45 );
+  #ifdef MT_BEDS
+    // The bed of the rock: level bands, which stay level from any side, where grit alone would squeeze into upright bark.
+    vec2 bq = vec2( ( vMtP.x + vMtP.z ) * 0.16, vMtP.y * 1.7 + mi.r * 0.12 );
+    col *= 1.0 + texture2D( mtNoise, bq ).r * ( 0.22 + 0.3 * edgeOn ) * ( 1.0 - abs( normalize( MT_WORLD_N ).y ) );
+  #endif
   mtRough = s.b.b; mtAO = s.b.a; mtMetal = s.m.r;
   #ifdef MT_BLOCKS
     float id = abs( fract( s.m.r + lo.g * 0.8 ) * 2.0 - 1.0 ) - 0.5;
@@ -259,14 +270,14 @@ void mtSurface( inout vec4 diffuseColor ) {
   col *= 1.0 + broad * mtMacro.x;
   col *= mix( vec3( 1.0 ), vec3( 1.09, 1.0, 0.9 ), clamp( lo.b * 2.0 - 1.0 + mi.r * 0.5, -1.0, 1.0 ) * mtMacro.z );
   mtRough += mi.r * mtMacro.y;
-  col *= ( 1.0 + grain * mtDet.z ) * ( 1.0 + mtTooth * mtFine.z ); mtRough += grain * mtDet.w + mtTooth * mtFine.z * 0.25;
+  col *= ( 1.0 + grain * mtDet.z ) * ( 1.0 + mtTooth * mtFine.z ) * ( 1.0 + mtSpeck * 2.0 ); mtRough += grain * mtDet.w + mtTooth * mtFine.z * 0.25;
 
   // Bevels found from curvature: every edge of the mesh wears, whatever the texture does there.
   float curve = mtCurve( normalize( MT_VIEW_N ), -vViewPosition );
   float bevel = smoothstep( 12.0, 75.0, curve ), rim = bevel, nook = 0.0, below = 0.0;
   #if defined( MT_EDGE ) || defined( MT_PATINA )
     // Seen along the cube's diagonal, so small marks keep their shape on faces of every direction.
-    vec2 cp = vec2( vMtP.x - vMtP.y, ( vMtP.x + vMtP.y ) * 0.577 - vMtP.z * 1.155 ) * 0.87;
+    vec2 cp = vec2( vMtP.x - vMtP.y, ( vMtP.x + vMtP.y ) * 0.577 - vMtP.z * 1.155 ) * 0.87 + vec2( mi.r, mi.b - 0.45 ) * 0.22;
     vec4 fine = texture2D( mtNoise, cp * 1.3 );
   #endif
   #ifdef MT_EDGE
@@ -280,9 +291,9 @@ void mtSurface( inout vec4 diffuseColor ) {
   {
     // Fire took some boards more than others. Placed in metres, so the burn never repeats with the tile.
     float bn = mtHash( floor( vMtP.x * mtTile.x * mtTile.z ) + 77.0 );
-    float burn = smoothstep( 0.05, 0.6, mi.r * 0.7 + lo.g * 0.6 + ( bn - 0.45 ) * 0.7 + ( s.m.b - 0.5 ) * 0.5 + rim * 0.25 );
-    col = mix( col, col * vec3( 0.2, 0.205, 0.22 ), burn * 0.9 ); mtRough = mix( mtRough, 0.7, burn * 0.6 );
-    mtSlope *= 1.0 + burn * 0.5; s.m.g *= 1.0 - burn;
+    float burn = smoothstep( -0.62, 0.08, mi.r * 0.7 + lo.g * 0.6 + ( bn - 0.45 ) * 0.7 + ( s.m.b - 0.5 ) * 0.5 + rim * 0.25 );
+    col = mix( col, col * vec3( 0.085, 0.088, 0.096 ), burn * 0.96 ); mtRough = mix( mtRough, 0.62, burn * 0.6 );
+    mtSlope *= 1.0 + burn * 0.9; s.m.g *= 1.0 - burn;
     #ifdef MT_ALONG
       float sawn = smoothstep( 0.4, 0.6, vMtP.z );
       if ( sawn > 0.0 ) {
@@ -371,11 +382,14 @@ void mtSurface( inout vec4 diffuseColor ) {
   #endif
   #ifdef MT_SLAG
     // Slow convection opens some areas to bright melt and lets others skin over to dark crust with a few veins.
-    float swell = texture2D( mtNoise, mp * 0.23 + mtTime * vec2( 0.006, -0.011 ) ).a + 0.5 * texture2D( mtNoise, mp * 0.71 - mtTime * vec2( 0.009, 0.004 ) ).r;
-    float melt = s.m.b + swell * 0.3 + ( heat - 0.7 ) * 0.5;
-    float hot = smoothstep( 0.84, 1.3, melt ), glow = smoothstep( 0.62, 0.92, melt );
-    mtEmis = mtFire( hot ) * ( hot * 3.0 + glow * glow * 0.16 ) * smoothstep( 0.0, 0.25, heat );
-    col *= 1.0 - glow * 0.7; mtRough = mix( mtRough, 0.5, hot ); mtSlope *= 1.0 - hot * 0.8; mtAO = mix( mtAO * 0.4, 1.0, glow ); // burnt glass: hardly answers the light
+    vec2 sq = mp / clamp( mtTile.y * 0.25, 0.3, 1.5 );
+    float swell = texture2D( mtNoise, sq * 0.23 + mtTime * vec2( 0.006, -0.011 ) ).a * 0.8 + texture2D( mtNoise, sq * 0.61 - mtTime * vec2( 0.009, 0.004 ) ).a * 0.6;
+    // Where the melt wells up it is open and bright right across; elsewhere only the deepest cracks show a dull line.
+    float melt = s.m.b * 0.16 + swell * 1.1 + heat - 0.7 - ( h - 0.5 ) * 0.14;
+    float hot = smoothstep( 0.1, 0.95, melt ), glow = smoothstep( -0.1, 0.5, melt ); hot *= hot;
+    mtEmis = mtFire( hot * 0.8 ) * ( hot * 1.7 + glow * glow * 0.14 ) * smoothstep( 0.0, 0.25, heat );
+    mtLift += ( 1.0 - glow ) * 0.006 * near; // cooled plates stand proud of the melt
+    col *= 1.0 - glow * 0.7; mtRough = mix( mtRough, 0.5, hot ); mtSlope *= 1.0 - hot * 0.85; mtAO = mix( mtAO * 0.4, 1.0, glow ); // burnt glass: hardly answers the light
   #endif
 
   float alpha = diffuseColor.a;
@@ -419,13 +433,15 @@ void mtSurface( inout vec4 diffuseColor ) {
     float up = clamp( wn.y, 0.0, 1.0 ), side = 1.0 - abs( wn.y );
     float across = dot( vMtP.xz, vec2( 0.83, 0.56 ) ) + dot( vMtP.zx, vec2( 0.0, 0.31 ) );
     // Film: soaked in patches, running in vertical streaks on walls.
-    float streak = texture2D( mtNoise, vec2( across * 0.61, vMtP.y * 0.045 ) ).r + 0.5 * texture2D( mtNoise, vec2( across * 2.3, vMtP.y * 0.13 + 0.4 ) ).g;
+    across += ( mi.r * 0.16 + mi.b * 0.08 ) * mtMisc.z; // on stone the water finds its way round the relief
+    vec2 tall = mix( vec2( 0.045, 0.13 ), vec2( 0.17, 0.55 ), mtMisc.z );
+    float streak = texture2D( mtNoise, vec2( across * 0.61, vMtP.y * tall.x ) ).r + 0.5 * texture2D( mtNoise, vec2( across * 2.3, vMtP.y * tall.y + 0.4 ) ).g;
     float film = wet * clamp( mix( 0.72 + lo.r * 0.5, 0.55 + streak * 1.4, side ), 0.0, 1.0 ) * smoothstep( -0.55, 0.0, wn.y );
     float runny = 0.0;
     if ( side > 0.35 && near > 0.0 ) {
       // Beads sliding down inside the wettest streaks.
       float lane = texture2D( mtNoise, vec2( across * 3.1, vMtP.y * 0.21 + mtTime * 0.085 ) ).r;
-      runny = smoothstep( 0.06, 0.32, lane + streak * 0.45 - ( h - 0.6 ) * 0.5 ) * film * near * smoothstep( 0.35, 0.8, side );
+      runny = smoothstep( 0.06, 0.32, lane + streak * 0.45 - ( h - 0.6 ) * 0.5 ) * film * near * smoothstep( 0.35, 0.8, side ) * ( 1.0 - 0.6 * mtMisc.z );
     }
     float puddle = 0.0;
     #ifdef MT_PUDDLE
@@ -435,11 +451,12 @@ void mtSurface( inout vec4 diffuseColor ) {
       vec3 wx = dFdx( vMtW ), wy = dFdy( vMtW ); float bx = dFdx( bowl ), by = dFdy( bowl ), area = wx.x * wy.z - wx.z * wy.x;
       vec2 slant = vec2( bx * wy.z - by * wx.z, by * wx.x - bx * wy.x ) / ( abs( area ) < 1e-9 ? 1e-9 : area );
       float shore = bowl / clamp( length( slant ), 0.08, 0.6 ) + ( 0.62 - h ) * 0.03, px1 = max( fwidth( shore ), 0.004 );
-      puddle = smoothstep( 0.0, max( 0.015, px1 ), shore ) * lies;
-      float deepness = smoothstep( 0.0, 0.3, shore ) * lies, damp = smoothstep( -0.17 - mi.r * 0.08, -0.02, shore ) * lies;
+      puddle = smoothstep( 0.0, max( 0.045, px1 ), shore ) * lies;
+      float deepness = smoothstep( 0.0, 0.45, shore ) * lies, damp = smoothstep( -0.34 - mi.r * 0.16, -0.01, shore + ( fract( h * 7.0 ) - 0.5 ) * 0.02 ) * lies;
       // The stone around it has drunk its fill, and under water it is darker still but never hidden.
-      col *= 1.0 - 0.3 * damp - 0.08 * deepness; mtRough = mix( mtRough, 0.72, damp * 0.7 ); film = max( film, damp );
-      mtPool = puddle * ( 0.35 + 0.65 * smoothstep( 0.0, 0.09, shore ) );
+      float bed = clamp( 1.1 + dot( mtSlope.xz, vec2( 1.3, 0.9 ) ) + ( h - 0.7 ) * 4.0, 0.3, 2.0 ) * mix( 0.35, 1.0, mtAO );
+      col *= mix( 1.0 - 0.5 * damp, bed * ( 0.78 - 0.3 * deepness ), puddle ); mtRough = mix( mtRough, 0.72, damp * 0.7 ); film = max( film, damp );
+      mtPool = puddle * ( 0.2 + 0.8 * smoothstep( 0.0, 0.2, shore ) );
     #endif
     // Splash zone above standing water: soaked dark, ragged along its top.
     float tide = 1.0 - smoothstep( 0.55, 1.0, ( vMtW.y - mtShore.x ) / max( mtShore.y * ( 1.0 + mi.r * 0.7 + mi.b * 0.3 ), 1e-3 ) );
@@ -448,9 +465,9 @@ void mtSurface( inout vec4 diffuseColor ) {
     vec3 deep = col * mix( vec3( 1.0 ), vec3( 0.36, 0.38, 0.4 ) + 0.25 * col, mtMisc.z * ( 1.0 - mtMetal ) );
     col = mix( col, deep, soak );
     // Rough stone drinks the rain: it darkens, and shines only where water runs. Metal and glaze carry a film on top.
-    mtRough = mix( mtRough, max( mtRough * mix( 0.42, mix( 0.84, 0.7, side ), mtMisc.z ), 0.13 ), film );
+    mtRough = mix( mtRough, max( mtRough * mix( 0.42, mix( 0.84, 0.8, side ), mtMisc.z ), 0.13 ), film );
     mtRough = mix( mtRough, 0.3, tide * tide * wet * 0.8 );
-    mtRough = mix( mtRough, mix( 0.1, 0.48, mtMisc.z ), runny ); // above 0.46 the renderer does not march reflections
+    mtRough = mix( mtRough, mix( 0.1, 0.6, mtMisc.z ), runny ); // above 0.46 the renderer does not march reflections
     mtSlope *= 1.0 - 0.3 * film * ( 1.0 - mtMisc.z );
     // Standing water: flat, smooth and dimpled by drops.
     mtSlope *= 1.0 - puddle * 0.97;
@@ -525,7 +542,7 @@ const POOL = /* glsl */`
     float top = mix( mtYard.z, mtGap.z, gap ), open = smoothstep( top - 1.5, top + 1.5, vMtW.y + mr.y * mt );
     float land = 1.0 - smoothstep( 0.5, 0.7, -mr.z / max( length( mr.xz ), 1e-4 ) );
     float crest = mix( 1.0, smoothstep( mtRidge.y - 8.0, mtRidge.y + 8.0, vMtW.y + mr.y * ( mt + mtRidge.x ) ), land );
-    vec3 seen = getIBLRadiance( geometryViewDir, geometryNormal, 0.2 ) * mix( 0.13, mix( 0.18, 0.44, crest ), open );
+    vec3 seen = getIBLRadiance( geometryViewDir, geometryNormal, 0.05 ) * mix( 0.13, mix( 0.16, 0.6, crest ), open );
     seen = mix( seen, cwHit.rgb, cwHit.a );
     float mf = pow( 1.0 - saturate( dot( geometryNormal, geometryViewDir ) ), 5.0 );
     radiance = mix( radiance, seen * ( 0.024 + 0.976 * mf ) / ( 0.04 + 0.96 * mf ), mtPool );

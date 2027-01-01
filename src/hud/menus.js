@@ -46,6 +46,29 @@ export function createMenus(ctx, root, settings, binds, hooks) {
   }
   const button = (parent, label, act, cls = 'item') => item(el('button', cls, parent, label), act);
 
+  /** A box that scrolls, with a bar of our own that shows how much more there is and can be dragged. */
+  const rails = [];
+  function scroller(parent, cls = '') {
+    const wrap = el('div', 'scrolls', parent), box = el('div', `scroll ${cls}`, wrap), more = el('div', 'fadeout', wrap), rail = el('div', 'rail', wrap), thumb = el('i', '', rail);
+    const draw = () => {
+      const all = box.scrollHeight, seen = box.clientHeight;
+      if (!seen) return;
+      setClass(wrap, 'more', all > seen + 4);
+      const size = Math.max(0.08, seen / all), room = all - seen;
+      thumb.style.height = `${size * 100}%`;
+      thumb.style.transform = `translateY(${room > 0 ? ((box.scrollTop / room) * (1 - size) * 100) / size : 0}%)`;
+      more.style.opacity = room - box.scrollTop > 4 ? 1 : 0;
+    };
+    const drag = (e) => { const r = rail.getBoundingClientRect(), half = thumb.offsetHeight / 2; box.scrollTop = ((e.clientY - r.top - half) / (r.height - 2 * half)) * (box.scrollHeight - box.clientHeight); };
+    rail.addEventListener('pointerdown', (e) => { rail.setPointerCapture(e.pointerId); drag(e); });
+    rail.addEventListener('pointermove', (e) => { if (rail.hasPointerCapture(e.pointerId)) drag(e); });
+    box.addEventListener('scroll', draw, { passive: true });
+    const watch = new ResizeObserver(draw);
+    watch.observe(box);
+    rails.push({ draw, watch });
+    return box;
+  }
+
   const itemsOf = (s) => [...s.e.querySelectorAll('.f')].filter((e) => !e.hidden);
   const top = () => stack[stack.length - 1];
 
@@ -150,7 +173,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
   pause.back = () => hooks.resume(); pause.leave = 'Resume';
 
   // ---------------------------------------------------------------- settings
-  const set = screen('settings'), sp = el('div', 'panel plate', set.e, '<h1>Settings</h1>'), sbox = el('div', 'scroll two', sp), rows = [], halves = [el('div', '', sbox), el('div', '', sbox)];
+  const set = screen('settings'), sp = el('div', 'panel plate', set.e, '<h1>Settings</h1>'), sbox = scroller(sp, 'two'), rows = [], halves = [el('div', '', sbox), el('div', '', sbox)];
   // Left and right change a value here, so up and down walk through both columns.
   set.inOrder = true;
   let groups = 0, into = halves[0];
@@ -199,7 +222,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
   set.opened = () => { rows.forEach((d) => d()); reload.hidden = !settings.needsReload; };
 
   // ---------------------------------------------------------------- controls
-  const ctl = screen('controls'), cp = el('div', 'panel plate', ctl.e, '<h1>Controls</h1>'), hint = el('p', 'hint', cp), cbox = el('div', 'scroll two', cp), binders = [];
+  const ctl = screen('controls'), cp = el('div', 'panel plate', ctl.e, '<h1>Controls</h1>'), hint = el('p', 'hint', cp), cbox = scroller(cp, 'two'), binders = [];
   const ASK = 'Choose a row, then press its new key or mouse button.';
   /** The row waiting for its new key, and whether the click that follows belongs to that press. */
   let asking = null, swallow = false;
@@ -230,7 +253,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
   ctl.opened = () => ask(null);
 
   // ---------------------------------------------------------------- credits
-  const cred = screen('credits'), crp = el('div', 'panel plate', cred.e, '<h1>Credits</h1>'), crb = el('div', 'scroll', crp);
+  const cred = screen('credits'), crp = el('div', 'panel plate', cred.e, '<h1>Credits</h1>'), crb = scroller(crp);
   button(el('div', 'foot', crp), 'Back', () => api.back());
   let credits = null;
   cred.long = true;
@@ -256,7 +279,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
         }
       }
       if (data.missing.length) el('p', 'lic', crb, `Could not load: ${escapeHtml(data.missing.join(', '))}. The files are in the assets folder.`);
-      crb.scrollTop = 0;
+      crb.scrollTop = 0; rails.forEach((r) => r.draw());
       if (top() === cred) focus(itemsOf(cred)[0], false);
       return data;
     });
@@ -264,7 +287,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
 
   // ---------------------------------------------------------------- perk choice
   const perk = screen('perk'), kp = el('div', 'panel plate', perk.e, '<h1>Choose one</h1>');
-  const lead = el('p', 'lead', kp), cards = el('div', 'cards', kp), kf = el('div', 'foot', kp);
+  const [lead, purse] = el('p', 'lead', kp, '<span></span><b></b>').children, cards = el('div', 'cards', kp), kf = el('div', 'foot', kp);
   const again3 = button(kf, '', () => {
     if (horde().reroll()) { drawPerks(); focus(cards.firstChild); } else audio('ui_deny');
   });
@@ -276,7 +299,8 @@ export function createMenus(ctx, root, settings, binds, hooks) {
     });
     const fresh = h.choices.some((p) => !p.take);
     setText(lead, fresh ? `Wave ${h.wave} is held. Perks last for the rest of the run.` : `Wave ${h.wave} is held. You have every perk, so take supplies.`);
-    setText(again3, `Show three others for ${h.rerollCost} Alloy`);
+    setText(purse, `${h.alloy} Alloy`);
+    setText(again3, h.alloy < h.rerollCost ? `Three others cost ${h.rerollCost} Alloy, ${h.rerollCost - h.alloy} more than you have` : `Show three others for ${h.rerollCost} Alloy`);
     setClass(again3, 'off', h.alloy < h.rerollCost);
     again3.hidden = !h.canReroll;
   }
@@ -288,7 +312,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
 
   // ---------------------------------------------------------------- run summary
   const over = screen('over'), op = el('div', 'panel plate sum', over.e, '<h1></h1>'), oh = op.firstChild;
-  const big = el('p', 'big', op), cols = el('div', 'cols scroll', op), of = el('div', 'foot', op);
+  const big = el('p', 'big', op), cols = scroller(op, 'cols'), of = el('div', 'foot', op);
   button(of, 'Hold again', () => hooks.start());
   button(of, 'Leave for the title', () => hooks.title());
   over.opened = () => {
@@ -310,7 +334,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
 
   // ---------------------------------------------------------------- victory: the whole screen, until the player chooses
   const won = screen('won'), wc = el('div', 'col', won.e, '<h1>The foundry holds</h1>');
-  const wl = el('p', 'big', wc), wb = el('div', 'sum', wc), ws = el('div', 'cols scroll', wb), wf = el('div', 'foot', wc);
+  const wl = el('p', 'big', wc), wb = el('div', 'sum', wc), ws = scroller(wb, 'cols'), wf = el('div', 'foot', wc);
   button(wf, 'Keep holding', () => hooks.holdOn());
   button(wf, 'Leave for the title', () => hooks.title());
   won.opened = () => {
@@ -412,6 +436,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
       sound = false; focus(itemsOf(s)[0], false); sound = true;
       const b = s.e.querySelector('.scroll');
       if (b) b.scrollTop = 0;
+      rails.forEach((r) => r.draw());
       if (!raf) {
         // Buttons already held when a menu opens must be released before they count.
         for (const k in held) held[k] = true;
@@ -434,7 +459,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
       if (cur) { cur.classList.remove('cur'); cur.blur?.(); cur = null; }
     },
     dispose() {
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(raf); rails.forEach((r) => r.watch.disconnect());
       removeEventListener('keydown', onKey, true);
       removeEventListener('mousedown', onMouse, true);
       removeEventListener('click', onClick, true);

@@ -68,7 +68,7 @@ function adrift(meshes, [x0, y0, z0, x1, y1, z1], cell, ground, { skip = () => f
   const P = [0, 1, 2].map(() => new THREE.Vector3()), m = new THREE.Matrix4(), a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Vector3();
   const mark = (p) => { const c = at(p.x, p.y, p.z); if (c < 0 || grid[c]) return; grid[c] = 1; if (ground(p)) { grid[c] = 2; stack.push(c); } };
   for (const mesh of meshes) if (!skip(mesh)) {
-    const { index, attributes: { position } } = mesh.geometry;
+    const { attributes: { position } } = mesh.geometry, index = mesh.userData.whole || mesh.geometry.index;
     for (let n = 0; n < (mesh.count ?? 1); n++) {
       if (mesh.isInstancedMesh) mesh.getMatrixAt(n, m).premultiply(mesh.matrixWorld); else m.copy(mesh.matrixWorld);
       for (let t = 0; t < index.count; t += 3) {

@@ -110,12 +110,15 @@ export function createPrepass(ctx) {
 
   function motion(renderer, _scene, camera, geometry, object) {
     // `object.cwWas` is last frame's world matrix; a gap means the object was culled or has only just appeared.
+    // Bones already carry an attached skin into the world, and its bind matrix takes out where the mesh is now: last
+    // frame's bones go with this frame's matrix.
+    const attached = object.isSkinnedMesh && object.bindMode === THREE.AttachedBindMode;
     let was = object.cwWas;
     if (!was) { was = object.cwWas = object.matrixWorld.clone(); object.cwSeen = frame; }
     if (object.cwSeen !== frame && object.cwSeen !== frame - 1) was.copy(object.matrixWorld);
     if (object.cwSeen !== frame) {
       if (!object.cwMvp) object.cwMvp = new THREE.Matrix4();
-      object.cwMvp.multiplyMatrices(prevVP, was);
+      object.cwMvp.multiplyMatrices(prevVP, attached ? object.matrixWorld : was);
       was.copy(object.matrixWorld);
       object.cwSeen = frame;
     } else if (!object.cwMvp) object.cwMvp = new THREE.Matrix4().multiplyMatrices(prevVP, was);

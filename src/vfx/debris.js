@@ -14,7 +14,7 @@ attribute float dCool;
 attribute vec3 aSurf;             // glaze, bevel wear, random
 uniform float uTime;
 varying vec3 vSurf; varying vec4 vHot; varying vec3 vObj;
-mat3 dRot; vec3 dCentre; float dScale;
+mat3 dRot; vec3 dCentre, dForm; float dScale;
 mat3 axisAngle(vec3 a, float r){
   float c = cos(r), s = sin(r), k = 1.0 - c;
   return mat3(c + a.x*a.x*k, a.x*a.y*k + a.z*s, a.x*a.z*k - a.y*s,
@@ -39,6 +39,9 @@ void fly(){
   float left = max(rest - t, 0.0);
   float ang = dSpin.w * (left > rest - t1 ? left : left * left / max(rest - t1, 0.05));
   dRot = axisAngle(normalize(dSpin.xyz), ang) * axisAngle(vec3(0.0, 1.0, 0.0), dShape.w);
+  if (dShape.w > 6.3) { dRot[1] = -dRot[1]; dRot[2] = -dRot[2]; }   // this one comes to rest on its face
+  // Plain pieces are stretched each in their own way, so one mesh gives slivers, slabs and lumps.
+  dForm = aSurf.x > 0.1 && aSurf.x < 0.5 ? mix(vec3(0.45), vec3(1.35), fract(dSpin.xyz * vec3(13.7, 29.3, 17.9) + 0.5)) : vec3(1.0);
   dCentre = p;
 }`;
 
@@ -63,9 +66,9 @@ function patch(material, uniforms) {
     sh.uniforms.uTime = uniforms.uTime;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>\n${MOTION}`)
-      .replace('#include <beginnormal_vertex>', 'fly(); vec3 objectNormal = dRot * normal;')
+      .replace('#include <beginnormal_vertex>', 'fly(); vec3 objectNormal = dRot * normalize(normal / dForm);')
       .replace('#include <begin_vertex>', /* glsl */`
-        vec3 transformed = dCentre + dRot * (position * dScale);
+        vec3 transformed = dCentre + dRot * (position * dForm * dScale);
         vSurf = aSurf; vObj = position * dShape.x + dShape.w;
         vHot = vec4(dTint.rgb, dTint.w * exp(-dCool * max(uTime - dPos.w, 0.0)));`);
     sh.fragmentShader = sh.fragmentShader
@@ -73,7 +76,7 @@ function patch(material, uniforms) {
       .replace('#include <color_fragment>', /* glsl */`
         float grit = vn(vObj * 160.0) * 0.6 + vn(vObj * 420.0) * 0.4, blot = vn(vObj * 34.0);
         float net = vSurf.x > 0.5 ? crackle(vObj.xz * 62.0) : 1.0;
-        vec3 biscuit = vec3(0.42, 0.29, 0.20) * (0.65 + 0.6 * grit);
+        vec3 biscuit = vec3(0.24, 0.15, 0.10) * (0.65 + 0.6 * grit);
         vec3 glaze = vHot.rgb * (0.80 + 0.28 * blot) * mix(0.62, 1.0, net);
         // Glaze flag 0 = bare broken body, 0.25 = plain stone, wood or metal using the tint directly.
         diffuseColor.rgb = vSurf.x > 0.5 ? glaze : vSurf.x > 0.1 ? vHot.rgb * (0.5 + 0.75 * grit) * (0.75 + 0.5 * blot) : biscuit;`)
@@ -94,7 +97,7 @@ function prepassMaterial(uniforms) {
     name: 'vfx-debris-prepass', uniforms: { uTime: uniforms.uTime }, blending: THREE.NoBlending,
     vertexShader: `${MOTION}
       varying vec3 vN;
-      void main(){ fly(); vN = mat3(viewMatrix) * (dRot * normal); gl_Position = projectionMatrix * viewMatrix * vec4(dCentre + dRot * (position * dScale), 1.0); }`,
+      void main(){ fly(); vN = mat3(viewMatrix) * (dRot * normalize(normal / dForm)); gl_Position = projectionMatrix * viewMatrix * vec4(dCentre + dRot * (position * dForm * dScale), 1.0); }`,
     fragmentShader: /* glsl */`varying vec3 vN;
       void main(){ vec3 n = normalize(vN); n /= abs(n.x) + abs(n.y) + abs(n.z);
         vec2 s = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
@@ -150,12 +153,12 @@ function outline(rng, points, jag, sx, sz) {
 function shardGeo(rng, points, curve) {
   // A piece of a thrown vessel: bent around one axis strongly, the other weakly.
   const warp = (x, y, z) => { const R = curve + y, a = x / curve; return [Math.sin(a) * R, Math.cos(a) * R - curve - z * z * 0.25, z]; };
-  return slab(outline(rng, points, 0.55, 1, rng.range(0.75, 1.25)), 0.085, 0.07, warp,
+  return slab(outline(rng, points, 0.55, 1, rng.range(0.75, 1.25)), 0.13, 0.06, warp,
     { top: [1, 0, rng()], bottom: [0, 0, rng()], rim: [0, 1, rng()] });
 }
 
-function chunkGeo(rng, sy, sx = 1, sz = 1) {
-  const pts = outline(rng, 7, 0.45, sx, sz), k = [rng.range(-0.3, 0.3), rng.range(-0.3, 0.3)];
+function chunkGeo(rng, sy, sx = 1, sz = 1, points = 7, jag = 0.45) {
+  const pts = outline(rng, points, jag, sx, sz), k = [rng.range(-0.3, 0.3), rng.range(-0.3, 0.3)];
   const warp = (x, y, z) => [x * (1 - y * 0.5) + y * k[0], y * (1 + x * 0.5 - z * 0.35), z * (1 + y * 0.4) + y * k[1]];
   const s = [0.25, 0, rng()];
   return slab(pts, sy, 0.2, warp, { top: s, bottom: s, rim: s }).toNonIndexed();
@@ -172,7 +175,7 @@ export class Debris {
     const g = rng.fork ? rng.fork(5) : rng;
     const geos = {
       shardA: shardGeo(g, 6, 0.75), shardB: shardGeo(g, 8, 0.6), shardC: shardGeo(g, 5, 1.1),
-      stone: chunkGeo(g, 0.62), splinter: chunkGeo(g, 0.07, 0.16, 1.6), scrap: chunkGeo(g, 0.10, 1.0, 0.6),
+      stone: chunkGeo(g, 0.55, 1, 1, 6, 0.65), splinter: chunkGeo(g, 0.07, 0.16, 1.6), scrap: chunkGeo(g, 0.10, 1.0, 0.6),
     };
     geos.stone.computeVertexNormals(); geos.splinter.computeVertexNormals(); geos.scrap.computeVertexNormals();
     const mats = {
@@ -210,12 +213,14 @@ export class Debris {
 
   emit() {
     const D = this.D, s = this.sets[D.kind], a = s.buf.array, i = s.head, R = this.rng;
+    // Two shards in five lie on their glaze and show the clay. The rest stand on their bent edges, so the break shows.
+    const shard = D.kind.startsWith('shard'), over = shard && R() < 0.4;
     s.head = (i + 1) % s.cap;
     let o = i * STRIDE;
     a[o++] = D.x; a[o++] = D.y; a[o++] = D.z; a[o++] = this.now + D.delay;
     a[o++] = D.vx; a[o++] = D.vy; a[o++] = D.vz; a[o++] = D.life;
     a[o++] = R() - 0.5; a[o++] = (R() - 0.5) * 0.5; a[o++] = R() - 0.5; a[o++] = D.spin * (0.5 + R());
-    a[o++] = D.size; a[o++] = D.floor + D.size * 0.05; a[o++] = D.bounce; a[o++] = R() * 6.28;
+    a[o++] = D.size; a[o++] = D.floor + D.size * (shard && !over ? 0.13 : 0.06); a[o++] = D.bounce; a[o++] = R() * 6.28 + (over ? 6.2832 : 0);
     a[o++] = D.r; a[o++] = D.g; a[o++] = D.b; a[o++] = D.heat; a[o++] = D.cool;
     if (i < s.dirtyLo) s.dirtyLo = i;
     if (i > s.dirtyHi) s.dirtyHi = i;

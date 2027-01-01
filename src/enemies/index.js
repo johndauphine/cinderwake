@@ -10,7 +10,7 @@
  *            harm   weapons look for this and then leave part multipliers to damage(); do not rename or remove it
  *
  * An enemy: { type, pos (feet), vel, yaw, hp, maxHp, dead, staggered, radius, height, guard (its Lantern) }.
- * `list` holds only the living. Wrecks cool, sink and return to the pool by themselves.
+ * `list` holds only the living. Wrecks cool, crumble and return to the pool by themselves.
  * hit.part: head chest core0..2 body back belly vent hips armL/R legL/R leg0..5 rump crucible tail.
  * Weapon 'splitter' or 'melee' on a staggered enemy is an execution.
  *
@@ -93,7 +93,10 @@ export async function create(ctx) {
     _foot.set(f[k], f[k + 1], f[k + 2]);
     const far = _foot.distanceToSquared(ctx.camera.position);
     if (e.type === 'saint') {
-      S.audio.play?.('saint_slam', { pos: _foot.clone(), gain: 0.35 }); S.render.addShake?.(0.14 / (1 + far * 0.004), 0.25); e.springs[17] -= 1.2;
+      // Felt from about 15 m, and more with every step nearer.
+      const close = Math.max(0, 1 - Math.sqrt(far) / 18), pace = Math.min(1, Math.hypot(e.vel.x, e.vel.z) / 5);
+      S.audio.play?.('saint_slam', { pos: _foot.clone(), gain: 0.35 + 0.15 * pace }); if (close) S.render.addShake?.(0.04 + 0.12 * close, 0.28); e.springs[17] -= 1.2;
+      S.vfx.footstep?.(_foot, { strength: 2.2 + pace, dry: true }); S.vfx.footstep?.(_foot, { strength: 1.8 });
       if (live(S.physics)) S.physics.explode?.(_foot, 1.3, 90);
       return;
     }
@@ -121,7 +124,7 @@ export async function create(ctx) {
     if (!e.puppet && (type === 'saint' || !(o.spawn || o).kind)) pos = brain.berth(pos, type === 'saint' ? 2.2 : spec.radius);
     const p = S.player?.pos, yaw = o.yaw ?? (p ? Math.atan2(p.x - pos.x, p.z - pos.z) : 0);
     e.reset(pos, yaw, o, rng, ground);
-    e.pounce = 0; e.freeAt = 0; e.charge = 0; e.friend = null; e.veilFx = null; e.gout = null; e.pourFx = null; e.pickT = 0; e.coverT = 0; e.landed = false; e.stepAt = -1; e.spilt = 0;
+    e.pounce = 0; e.freeAt = 0; e.charge = 0; e.friend = null; e.veilFx = null; e.gout = null; e.pourFx = null; e.fed = 0; e.pickT = 0; e.coverT = 0; e.landed = false; e.stepAt = -1; e.spilt = 0;
     if (!e.puppet) brain.enter(e, o);
     // Settle into the pose before it is seen, and give motion vectors a sensible last frame.
     for (let i = 0; i < 4; i++) e.animate(1 / 60, { ...env, step: null });
@@ -182,6 +185,7 @@ export async function create(ctx) {
   function lateUpdate(dt) {
     // Aiming magnifies, so what the sights bring close is drawn as if it were close.
     const t0 = performance.now(), eyes = ctx.camera.position, zoom = Math.min(1, Math.tan(ctx.camera.fov * Math.PI / 360) / HIP);
+    for (const e of list) harm.topple(e);
     for (const e of wrecks) {
       if (e.type === 'saint') collapse(e, dt);
       if (harm.rot(e, dt)) e.gone = 1;
@@ -218,7 +222,9 @@ export async function create(ctx) {
       _ahead.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
       e.pourFx ||= S.vfx.emitter?.('pour', { pos: _p, dir: _ahead, level: 1, radius: 0.22 }) || null;
       if (e.pourFx) { e.pourFx.pos.copy(_p); e.pourFx.dir.copy(_ahead); }
-      if (!(e.spilt > k)) { e.spilt = k + 0.055; _p.x += rng.range(-0.5, 0.5); _p.z += rng.range(-0.5, 0.5); _p.y = ground(_p.x, _p.z) + 0.02; S.vfx.slag?.(_p, UP, 2.1, 9); }
+      // The puddle starts small where the stream strikes and is fed from there.
+      const fall = e.pourFx?.pour;
+      if (fall?.owner === e.pourFx && fall.landed && !(e.spilt > k)) { e.spilt = k + 0.035; e.fed = Math.min(2.3, (e.fed || 0.5) + 0.4); S.vfx.slag?.(_p.copy(fall.land), UP, e.fed, 9); }
       if (at(FALL.spill + 0.02)) S.audio.play?.('saint_pour', { pos: _p.clone() });
     } else if (e.pourFx) { e.pourFx.release(); e.pourFx = null; }
     const c = Math.cos(e.yaw), s = Math.sin(e.yaw), ahead = _ahead.set(e.push.x * c + e.push.z * s, 0.25, e.push.z * c - e.push.x * s);

@@ -5,7 +5,7 @@
  * wall stands between the shooter's body and the muzzle, or between the muzzle and the target, the wall takes the round.
  */
 import * as THREE from 'three';
-import { HARPOON } from './models/deepline.js';
+import { HARPOON, TAIL } from './models/deepline.js';
 import { BANK, partScale, falloff } from './specs.js';
 
 // WORLD is physics.MASK.WORLD_SHOT: solid to bullets, so railings and invisible bounds are left out.
@@ -165,7 +165,7 @@ export function createBallistics(ctx, arsenal) {
   const pellet = new THREE.Vector3(), end = new THREE.Vector3();
 
   function worldImpact(h, weapon, k, loud) {
-    S.vfx?.impact?.(h.point, h.normal, h.surface, k);
+    S.vfx?.impact?.(h.point, h.normal, h.surface, k, weapon);
     S.vfx?.decal?.(h.point, h.normal, h.surface, weapon === 'deepline' ? 0.34 : 0.12 + rng() * 0.07);
     if (loud) S.audio?.play?.(`impact_${h.surface === 'core' ? 'metal' : h.surface}`, { pos: h.point, gain: weapon === 'hullgate' ? 0.6 : 1 });
     if (weapon !== 'tidebreaker') return;
@@ -190,7 +190,7 @@ export function createBallistics(ctx, arsenal) {
       if (!h) continue;
       if (h.mask === ENEMY && h.object) {
         score(h.object, h.part, spec.damage * bankGain(banked) * partGain(h.part) * falloff(spec.falloff, h.dist), h.point, h.normal, pellet);
-        if (i < 5) S.vfx?.impact?.(h.point, h.normal, h.surface || 'ceramic', spec.pellets > 1 ? 0.8 : 1);
+        if (i < 5) S.vfx?.impact?.(h.point, h.normal, h.surface || 'ceramic', spec.pellets > 1 ? 0.8 : 1, name);
       } else worldImpact(h, name, spec.pellets > 1 ? 0.75 : 1, i === 0);
     }
     flushTally(name, spec, banked);
@@ -198,7 +198,7 @@ export function createBallistics(ctx, arsenal) {
 
   /* ---------------------------------------------------------------- harpoons */
 
-  const bolts = Array.from({ length: 6 }, () => ({ live: false, stuck: 0, pos: new THREE.Vector3(), dir: new THREE.Vector3(), left: 0, flown: 0, pierced: 0, mult: 1, spec: null, banked: 0, struck: [], pin: null, mesh: null }));
+  const bolts = Array.from({ length: 6 }, () => ({ live: false, stuck: 0, pos: new THREE.Vector3(), dir: new THREE.Vector3(), left: 0, flown: 0, pierced: 0, mult: 1, spec: null, banked: 0, struck: [], pin: null, mesh: null, entry: new THREE.Vector3(), depth: 0, sag: 0 }));
 
   function boltMesh(b) {
     if (!b.mesh) {
@@ -217,6 +217,7 @@ export function createBallistics(ctx, arsenal) {
     b.pos.copy(aim.from);
     b.live = true; b.stuck = 0; b.left = spec.range; b.flown = 0; b.pierced = 0; b.mult = 1; b.spec = spec; b.banked = banked; b.struck.length = 0; b.pin = null;
     boltMesh(b).visible = true;
+    b.mesh.userData.parts.line.scale.setScalar(0.0001);
     b.mesh.quaternion.setFromUnitVectors(Z, b.dir);
     const h = cast(b.pos, b.dir, spec.range, WORLD, hitC);
     S.vfx?.tracer?.(b.pos, h ? h.point : end.copy(b.pos).addScaledVector(b.dir, spec.range), { weapon: name, speed: spec.speed });
@@ -234,7 +235,7 @@ export function createBallistics(ctx, arsenal) {
       if (foe) {
         const e = foe.object, step = foe.dist + 0.02;
         const dmg = b.spec.damage * bankGain(b.banked) * b.mult * partGain(foe.part) * falloff(b.spec.falloff, b.flown + foe.dist);
-        S.vfx?.impact?.(foe.point, foe.normal, foe.surface || 'ceramic', 1.8);
+        S.vfx?.impact?.(foe.point, foe.normal, foe.surface || 'ceramic', 1.8, 'deepline');
         b.pos.copy(foe.point); b.flown += foe.dist; todo -= step;
         b.struck.push(e);
         const killed = deliver(e, dmg, foe.part, foe.point, foe.normal, b.dir, 'deepline', b.spec, 'player', b.banked);
@@ -272,12 +273,32 @@ export function createBallistics(ctx, arsenal) {
     ctx.events.emit('pin', pin);
   }
 
+  /** Poses a harpoon that has struck: pivoting where it went in, humming and then hanging still. */
+  function rest(b) {
+    const { line } = b.mesh.userData.parts, settled = 1 - b.wobble ** 3;
+    right.crossVectors(b.dir, Y);
+    if (right.lengthSq() < 1e-4) right.set(1, 0, 0);
+    v.copy(b.dir).applyAxisAngle(right.normalize(), b.sag * settled + Math.sin(b.stuck * 95) * 0.03 * b.wobble ** 2);
+    b.mesh.quaternion.setFromUnitVectors(Z, v);
+    b.mesh.position.copy(b.entry).addScaledVector(v, -b.depth);
+    line.quaternion.copy(b.mesh.quaternion).invert().multiply(quat.setFromAxisAngle(right, Math.sin(b.stuck * 7) * 0.35 * b.wobble));
+  }
+
   function stick(b, wall) {
     b.live = false; b.stuck = 14;
     // Leave the shaft standing out of the wall, further out when there is a body on it.
-    const depth = HARPOON - (b.pin ? 0.12 : 0.2);
-    b.mesh.position.copy(wall.point).addScaledVector(b.dir, -depth);
+    b.depth = HARPOON - (b.pin ? 0.12 : 0.2);
+    b.entry.copy(wall.point);
+    // The shooter looks straight along the shaft and would see only its end, so its weight bends it down and a cut line hangs
+    // from it. A body holds it straighter. In a floor it rears up instead, or its tail would go through the ground.
+    b.sag = (b.pin ? 0.12 : wall.normal.y > 0.5 ? -0.45 : 0.55) * Math.hypot(b.dir.x, b.dir.z);
+    // Posed at rest first, since the line is cut to reach the ground from where the tail ends up.
+    b.wobble = 0;
+    rest(b);
+    const floor = cast(b.mesh.position, v.set(0, -1, 0), TAIL, WORLD, hitC);
+    b.mesh.userData.parts.line.scale.set(1, floor ? Math.max(0.05, floor.dist / TAIL) : 1, 1);
     b.wobble = 1;
+    rest(b);
     pellet.copy(b.dir);
     worldImpact(wall, 'deepline', 2, true);
     S.render?.addShake?.(0.05 / (1 + b.flown * 0.08), 0.18);
@@ -330,7 +351,7 @@ export function createBallistics(ctx, arsenal) {
         s.live = false;
         v.copy(s.pos).addScaledVector(s.dir, t);
         S.player.damage?.(s.damage, s.owner?.pos || w.copy(s.pos).addScaledVector(s.dir, -6).clone());
-        S.vfx?.impact?.(v, w.copy(s.dir).negate(), 'metal', 0.7);
+        S.vfx?.impact?.(v, w.copy(s.dir).negate(), 'metal', 0.7, 'potter');
         S.audio?.play?.('impact_suit', { pos: v });
         continue;
       }
@@ -391,8 +412,7 @@ export function createBallistics(ctx, arsenal) {
           if (b.live) b.mesh.position.copy(b.pos).addScaledVector(b.dir, -HARPOON);
         } else if (b.stuck > 0) {
           // The shaft hums for a moment after it bites.
-          b.wobble = Math.max(0, b.wobble - dt * 2.2);
-          b.mesh.quaternion.setFromUnitVectors(Z, b.dir).multiply(quat.setFromAxisAngle(Y, Math.sin(b.stuck * 95) * 0.03 * b.wobble ** 2));
+          if (b.wobble > 0) { b.wobble = Math.max(0, b.wobble - dt * 2.2); rest(b); }
           if ((b.stuck -= dt) <= 0) retire(b);
         }
       }

@@ -21,3 +21,17 @@
 10. Report back in under 300 words: what exists, exact API including anything beyond the contract, `?view=` names,
     measured cost (draw calls, triangles, ms where you can), known weaknesses stated plainly, requests to others.
     Say what you did not verify. Do not claim a quality level; critics decide that.
+
+## Stored gun data
+
+The guns' hidden-triangle and contact-shadow results are computed ahead and kept in `assets/weapons/baked.bin`. After any
+change to `src/weapons/models/` or `src/weapons/geo.js`, rebuild it with the server running:
+
+```
+python tools/bake_guns.py
+```
+
+It opens the game twice in headless Edge: once to compute, once to check that the game accepts the file. If you forget,
+the guns still look right, because each result is stored under a hash of its geometry and of the code that made it. The
+game then computes them at every load (about 2 s more) and logs one warning. For a staging copy of the weapons folder,
+add `--page` with the page that maps to it.

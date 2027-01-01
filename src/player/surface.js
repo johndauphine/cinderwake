@@ -133,10 +133,10 @@ function buildLayers(N) {
       const wu = u + (broad[i] - 0.5) * 0.03, wv = v + (broad[mod(i + (N >> 1) * N, N * N)] - 0.5) * 0.03;
       const a = (wu + wv) * 2, b = (wu - wv) * 2, da = tri(a + 0.5), db = tri(b + 0.5);
       const ch = Math.min(da, db), run = da < db ? b : a, fill = 0.85 + 0.3 * broad[i];
-      const puff = Math.sqrt(sstep(0, 1.1, ch)) * 0.46 * fill, near = sstep(0.32, 0.02, ch);
-      const pucker = Math.sin((run * 6 + broad[i] * 2) * Math.PI * 2) * near * sstep(0, 0.08, ch) * 0.028;
-      const stitch = sstep(0.026, 0.01, ch) * sstep(0.3, 0.55, tri(run * 16));
-      return [0.3 + puff + pucker + stitch * 0.06, 0.55 + (broad[i] - 0.5) * 0.4 - stitch * 0.1];
+      const puff = (1 - Math.exp(-ch * 5.5)) * 0.46 * fill, near = sstep(0.32, 0.02, ch);
+      const pucker = Math.sin((run * 6 + broad[i] * 2) * Math.PI * 2) * near * sstep(0, 0.08, ch) * 0.05;
+      const stitch = sstep(0.018, 0.008, ch) * sstep(0.35, 0.5, tri(run * 20));
+      return [0.24 + puff + pucker + stitch * 0.16, 0.55 + (broad[i] - 0.5) * 0.4 - stitch * 0.1];
     });
     write(LAYER.quilt, h, r, 8);
   }
@@ -227,7 +227,7 @@ uniform mediump sampler2DArray tDetail; uniform sampler2D tSuit;
 uniform float uWet, uFade, uHeat; uniform vec3 uStripe, uRim;
 uniform vec4 uOccA[${SHADES}], uOccB[${SHADES}], uFloor;
 varying vec4 vSurf; varying vec4 vMask; varying vec3 vBind; varying vec3 vBindN; varying vec2 vDUv;
-vec3 suitAlb; vec4 suitDet; float suitRough, suitMetal, suitCav, suitHot, suitBead, suitOcc;
+vec3 suitAlb; vec4 suitDet; float suitRough, suitMetal, suitCav, suitHot, suitBead, suitOcc, suitFold;
 // Two planar lookups in the bind pose, blended by facing: never swims and has no seams at uv edges.
 vec4 suitNoise(float s) {
   vec3 w = abs(vBindN); w.xz += 0.001; float k = smoothstep(0.35, 0.65, w.x / (w.x + w.z));
@@ -246,6 +246,12 @@ float suitShade(vec3 P, vec3 N) {
   float h = max(0.0, dot(uFloor.xyz, P) + uFloor.w);
   return o * (1.0 - 0.7 * (0.5 - 0.5 * dot(N, uFloor.xyz)) * exp(-h * 4.5));
 }
+// How much the cloth is pulled into folds here: shoulder, elbow, waist, fork and knee, in the bind pose.
+float suitPull() {
+  vec3 p = vec3(abs(vBind.x), vBind.yz);
+  float d = min(min(distance(p, vec3(0.31, 1.45, 0.0)) / 0.15, distance(p, vec3(0.513, 1.274, -0.015)) / 0.16), min(distance(p, vec3(0.15, 0.55, 0.0)) / 0.2, distance(p, vec3(0.12, 0.9, 0.02)) / 0.17));
+  return 1.0 - smoothstep(0.45, 1.0, min(d, abs(p.y - 1.13) / 0.12 + step(0.3, p.x)));
+}
 float suitDither() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); }
 `;
 
@@ -261,7 +267,15 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
   suitMetal = vSurf.y;
   suitRough = vSurf.x + (suitDet.w - 0.5) * 0.34 + (n1.x - 0.5) * 0.2;
   // Broad tonal drift so large plates never read as one flat value.
-  suitAlb *= 0.82 + 0.36 * n1.x + (n2.y - 0.5) * 0.14;
+  suitAlb *= cloth ? 0.93 + 0.14 * n1.x : 0.82 + 0.36 * n1.x + (n2.y - 0.5) * 0.14;
+  // Folds run round the limb, across the pull, each dying out somewhere else. vDUv.y counts along it, in repeats of the layer.
+  suitFold = 0.0;
+  if (layer == 1 || layer == 7) {
+    float ph = vDUv.y * (layer == 1 ? 21.0 : 13.0) + vDUv.x * 1.6 + (n1.y - 0.5) * 9.0;
+    float pull = suitPull() * (0.45 + 0.55 * smoothstep(0.3, 0.7, n1.z));
+    suitFold = cos(ph) * 0.5 * pull;
+    suitAlb *= mix(1.0, 0.68 + 0.36 * smoothstep(-0.95, 0.4, sin(ph)), pull);
+  }
 
   // Painted stripe with chipped borders.
   float band = 1.0 - smoothstep(0.93, 1.0, abs(vMask.z) + (n3.y - 0.5) * 0.1);
@@ -297,9 +311,9 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
     // Cloth and rubber fade and fray where they stand proud.
     float worn = smoothstep(0.55, 0.95, hgt * 0.55 + edge * 0.5 + (n2.y - 0.4) * 0.7) * vSurf.w * 2.0;
     suitAlb = mix(suitAlb, suitAlb * 1.65 + 0.012, clamp(worn, 0.0, 1.0));
-    suitAlb *= cloth ? mix(layer == 1 ? 0.84 : 0.5, 1.04, smoothstep(0.15, 0.72, hgt)) : 0.8 + 0.3 * hgt;
+    suitAlb *= cloth ? mix(layer == 1 ? 0.6 : 0.5, 1.04, layer == 1 ? smoothstep(0.2, 0.46, hgt) : smoothstep(0.15, 0.72, hgt)) : 0.8 + 0.3 * hgt;
     // Salt bloom where sea water has dried.
-    suitAlb = mix(suitAlb, vec3(0.3, 0.29, 0.26), smoothstep(0.6, 0.85, n2.x * 0.6 + n1.y * 0.4) * 0.16 * float(cloth));
+    suitAlb = mix(suitAlb, vec3(0.3, 0.29, 0.26), smoothstep(0.6, 0.85, n2.x * 0.6 + n1.y * 0.4) * 0.07 * float(cloth));
   }
   // Soot and grease collect where the voxel occlusion is low, silt near the boots.
   float grime = smoothstep(0.62, 0.12, ao + (n2.x - 0.5) * 0.45);
@@ -317,8 +331,9 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
   float wet = uWet * mix(0.5, 1.0, ao);
   suitBead = 0.0;
   if (cloth) {
-    float soak = wet * clamp(upF * 0.8 + runs * 0.6, 0.0, 1.0);
-    suitAlb *= 1.0 - soak * 0.5;
+    // Shoulders and whatever faces the sky are soaked through, with an edge where the water has crept to.
+    float soak = wet * smoothstep(0.42, 0.56, upF * 0.72 + runs * 0.3 + (n2.x - 0.5) * 0.45);
+    suitAlb *= 1.0 - soak * 0.46;
     suitRough = mix(suitRough, 0.52, soak * 0.75);
   } else {
     float film = wet * clamp(upF * upF * 0.8 + runs, 0.0, 1.0);
@@ -344,7 +359,7 @@ const FRAG_NORMAL = /* glsl */`
   vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
   vec3 T = q1p * s0.x + q0p * s1.x, B = q1p * s0.y + q0p * s1.y;
   float det = max(dot(T, T), dot(B, B)), k = det == 0.0 ? 0.0 : inversesqrt(det);
-  vec2 d = suitDet.xy * 2.0 - 1.0;
+  vec2 d = suitDet.xy * 2.0 - 1.0 - vec2(0.0, suitFold);
   normal = normalize(normal + (T * d.x + B * d.y) * k * 0.95);
   // Beads stand up from the plate: bump from the screen-space slope of their height, 1.4 mm at most.
   vec3 r1 = cross(q1, normal), r2 = cross(normal, q0);
@@ -396,7 +411,7 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
         reflectedLight.indirectSpecular *= clamp(pow(suitCav, 1.4) + 0.05, 0.0, 1.0) * mix(0.25, 1.0, suitOcc);
         reflectedLight.directSpecular *= mix(0.55, 1.0, suitCav);`);
   };
-  m.customProgramCacheKey = () => 'warden-suit-12';
+  m.customProgramCacheKey = () => 'warden-suit-15';
   return m;
 }
 

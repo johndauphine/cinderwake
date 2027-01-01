@@ -391,11 +391,23 @@ const taper = (L, a, b) => [[0, -L / 2], [a * 0.7, -L / 2 + 0.02], [a, -L * 0.3]
 
 // ---------------------------------------------------------------- Mounting plate at every spot
 function* pad() {
-  const b = new Blueprint('pad');
-  b.add('iron', lathe([[0.64, 0], [0.6, 0.02, 1], [0.52, 0.02, 1], [0.5, 0.012], [0, 0.012]], 40), { step: 0 });
-  b.add('brass', lathe([[0.58, 0.02], [0.57, 0.027, 1], [0.54, 0.027, 1], [0.53, 0.02]], 40), { step: 0, wear: 1 });
-  b.bolts('steel', around(8, 0.44, (c, s) => [c, 0.012, s], 0.2), [0, 0, 0], { step: 0 }, hexBolt, 0.022);
-  for (const a of row(4, 0, PI * 1.5)) b.add('iron', box(0.2, 0.014, 0.05, 0.005), { at: [Math.cos(a) * 0.22, 0.018, Math.sin(a) * 0.22], rot: [0, -a, 0], step: 0 });
+  const b = new Blueprint('pad'), dark = [0.3, 0.31, 0.34], deck = 0.02; // clear of the cart rails that pass under two of the spots
+  b.add('iron', lathe([[0.64, 0], [0.6, 0.03, 1], [0.52, 0.03, 1], [0.5, deck], [0, deck]], 40), { step: 0, tint: dark });
+  // The rim is dull from boots, but still the one bright line on the floor that says something can be built here.
+  b.add('brass', lathe([[0.58, 0.03], [0.57, 0.037, 1], [0.54, 0.037, 1], [0.53, 0.03]], 40), { step: 0, wear: 1, tint: [0.84, 0.77, 0.62] });
+  b.bolts('iron', around(8, 0.475, (c, s) => [c, deck, s], 0.2), [0, 0, 0], { step: 0, tint: [0.6, 0.6, 0.6] }, hexBolt, 0.018);
+  // Cast tread: rings of low points, each ring set half a step on so they interlock. Hardly any of the plate is left flat,
+  // because a flat plate glares in the low sun whatever it is made of. Two places stay free for the lifting slots.
+  const tread = Array.from({ length: 8 }, (_, k) => 0.08 + k * 0.048).flatMap((r, k) => {
+    const n = Math.round((2 * PI * r) / 0.084);
+    return around(n, r, (x, z) => [x, z], ((k % 2) * PI) / n).filter(([x, z]) => Math.abs(Math.abs(x) - 0.285) > 0.062 || Math.abs(z) > 0.09)
+      .map(([x, z]) => lathe([[0.043, 0], [0, 0.015, 1]], 4).rotateY(Math.atan2(x, z)).translate(x, deck, z));
+  });
+  b.add('iron', tread, { step: 0, tint: [0.42, 0.43, 0.46], wear: 1 });
+  for (const x of [-0.285, 0.285]) {
+    b.add('iron', lathe([[0.05, 0], [0.046, 0.012, 1], [0.034, 0.012, 1], [0.032, 0.001]], 4).rotateY(PI / 4).scale(1, 1, 1.7), { at: [x, deck, 0], step: 0, tint: dark, wear: 1 });
+    b.add('iron', lathe([[0.034, 0.001], [0, 0.001]], 4).rotateY(PI / 4).scale(1, 1, 1.7), { at: [x, deck, 0], step: 0, tint: [0.02, 0.02, 0.02] });
+  }
   return { base: yield* b.compile() };
 }
 

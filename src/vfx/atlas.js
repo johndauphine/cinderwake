@@ -35,7 +35,7 @@ SHAPES.forEach(([name, , n]) => lay(name, n));
 SPRITE.muzzle = { base: SPRITE.muzzle0.base, count: 6 }; SPRITE.star = { base: SPRITE.star0.base, count: 6 };
 /** Decal name -> { base layer, variants }. */
 export const DECAL = {};
-const DECALS = [['stone', 0, 3], ['metal', 1, 2], ['ceramic', 2, 2], ['wood', 3, 2], ['scorch', 4, 2], ['gouge', 6, 1], ['crater', 7, 2]];
+const DECALS = [['stone', 0, 3], ['metal', 1, 2], ['ceramic', 2, 2], ['wood', 3, 2], ['scorch', 4, 2], ['gouge', 6, 1], ['crater', 7, 2], ['pock', 8, 2], ['bore', 9, 2], ['punch', 10, 2]];
 let decalLayers = 0;
 for (const [name, , n] of DECALS) { DECAL[name] = { base: decalLayers, count: n }; decalLayers += n; }
 
@@ -257,14 +257,15 @@ vec3 field(vec2 p){
   vec4 n = N(vec3(p * 0.55 + sd * 3.0, sd)), m = N(vec3(p * 1.7 + sd, sd + 0.3));
   float lobe = N(vec3(c * 0.45 + sd * 5.0, sd)).r - 0.5;
   if (uKind == 0 || uKind == 7) {
-    // Spalled pit: steep inner hole, broken conchoidal bowl, pale fresh rock, faint dust halo.
+    // Spalled pit: black inner hole, dark broken bowl, a pale chipped rim, faint dust halo.
     float k = uKind == 0 ? 1.0 : 1.35;
-    float bowlR = (0.40 + lobe * 0.24 + (n.g - 0.5) * 0.34 + (m.g - 0.5) * 0.10) * k;
+    float bowlR = (0.48 + lobe * 0.24 + (n.g - 0.5) * 0.34 + (m.g - 0.5) * 0.10) * k;
     float bowl = smoothstep(bowlR, bowlR * 0.35, r), hole = smoothstep(0.15, 0.06, r + (m.r - 0.5) * 0.08);
     float h = -bowl * (0.55 + 0.4 * m.g) - hole * 0.5;
-    float fresh = mix(1.30, 1.65, m.g) * mix(1.0, 0.22, hole) * mix(1.0, 0.72, smoothstep(bowlR * 0.65, 0.0, r));
-    float dust = smoothstep(0.98, 0.30, r + (n.r - 0.5) * 0.4) * (0.4 + n.r) * 0.34;
-    return vec3(h, mix(1.18, fresh, smoothstep(0.0, 0.12, bowl)), max(smoothstep(0.0, 0.10, bowl), dust));
+    float rim = smoothstep(0.02, 0.22, bowl) * smoothstep(0.62, 0.30, bowl) * smoothstep(0.30, 0.55, m.g + 0.2 * n.r);
+    float fresh = mix(0.20 + 0.24 * m.g, 1.95, rim) * mix(1.0, 0.18, hole);
+    float dust = smoothstep(0.98, 0.42, r + (n.r - 0.5) * 0.5) * (0.35 + 1.1 * m.r) * 0.75;
+    return vec3(h, mix(1.75, fresh, smoothstep(0.0, 0.12, bowl)), max(smoothstep(0.0, 0.10, bowl), dust));
   } else if (uKind == 1) {
     // Dent: smooth dish, raised bright lip, radial scratches.
     float dish = smoothstep(0.32, 0.0, r + lobe * 0.10), lip = exp(-pow((r - 0.32 - lobe * 0.10) / 0.055, 2.0));
@@ -291,9 +292,43 @@ vec3 field(vec2 p){
     // Blast mark: soot thrown in rays, burnt grey middle.
     float ray = N(vec3(c * 0.55 + sd, r * 0.45)).r * 0.7 + N(vec3(c * 1.3 + sd, r * 0.7)).b * 0.3;
     float len = mix(0.55, 0.98, smoothstep(0.28, 0.74, ray)) + (n.r - 0.5) * 0.65;
-    float soot = pow(smoothstep(len, len * 0.10, r), 1.15) * clamp(0.35 + 0.75 * m.r + 0.7 * (n.b - 0.4), 0.0, 1.2);
+    float soot = pow(smoothstep(len, len * 0.10, r), 1.15) * clamp(0.60 + 0.85 * m.r + 0.7 * (n.b - 0.4), 0.0, 1.5);
     float ash = smoothstep(0.26, 0.05, r + (n.g - 0.5) * 0.3);
     return vec3(-ash * 0.1 * m.g, mix(0.07 + 0.12 * m.g, 0.42 + 0.3 * m.g, ash * 0.8), clamp(soot, 0.0, 1.0) * smoothstep(1.0, 0.9, r));
+  }
+  else if (uKind == 8) {
+    // Pellet strike: one shallow pock and a few satellites.
+    float pit = 0.0, lip = 0.0;
+    for (int i = 0; i < 5; i++) {
+      vec3 q = hash1(i + uIndex * 11, 71u);
+      float R = i == 0 ? 0.36 : mix(0.08, 0.20, q.z), d = length(p - (i == 0 ? vec2(0.0) : (q.xy - 0.5) * 1.35)) + (m.g - 0.5) * 0.16;
+      pit = max(pit, smoothstep(R, R * 0.35, d)); lip = max(lip, smoothstep(0.07, 0.0, abs(d - R)) * step(0.45, m.r + 0.2 * n.g));
+    }
+    lip *= 1.0 - pit;
+    float dust = smoothstep(0.95, 0.30, r + (n.r - 0.5) * 0.5) * (0.3 + m.r) * 0.55;
+    return vec3(-pit * 0.6, mix(mix(1.65, 1.95, lip), 0.16 + 0.20 * m.b, pit), max(max(pit, lip), dust));
+  } else if (uKind == 9) {
+    // Harpoon bore: a clean black hole, a crushed collar and long cracks between lifted plates.
+    float hole = smoothstep(0.20, 0.15, r + (m.r - 0.5) * 0.05), collar = smoothstep(0.42 + lobe * 0.25, 0.20, r + (m.g - 0.5) * 0.16);
+    // Seven cracks at most, each with its own length, wandering off the straight line.
+    float crack = 0.0;
+    for (int i = 0; i < 7; i++) {
+      vec3 q = hash1(i + uIndex * 17, 83u);
+      float a = (float(i) + q.x * 0.9) * 0.8976 + (N(vec3(r * 0.35 + q.y, q.z, sd)).r - 0.5) * 2.2 * r, len = mix(0.35, 1.0, q.z * q.z);
+      float off = abs(dot(p, vec2(-sin(a), cos(a)))), w = 0.030 * (1.0 - r / len) * (0.5 + m.g);
+      if (dot(p, vec2(cos(a), sin(a))) > 0.0 && r < len) crack = max(crack, smoothstep(w, w * 0.35, off));
+    }
+    float plate = smoothstep(0.74 + lobe * 0.5, 0.60 + lobe * 0.5, r);
+    // Crushed stone lies pale round the collar; the plates it broke out of stay dark.
+    float crushed = smoothstep(0.20, 0.30, r) * smoothstep(0.58 + lobe * 0.4, 0.34, r + (m.b - 0.5) * 0.22);
+    float alb = mix(mix(1.0, 0.50 + 0.30 * n.g, plate), 0.30 + 0.40 * m.g, collar); alb = mix(alb, 1.55 + 0.4 * m.g, crushed * 0.85); alb = mix(alb, 0.10, crack); alb = mix(alb, 0.03, hole);
+    return vec3(-collar * 0.4 - hole * 0.8 - crack * 0.35 + plate * 0.12, alb, max(max(crack, hole), max(max(collar, crushed), plate * 0.85)));
+  } else if (uKind == 10) {
+    // Plate punched through: black hole, torn bright petals, heat-blued ring.
+    float petal = N(vec3(c * 0.26 + sd, 0.3)).r - 0.5 + (m.r - 0.5) * 0.25, edge = 0.24 + petal * 0.24;
+    float hole = smoothstep(edge, edge - 0.04, r), lip = smoothstep(edge - 0.02, edge + 0.03, r) * smoothstep(edge + 0.17 + petal * 0.3, edge + 0.05, r);
+    float scr = smoothstep(0.60, 0.78, N(vec3(c * 1.9 + sd, r * 0.12)).b) * smoothstep(0.95, 0.4, r) * (1.0 - hole), blue = smoothstep(0.85, 0.35, r + lobe * 0.3);
+    return vec3(lip * 0.6 - hole * 0.8, mix(mix(mix(1.0, 0.42, blue), 1.95, max(lip, scr * 0.8)), 0.04, hole), max(max(hole, lip), max(scr, blue * 0.85)));
   }
   // Splitter gouge: one deep wedge cut with a burr.
   float w = 0.13 * pow(max(1.0 - p.y * p.y * 1.25, 0.0), 0.7) * (0.8 + 0.5 * n.g);

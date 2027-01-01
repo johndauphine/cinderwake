@@ -457,9 +457,17 @@ export async function create(ctx) {
     return renderer.compileAsync(all, flat);
   }
 
-  /** Resolves once every program asked for so far can be used without a wait. */
+  /** Asks for every program the scene needs so far, main pass and prepass, without waiting for any. */
+  function ask() {
+    renderer.compile(scene, camera);
+    const target = renderer.getRenderTarget();
+    pre.begin(frame, camera);
+    try { renderer.setRenderTarget(T.pre); renderer.compile(scene, camera); } finally { pre.end(); pre.show(); renderer.setRenderTarget(target); }
+  }
+
+  /** Resolves once every program asked for so far can be used without a wait. Each question stalls the page, so ask few. */
   async function compiled() {
-    while (renderer.info.programs.some((p) => !p.isReady())) await new Promise((r) => setTimeout(r, 10));
+    for (const p of [...renderer.info.programs]) while (!p.isReady()) await new Promise((r) => setTimeout(r, 30));
   }
 
   function prewarm(object) {
@@ -492,7 +500,7 @@ export async function create(ctx) {
     scene.add(g);
     grade.dof = 1;
     blit(copy, T.tiny);
-    render(1 / 60); render(1 / 60); render(1 / 60);
+    render(1 / 60);
     grade.dof = null;
     scene.remove(g);
     g.traverse((o) => { o.material?.dispose?.(); o.skeleton?.dispose?.(); });
@@ -508,6 +516,7 @@ export async function create(ctx) {
    * only when it is first drawn with a given vertex layout, so guns and effects that appear later must be drawn here.
    */
   function drawAll() {
+    warm();
     const undo = [], holdsLight = (o) => { let f = false; o.traverse((c) => { f = f || c.isLight; }); return f; };
     scene.traverse((o) => {
       // The number of visible lamps is part of every program, so those stay as they are.
@@ -520,7 +529,7 @@ export async function create(ctx) {
 
   const api = {
     sun, sky, grade, targets: T, stats: { gpu: timer.ms, tris: timer.tris },
-    render, drawAll, setSize, prewarm, compiled,
+    render, drawAll, setSize, prewarm, ask, compiled,
     cut() { reset = true; },
     captureSky() { syncSunNow(); sky.capture(); },
     addShake(amp = 0.5, dur = 0.4) {
@@ -564,7 +573,6 @@ export async function create(ctx) {
   syncSunNow();
   sky.capture();
   camera.position.set(0, 2, 6);
-  warm();
   return api;
 }
 

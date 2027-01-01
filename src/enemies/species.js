@@ -53,7 +53,7 @@ export const SPECIES = {
   },
   saint: {
     ...saintModel, animate: saint, homes: saint.homes, max: 1, lod: [30, 60],
-    hp: 6000, radius: 1.35, height: 4.4, eye: 3.9, mass: 5200, speed: 1.5, stroll: 1.2, accel: 1.4, turn: 0.55, poise: 1500, stagger: 3.2, glow: 0.12,
+    hp: 4400, radius: 1.35, height: 4.4, eye: 3.9, mass: 5200, speed: 1.5, stroll: 1.2, accel: 1.4, turn: 0.55, poise: 1000, stagger: 4, glow: 0.12,
     heat: { body: 0.4, hood: 0.5, crucible: 0.62, halo: 0.25, coreF: 1.45, coreL: 1.45, coreR: 1.45, pit0: 0, pit1: 0, pit2: 0 }, fuse: { crucible: 0.7 }, melt: { coreF: 1, coreL: 1, coreR: 1 }, core: {},
     parts: { body: 'body', hood: 'head', crucible: 'crucible', ...Object.fromEntries(saintModel.LEGS.map((_, i) => [`hip${i}`, `leg${i}`])) }, pad: 0.05,
   },

@@ -2,7 +2,7 @@
  * Player system (DESIGN.md sections 2 and 4): the Warden, her movement, camera and health.
  *
  * Contract:  state, rig, pos (feet), yaw, pitch (where she aims; + pitch is up), hp, damage(n, from), cam
- * Also:      maxHp, velocity, facing (body yaw), aiming, running, crouched, inCover, busy, canFire, throwPoint, hitVolumes,
+ * Also:      maxHp, velocity, facing (body yaw), aiming, running, crouched, inCover, busy, canFire, fighting (down, but still able to shoot), throwPoint, hitVolumes,
  *            hold (true: input is ignored) and safe (true: no damage), both for scenes that take the camera; reset() clears them,
  *            crouch (toggle, action 'crouch'), fov (base field of view, 62), sensitivity, revive(hp), reset(pos, yaw), recoil(pitch, yaw, kick), anim, mover.
  * state      free, run, enter, cover, roll, vault, melee, down
@@ -15,6 +15,7 @@ import { loadMotion } from './motion.js';
 import { createMover } from './mover.js';
 import { keyedClips } from './poses.js';
 import { ease, wrap } from './solve.js';
+import { createStow } from './stow.js';
 import { buildWarden } from './warden.js';
 
 const V = THREE.Vector3;
@@ -26,14 +27,15 @@ export async function create(ctx) {
   const rig = buildWarden(ctx, { variant: 'voss' });
   ctx.scene.add(rig.root);
   const { clips, sources } = await loadMotion(rig.rest, keyedClips(rig.rest));
-  const anim = createAnimator(ctx, rig, clips), mover = createMover(ctx, anim), cam = createCamera(ctx);
+  const anim = createAnimator(ctx, rig, clips), mover = createMover(ctx, anim), cam = createCamera(ctx), stow = createStow(rig);
 
   const draw = new V(), throwPoint = new V(), v = new V(), v2 = new V();
   const spare = [];
-  let flask = null, yaw = 0, pitch = 0, hp = HEALTH.max, calm = 99, fireT = 0, heat = 0, armed = null, wet = 0;
+  let flask = null, yaw = 0, pitch = 0, hp = HEALTH.max, calm = 99, fireT = 0, heat = 0, armed = null, stored = null, wet = 0, thin = 1;
   const idle = { x: 0, y: 0 }, held = { down: () => false, pressed: () => false, move: idle, look: idle };
 
   const pose = {
+    close: 0, shoulder: 1, lens: new V(),
     pos: draw, facing: 0, vel: mover.pace, ground: mover.ground, grounded: true, fall: 0, aimYaw: 0, aimPitch: 0, aim: false, firing: false, run: false, low: 0,
     cover: null, coverSide: 1, lean: 0, blind: false, vent: false, weapon: null, trigger: 0,
     onStep(at, gain) {
@@ -61,9 +63,9 @@ export async function create(ctx) {
   function carry() {
     const w = S.weapons;
     if (!w || w.stub || !w.current?.object) return;
-    if (!armed) { w.attach?.(rig.socket); if (!w.attach) rig.socket.add(w.current.object); }
-    armed = w.current.object;
-    armed.position.set(0, 0, 0); armed.quaternion.identity(); armed.scale.setScalar(1);
+    if (!armed) { w.attach(rig.socket); stow.assign(w.held.id); w.carry(Object.fromEntries([...w.guns.keys()].filter((id) => id !== w.held.id).map((id) => [id, stow.bay]))); }
+    // Between two guns the last one still stands for how her hands are set.
+    armed = w.held?.object || armed;
     // The flask she is about to throw, stood in her left palm.
     if (!flask && w.build) {
       flask = w.build('flask');
@@ -84,10 +86,17 @@ export async function create(ctx) {
   }
 
   events.on('weapon:swap', (p) => {
-    const old = S.weapons?.guns?.get?.(p.from)?.object || null;
-    if (old && old.parent !== rig.socket) rig.socket.add(old);
-    if (old) { old.position.set(0, 0, 0); old.quaternion.identity(); }
-    anim.swap(old, p.object);
+    const w = S.weapons;
+    if (!armed) return;
+    // Changed her mind with a gun just put away and none in the hand: she picks that one up again and goes on from there.
+    if (!p.held) w.take(stored);
+    const from = w.held.id;
+    stow.trade(from, p.id);
+    if (from === p.id) return anim.swap({ old: p.object, now: p.object, side: -1, take() {} });
+    anim.swap({
+      old: w.held.object, now: p.object, from: stow.spots[from], to: stow.spots[p.id], side: stow.side(p.id) === 'L' ? 1 : -1,
+      hang() { stored = from; w.hang(from); }, take() { w.take(p.id); },
+    });
   });
   // Empty: the pressure goes off the gun and her shoulders come down with it.
   events.on('vent:cold', () => { anim.recoil(-0.008, 0.004, 0.05); anim.dip(0.12); });
@@ -141,11 +150,13 @@ export async function create(ctx) {
     yaw = mover.facing; pitch = 0; hp = HEALTH.max; calm = 99; fireT = 0;
     draw.copy(mover.body.pos);
     anim.reset(); cam.snap(); cam.shoulder = 1;
+    thin = 1;
+    if (armed) stow.assign(S.weapons.guns.keys().next().value);
     api.hold = api.safe = false;
   }
 
   const api = {
-    rig, cam, anim, mover, clips, sources, throwPoint, hitVolumes: true, maxHp: HEALTH.max, fov: 62, sensitivity: 1, invulnerable: false, hold: false, safe: false,
+    rig, cam, anim, mover, stow, clips, sources, throwPoint, hitVolumes: true, maxHp: HEALTH.max, fov: 62, sensitivity: 1, invulnerable: false, hold: false, safe: false,
     /** Set false to pose the character from outside, as the bench does. */
     control: true, pose,
     get state() { return mover.state === 'free' && mover.running ? 'run' : mover.state; },
@@ -160,7 +171,9 @@ export async function create(ctx) {
     get crouched() { return mover.low > 0.5; },
     get inCover() { return !!mover.cover && !mover.aiming; },
     get busy() { return !['free', 'cover'].includes(mover.state) || mover.running; },
-    get canFire() { return hp > 0 && !api.busy && !S.weapons?.cooking; },
+    /** On her knees in a wave she fights on: the kill that gets her up has to be hers. */
+    get fighting() { return hp <= 0 && mover.state === 'down' && S.horde?.phase === 'down'; },
+    get canFire() { return (hp > 0 ? !api.busy : api.fighting) && !S.weapons?.cooking; },
     damage, revive, reset,
     recoil(p, y, k) {
       // The gun's own jump comes from weapons.kick; this is only its wander.
@@ -175,7 +188,7 @@ export async function create(ctx) {
       const alive = hp > 0, phase = S.horde?.phase;
       // When the run is lost she goes from her knees to the floor and stays there until the next one.
       if (phase === 'over' && anim.action !== 'collapse') { if (mover.state !== 'down') { mover.exitCover(true); mover.state = 'down'; mover.running = mover.crouch = false; } anim.play('collapse', { blend: 0.35, hold: true, gun: 'drop', left: false }); }
-      const i = S.input?.move && alive && phase !== 'menu' && phase !== 'over' && !api.hold ? S.input : held;
+      const i = S.input?.move && (alive || api.fighting) && phase !== 'menu' && phase !== 'over' && !api.hold ? S.input : held;
       const slow = friction(i.look, dt) * (mover.aiming ? 0.62 : 1) * api.sensitivity;
       yaw = wrap(yaw - i.look.x * slow);
       pitch = clamp(pitch - i.look.y * slow, -1.1, 1.0);
@@ -184,7 +197,7 @@ export async function create(ctx) {
       const venting = !!S.weapons?.venting, cooking = !!S.weapons?.cooking;
       const aim = i.down('aim') && !cooking, fire = i.down('fire');
       mover.slow = venting ? 0.8 : 1;
-      mover.update(dt, { x: i.move.x, y: i.move.y, yaw, aim: aim && alive, fire: fire && !venting, run: i.down('run') && !venting, evade: i.pressed('evade'), melee: i.pressed('melee'), crouch: i.pressed('crouch'), busy: cooking });
+      mover.update(dt, { x: i.move.x, y: i.move.y, yaw, aim, fire: fire && !venting, run: i.down('run') && !venting, evade: alive && i.pressed('evade'), melee: alive && i.pressed('melee'), crouch: alive && i.pressed('crouch'), busy: cooking });
 
       fireT = fire && api.canFire ? 0.9 : Math.max(0, fireT - dt);
       // The gun has to be up before the first round goes, or it would leave the muzzle sideways.
@@ -206,15 +219,22 @@ export async function create(ctx) {
         pose.aimYaw = yaw; pose.aimPitch = pitch; pose.aim = mover.aiming; pose.firing = fireT > 0 && !mover.blind; pose.run = mover.running;
         pose.low = mover.low; pose.cover = mover.cover; pose.coverSide = mover.coverSide; pose.plant = mover.plant; pose.over = mover.over; pose.braced = mover.braced; pose.wall = mover.wall; pose.blind = mover.blind; pose.lean = mover.lean;
         pose.vent = !!S.weapons?.venting; pose.trigger = S.input?.down?.('fire') && api.canFire ? 1 : 0;
-        pose.weapon = armed;
+        pose.weapon = armed; pose.close = cam.enabled ? cam.close : 0; pose.shoulder = cam.shoulder; pose.lens.copy(cam.position).sub(draw);
         anim.update(dt, pose);
+        if (armed) stow.settle(dt, S.weapons.guns, S.weapons.held?.id || null, anim.swapping, draw.y, cam.enabled ? cam.fade : 1, anim.balled);
         const c = mover.cover;
-        const frame = hp <= 0 ? 'down' : mover.state === 'melee' && mover.t < 0.62 ? 'melee' : mover.running ? 'run' : mover.crouch ? (mover.aiming ? 'crouchAim' : 'crouch') : c ? (mover.aiming ? (c.high ? 'aim' : 'lowAim') : c.high ? 'high' : Math.sin(yaw) * c.normal.x + Math.cos(yaw) * c.normal.z > 0.3 ? 'over' : 'low') : mover.aiming ? 'aim' : 'walk';
+        const frame = hp <= 0 ? (mover.aiming ? 'downAim' : 'down') : mover.state === 'roll' && mover.t < 0.42 ? 'roll' : mover.state === 'melee' && mover.t < 0.62 ? 'melee' : mover.running ? 'run' : mover.crouch ? (mover.aiming ? 'crouchAim' : 'crouch') : c ? (mover.aiming ? (c.high ? 'aim' : 'lowAim') : c.high ? 'high' : Math.sin(yaw) * c.normal.x + Math.cos(yaw) * c.normal.z > 0.3 ? 'over' : 'low') : mover.aiming ? 'aim' : 'walk';
         const engaged = mover.aiming || pose.firing || mover.blind;
         cam.update(dt, { pos: draw, yaw, pitch, frame, engaged, phase: anim.phase, fovScale: api.fov / 62 });
         // World props between the lens and her thin out; the floor, guns and enemies never do.
         ctx.systems.materials.setView?.(ctx.camera, draw);
         if (cam.enabled) rig.setFade(cam.fade);
+        // The gun in her hands follows, but never so far that she seems to hold nothing, and not while she aims past the lens.
+        const solid = !cam.enabled || (mover.aiming && cam.distance > 0.5) ? 1 : Math.max(0.35, cam.fade);
+        thin += (solid - thin) * ease(14, dt);
+        if (S.weapons?.held) S.weapons.held.object.userData.fade.value = thin > 0.99 ? 1 : thin;
+        // The flasks on her hip share one value.
+        if (spare.length) spare[0].userData.fade.value = cam.enabled ? cam.fade : 1;
       }
       throwPoint.setFromMatrixPosition(rig.bones.handL.matrixWorld);
       const w = S.world?.roofAt ? (S.world.roofAt(draw.x, draw.z) == null ? 1 : 0) : 0.35;

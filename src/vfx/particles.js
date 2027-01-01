@@ -191,11 +191,13 @@ void main(){
     L[i * 2] += sun * max(s, 0.0) + calm(mix(uGround, uSky, 0.5 + 0.5 * y), 0.3) * fill;
     L[i * 2 + 1] += sun * max(-s, 0.0) + calm(mix(uGround, uSky, 0.5 - 0.5 * y), 0.3) * fill;
   }
+  // The wide cards of resting mist stay faint beside a blast: the haze already glows there, and a lit card shows its round edge.
+  float take = iFrame.x >= ${SPRITE.wisp.base}.0 && iFrame.x < ${SPRITE.wisp.base + SPRITE.wisp.count}.0 ? 1.0 - 0.9 * smoothstep(3.2, 4.0, size) : 1.0;
   for (int j = 0; j < ${MAX_GLOWS}; j++) {
     if (uGlowPos[j].w <= 0.0) continue;
     vec3 d = uGlowPos[j].xyz - centre; float q = dot(d, d), r = uGlowPos[j].w;
     float w = max(1.0 - q / (r * r), 0.0);
-    vec3 col = uGlowCol[j] * w * w / (q + 0.25 + size * size * 0.5); d /= sqrt(q + 1e-4);
+    vec3 col = uGlowCol[j] * take * w * w / (q + 0.25 + size * size * 0.5); d /= sqrt(q + 1e-4);
     // Shoulder: a blast must light its own smoke without bleaching it. Furnace light warms smoke; it must not dye it.
     if (gassy) col = calm(col, 0.45);
     col /= 1.0 + max(col.r, col.g) * (gassy ? 0.60 : 0.28);
@@ -204,7 +206,8 @@ void main(){
   }
   vL0 = L[0]; vL1 = L[1]; vL2 = L[2]; vL3 = L[3]; vL4 = L[4]; vL5 = L[5];
 
-  vUv = c * 0.5 + 0.5; vCard = vec3(iExt.w, mode > 1.5 && mode < 2.5 ? 1.0 : 0.0, mode > 0.5 && mode < 1.5 ? 0.0 : smoothstep(0.30, 0.70, max(size, halfLen * 0.7)));
+  vUv = c * 0.5 + 0.5; vCard = vec3(iExt.w, mode > 1.5 && mode < 2.5 && (iMisc.z > -999.0 || iFrame.x >= ${SPRITE.blastB.base + SPRITE.blastB.count}.0) ? 1.0 : 0.0,   // a blast with no floor is in the air
+    mode > 0.5 && mode < 1.5 ? 0.0 : smoothstep(0.30, 0.70, max(size, halfLen * 0.7)));
   vec4 mv = viewMatrix * vec4(wp, 1.0);
   vViewZ = mv.z;
   gl_Position = projectionMatrix * mv;
@@ -260,7 +263,7 @@ void main(){
     vec2 mass = textureLod(uB, vec3(uv0, vFrame.x), coarse).ba;
     float body = smoothstep(0.02, 0.66, mass.x + (fold - 0.5) * 1.3), soot = smoothstep(0.52, 0.38, fold) * smoothstep(0.02, 0.30, vTear.w);
     // White-hot only low in the middle; orange over most of the body, red at its thin outer folds.
-    float fire = body * mix(0.34, 0.96, smoothstep(0.38, 0.64, fold)) * (1.02 - 0.72 * smoothstep(0.08, 0.58, away)) * (1.0 - 0.85 * soot);
+    float fire = body * mix(0.22, 0.96, smoothstep(0.40, 0.66, fold)) * (1.02 - 0.72 * smoothstep(0.08, 0.58, away)) * (1.0 - 0.85 * soot);
     b.b = mix(b.b * mix(0.55, 1.0, fold), fire, young);
     b.a = mix(b.a, smoothstep(0.06, 0.58, mass.y + (fold - 0.5) * 1.2), young);
   }
@@ -280,12 +283,18 @@ void main(){
     // A ragged window: neither the ball nor the card it is drawn on may show its edge.
     if (vTear.y < 1.0) left *= smoothstep(1.02, vTear.y, length(vUv * 2.0 - 1.0) + (n.b - 0.5) * 0.8);
     cover = clamp(cover - (1.0 - left) * mix(1.0, 0.55, cover), 0.0, 1.0) * mix(left, 1.0, 0.3);
-    // Fire goes out in pockets, so soot opens up inside it while the rest still burns.
-    hot *= mix(left, 1.0, 0.25) * (1.0 - smoothstep(0.25, 0.85, vTear.w) * smoothstep(0.60, 0.40, n.g * 0.6 + n.r * 0.4));
+    // Fire goes out in pockets, so soot opens up inside it while the rest still burns. Loose billows have no fire of their
+    // own: it shows from within, through the gaps that neighbours share, and the gaps close as the gas cools.
+    if (vFrame.x >= ${SPRITE.puff.base}.0 && vFrame.x < ${SPRITE.puff.base + SPRITE.puff.count}.0) {
+      float gap = 1.0 - (n.r * 0.55 + n.b * 0.45), shut = mix(0.30, 0.64, vTear.w);
+      hot = smoothstep(0.30, 0.95, b.a) * smoothstep(shut, shut + 0.26, gap) * mix(0.45, 1.35, smoothstep(0.34, 0.66, n.g)) * step(0.05, vFrame.w);
+      cover = max(cover, 0.92 * smoothstep(0.06, 0.45, hot));
+    } else hot *= mix(left, 1.0, 0.25) * (1.0 - smoothstep(0.25, 0.85, vTear.w) * smoothstep(0.60, 0.40, n.g * 0.6 + n.r * 0.4));
     tone = (0.70 + 0.62 * n.g) * mix(1.10, 0.68, smoothstep(0.25, 1.0, cover));   // bright rims, dark heart
   }
   float soft = softness(vViewZ, vFx.z) * smoothstep(0.0, 1.0, blaze ? vRise + (fold - 0.5) * 1.6 : vRise) * mix(1.0, smoothstep(0.8, 2.5, -vViewZ), vCard.z);
   vec3 lit = vL0 * a.r + vL1 * a.g + vL2 * a.b + vL3 * a.a + vL4 * b.r + vL5 * b.g;
+  if (vCard.z > 0.0 && vTear.x > 0.0) soft *= mix(1.0, aimed(), vCard.z);
   float alpha = cover * vTint.a * soft;
   vec3 col = lit * tone * vTint.rgb * alpha + heatColor(hot * vFrame.w) * vFx.x * soft;
   if (alpha + col.r < 0.0015) discard;
@@ -332,7 +341,7 @@ export class ParticleCore {
       uA: { value: atlas.a }, uB: { value: atlas.b }, uM: { value: atlas.motion }, uNoise: { value: atlas.noise }, uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.4, 0.5, 0.6).normalize() }, uSunCol: { value: new THREE.Color(1, 0.82, 0.66) },
       uSky: { value: new THREE.Color(0.20, 0.29, 0.33) }, uGround: { value: new THREE.Color(0.055, 0.06, 0.06) },
-      uRes: { value: new THREE.Vector2(1920, 1080) },
+      uRes: { value: new THREE.Vector2(1920, 1080) }, uClear: { value: 0 },
       uGlowPos: { value: Array.from({ length: MAX_GLOWS }, () => new THREE.Vector4()) },
       uGlowCol: { value: Array.from({ length: MAX_GLOWS }, () => new THREE.Vector3()) },
     };

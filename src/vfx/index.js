@@ -3,10 +3,11 @@
  *
  * Contract:   muzzle({pos, dir, weapon, scale}), tracer(a, b, {weapon, width, speed}), impact(p, n, surface, scale),
  *             explosion(p, {radius, kind: 'debris' | 'heat'}), shatter({pos, dir, count, scale, power, color, heat}), decal(p, n, kind, size, life),
- *             ember({pos, count, speed, spread})
+ *             ember({pos, count, speed, spread}). impact takes the weapon as a fifth argument: each gun leaves its own mark.
  * Also:       coreBurst(p, {scale}), slag(p, n, size), melee({pos, dir}), ventCold({pos, dir}), footstep(p, {dry, strength}),
  *             spawn({kind, pos, dir, from}), light(p, color, peak, range, hold, decay)
- * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, lob (a light that flies with a thrown clot), pour (slag from a lip: dir = heading, level 0..1 = how open), steam, vent (dir = aim, level = heat left), slag, embers, fire, drip, spray, haze:
+ * Asked by damage: slagAt(p) is true where a floor pool is drawn and still glows; a gout's emitter.jet.touches(p, r) where its fire is drawn.
+ * Handles:    emitter(kind, {pos, dir, level, radius, rate}) for gout, flask (glow, sparks, smoke and light of a thrown ember flask), lob (a light that flies with a thrown clot), pour (slag from a lip: dir = heading, level 0..1 = how open), steam, vent (dir = aim, level = heat left), slag, embers, fire, drip, spray, haze:
  *             move pos/dir, toggle `on`, scale `level`, call release(). veil() for the Lantern: pos, radius, strength, hit(p).
  * Gates:      waterfall({pos, yaw, w, h}), furnace({pos, yaw, w, h, front, back}): standing meshes, built once at load.
  *             In the arena they are placed from the level layout.
@@ -76,9 +77,10 @@ export async function create(ctx) {
 
   function gatherLight(camera) {
     if (halo) {
-      let top = lights.slots[0].light;
-      for (const s of lights.slots) if (s.light.intensity > top.intensity) top = s.light;
-      halo.position.copy(top.position); halo.color.copy(top.color); halo.radius = Math.max(top.distance * 0.7, 2); halo.intensity = Math.min(top.intensity * 0.02, 3);
+      let best = lights.slots[0];
+      for (const s of lights.slots) if (s.light.intensity * s.haze > best.light.intensity * best.haze) best = s;
+      const top = best.light;
+      halo.position.copy(top.position); halo.color.copy(top.color); halo.radius = Math.max(top.distance * 0.7, 2); halo.intensity = Math.min(top.intensity * best.haze * 0.02, 3);
     }
     const u = core.uniforms, pos = u.uGlowPos.value, col = u.uGlowCol.value;
     let n = 0;
@@ -139,6 +141,7 @@ export async function create(ctx) {
     decal(p, n, kind = 'stone', size = 0.18, life = 30) { decals.add(p.x, p.y, p.z, n.x, n.y, n.z, kind, size, life, 1, Math.max(0.1, size * 0.08)); },
     coreBurst: fx.coreBurst,
     slag(p, n, size = 0.4, life = 7) { fx.slagMark(p.x, p.y, p.z, n.x, n.y, n.z, size, life); },
+    slagAt: fx.slagAt,
     melee: fx.melee,
     ventCold: fx.ventCold,
     shimmer,
@@ -161,6 +164,9 @@ export async function create(ctx) {
       if ((scan -= dt) <= 0) { scan = 3; fixed.length = 0; ctx.scene.traverseVisible(collect); }
       lights.update(dt, core.now);
       emitters.update(dt, ctx.camera);
+      const her = ctx.systems.player;
+      core.uniforms.uClear.value = her?.pos ? (her.aiming ? 1 : 0.6) : 0;
+      if (her?.pos) jets.body.set(her.pos.x, her.pos.y, her.pos.z, her.crouched ? 1.05 : 1.7);
       jets.update(dt); pours.update(dt);
       rain.update(dt, ctx.camera);
       veils.update(dt);

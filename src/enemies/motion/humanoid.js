@@ -76,6 +76,7 @@ function legs(e, dt, S, o, ground, onStep) {
       }
     } else if (f[k + 6] >= 0) toe = Math.sin(f[k + 6] * Math.PI * 2) * 0.5;
     x = f[k]; y = f[k + 1] + D.ankle; z = f[k + 2];
+    e.tread[n * 3] = x; e.tread[n * 3 + 1] = f[k + 1]; e.tread[n * 3 + 2] = z;
     const turn = e.yaw + sign * 0.14 + e.travel * 0.25 * e.moving, fx = Math.sin(turn), fz = Math.cos(turn);
     p.limb(id[`upperLeg${side}`], id[`lowerLeg${side}`], D.thigh, D.shin, x, y, z, fx + sign * c * 0.12, 0.12, fz - sign * s * 0.12);
     const i = id[`foot${side}`], ct = Math.cos(toe), st = Math.sin(toe);
@@ -215,7 +216,7 @@ export function bellows(body) {
   return function animate(e, dt, env) {
     const p = e.pose, act = e.act, k = act.k, S = body.carriage(e, dt, env.clips.bellows), root = S ? S.root : null;
     regard(e, 1.7, 0.95);
-    const stun = act.name === 'stagger' ? pulse(k, 0, 0.1, 0.8, 1) : 0;
+    const stun = act.name === 'stagger' ? pulse(k, 0, 0.1, 0.8, 1) : act.name === 'reel' ? pulse(k, 0, 0.14, 0.3, 1) * 0.6 : 0;
     // Gout: a full breath, a held beat, then the long pour of flame. Slam: rear up, hang, drop.
     const gout = act.name === 'gout', inhale = gout ? ease(k / 0.2) * (1 - ease((k - 0.3) / 0.62)) : 0, blow = gout ? pulse(k, 0.26, 0.31, 0.88, 0.96) : 0;
     const slam = act.name === 'slam', rear = slam ? pulse(k, 0, 0.36, 0.44, 0.52) : 0, drop = slam ? pulse(k, 0.44, 0.52, 0.72, 1) : 0;

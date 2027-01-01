@@ -42,7 +42,8 @@ const DEFS = [
   ['pauldronL', 'chest', new V(0.254, 1.502, -0.01)],
   ['fauldL', 'hips', new V(0.2, 1.0, 0)],
   ['flapL', 'hips', new V(0.085, 0.985, -0.14)],
-  ['tailL', 'flapL', new V(0.1, 0.862, -0.2)],
+  ['tailL', 'flapL', new V(0.096, 0.9, -0.182)],
+  ['hemL', 'tailL', new V(0.101, 0.813, -0.2)],
   ['pouchL', 'hips', new V(0.1, 1.0, -0.14)],
 ];
 const SINGLE = [

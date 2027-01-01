@@ -15,6 +15,10 @@ const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 /** Footprints: circles along the body, [distance ahead, radius]. A Shard is far longer than it is wide. */
 const PRINT = { shard: [[0.55, 0.36], [-0.4, 0.36]], potter: [[0, 0.45]], bellows: [[0, 0.85]] };
 const HERO = 0.42;
+/** Free ground round the Saint's middle that its route asks for, in metres. */
+const GIRTH = 1.25;
+/** Seconds between two burns while she stands in the Bellows' fire. */
+const BURN = 0.19;
 
 export function createBrain(ctx, api, slag, ground) {
   const S = ctx.systems, rng = ctx.rng.fork(43), list = api.list;
@@ -22,9 +26,10 @@ export function createBrain(ctx, api, slag, ground) {
   const live = (s) => s && !s.stub;
   const nav = () => (live(S.world) ? S.world.nav : null);
   const target = new THREE.Vector3(), targetVel = new THREE.Vector3(), before = new THREE.Vector3();
-  let paths = 0, primed = false;
+  const most = { ...TOKENS };
+  let paths = 0, primed = false, lull = 0, bladeT = 0;
 
-  const claim = (e, kind) => { if (held[kind].has(e)) return true; if (held[kind].size >= TOKENS[kind]) return false; held[kind].add(e); return true; };
+  const claim = (e, kind) => { if (held[kind].has(e)) return true; if (held[kind].size >= most[kind] || (kind === 'blade' && ctx.time.t < bladeT)) return false; held[kind].add(e); if (kind === 'blade' && lull) bladeT = ctx.time.t + 6; return true; };
   function release(e) { for (const k in held) held[k].delete(e); }
 
   // ---- senses ------------------------------------------------------------------------------------------------------
@@ -32,6 +37,13 @@ export function createBrain(ctx, api, slag, ground) {
   /** Called once per frame before anyone thinks. */
   function begin(dt) {
     paths = 2;
+    // The Saint is the fight. While it lives one Shard cuts at a time, seconds after the last, none begins while it strikes
+    // from close by, and only one rifle speaks.
+    const boss = list.find((e) => e.type === 'saint' && !e.dead);
+    const by = boss && flat(boss.pos, target) < FAR;
+    most.blade = !boss ? TOKENS.blade : by && boss.busy() ? 0 : 1;
+    most.rifle = !boss ? TOKENS.rifle : by && boss.busy() ? 0 : 1;
+    lull = boss ? 2.8 : 0;
     const p = S.player?.pos;
     if (!p) return false;
     if (!primed) { before.copy(p); primed = true; }
@@ -57,12 +69,25 @@ export function createBrain(ctx, api, slag, ground) {
 
   // ---- movement ----------------------------------------------------------------------------------------------------
 
+  /** Waypoints to a goal. The Saint keeps to ground that is wide enough for its legs, as long as such a way exists. */
+  function way(e, goal) {
+    const wide = e.type === 'saint' ? nav().path(e.pos, goal, { radius: GIRTH }) : null;
+    return wide?.length ? wide : nav().path(e.pos, goal, { radius: Math.min(e.radius, 0.9) });
+  }
+
   function route(e, goal) {
     const n = nav();
     e.goal.copy(goal); e.routeT = 0.9 + rng() * 0.6; e.leg = 0;
     if (!n?.path) { e.path = [goal.clone()]; return; }
-    const p = n.path(e.pos, goal, { radius: Math.min(e.radius, 0.9) });
+    const p = way(e, goal);
     e.path = p.length ? p : n.nearest ? [n.nearest(goal.x, goal.z, e.radius) || goal.clone()] : [goal.clone()];
+  }
+
+  /** Metres still to walk along its route. */
+  function ahead(e) {
+    let l = 0, from = e.pos;
+    for (let i = e.leg; i < (e.path?.length || 0); i++) { l += flat(from, e.path[i]); from = e.path[i]; }
+    return l;
   }
 
   /** Head for a goal at a speed; writes e.want. Returns the distance left. */
@@ -73,7 +98,12 @@ export function createBrain(ctx, api, slag, ground) {
     while (e.leg < e.path.length - 1 && (flat(e.pos, e.path[e.leg]) < 0.55 || (n?.clearLine && flat(e.pos, e.path[e.leg]) < 3 && n.clearLine(e.pos.x, e.pos.z, e.path[e.leg + 1].x, e.path[e.leg + 1].z, e.radius)))) e.leg++;
     const w = e.path[e.leg], dx = w.x - e.pos.x, dz = w.z - e.pos.z, d = Math.hypot(dx, dz) || 1;
     // Ease into the final point so that feet have time to settle.
-    const v = speed * (e.leg === e.path.length - 1 ? clamp(d / (0.35 + speed * 0.16), 0, 1) : 1);
+    let v = speed * (e.leg === e.path.length - 1 ? clamp(d / (0.35 + speed * 0.16), 0, 1) : 1);
+    if (e.type === 'saint' && e.leg < e.path.length - 1) {
+      // Five tonnes at a run cannot take a corner: it slows for one in time.
+      const q = e.path[e.leg + 1], bend = Math.abs(wrap(Math.atan2(q.x - w.x, q.z - w.z) - Math.atan2(dx, dz))), safe = 1.9 + 3.6 * clamp(1 - bend / 1.1);
+      v = Math.min(v, Math.sqrt(safe * safe + 3 * d));
+    }
     e.want.set((dx / d) * v, 0, (dz / d) * v);
     return left;
   }
@@ -133,7 +163,7 @@ export function createBrain(ctx, api, slag, ground) {
   }
 
   function move(e, dt) {
-    const s = e.spec, a = s.accel * dt, dx = e.want.x - e.vel.x, dz = e.want.z - e.vel.z, d = Math.hypot(dx, dz), k = d > a ? a / d : 1;
+    const s = e.spec, a = (s.accel + e.rush) * dt, dx = e.want.x - e.vel.x, dz = e.want.z - e.vel.z, d = Math.hypot(dx, dz), k = d > a ? a / d : 1;
     e.vel.x += dx * k; e.vel.z += dz * k; e.vel.y = 0;
     const speed = Math.hypot(e.want.x, e.want.z);
     const x = e.pos.x, z = e.pos.z, sh = e.shove, n = nav();
@@ -154,7 +184,7 @@ export function createBrain(ctx, api, slag, ground) {
     if (e.stuckT > 0.8) {
       e.stuckT = 0; e.path = null; e.stuckN++;
       const free = nav()?.nearest?.(e.pos.x + rng.range(-1, 1), e.pos.z + rng.range(-1, 1), e.radius);
-      if (free && e.stuckN > 2) { e.pos.set(free.x, ground(free.x, free.z), free.z); e.stuckN = 0; } else if (free) { e.goal.set(1e3, 0, 1e3); e.sidestep = 0.5; e.side = -e.side; }
+      if (free && e.stuckN > 2 && e.type !== 'saint') { e.pos.set(free.x, ground(free.x, free.z), free.z); e.stuckN = 0; } else if (free) { e.goal.set(1e3, 0, 1e3); e.sidestep = 0.5; e.side = -e.side; }
     }
   }
 
@@ -203,7 +233,7 @@ export function createBrain(ctx, api, slag, ground) {
     e.eyeT = rng() * 0.2; e.sees = false; e.blind = 0; e.lastSeen.copy(S.player?.pos || e.pos);
     e.path = null; e.goal.set(1e3, 0, 1e3); e.routeT = 0; e.leg = 0; e.stuckT = 0; e.stuckN = 0; e.side = rng() < 0.5 ? -1 : 1; e.sidestep = 0;
     e.mood = 'enter'; e.moodT = 0; e.wait = 0; e.cover = null; e.burst = 0; e.cool = 0.6 + rng() * 1.5; e.focus = 0; e.pressed = 0; e.lured = null;
-    e.guard = null; e.wards = []; e.role = rng(); e.cores = 0; e.used = {}; e.prowl = 0;
+    e.guard = null; e.wards = []; e.role = rng(); e.cores = e.backed = 0; e.used = {}; e.plan = null; e.spot = null; e.barred = false; e.scanT = 0; e.away = 0; e.surge = 0; e.walked = 0; e.rush = 0; e.thrown = 0; e.sankAt = -99; e.arrived = false; e.going = true; e.prowl = 0; e.burn = 0; e.jet = null;
     e.entry = null;
     if (!s.kind) { e.mood = 'hunt'; return; }
     const d = s.dir || _a.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
@@ -334,7 +364,7 @@ export function createBrain(ctx, api, slag, ground) {
         const off = faceTarget(e, dt, 1.2);
         if (off > 0.9) break;
         const more = shoot(e, dt);
-        if (!more || e.pressed > 2.2 || (e.blind > 1.2 && e.windup > 0.5)) { release(e); e.mood = e.back; e.cool = 1.1 + rng() * 1.8 / e.aggression; e.wait = 0.9 + rng() * 1.6 / e.aggression; e.moodT = 0.6; }
+        if (!more || e.pressed > 2.2 || (e.blind > 1.2 && e.windup > 0.5)) { release(e); e.mood = e.back; e.cool = 1.1 + rng() * 1.8 / e.aggression + lull; e.wait = 0.9 + rng() * 1.6 / e.aggression; e.moodT = 0.6; }
         break;
       }
     }
@@ -358,6 +388,16 @@ export function createBrain(ctx, api, slag, ground) {
     return true;
   };
 
+  /** True while the point of one of its blades is in her. */
+  function bitten(e, hands) {
+    for (const side of hands) {
+      e.point(`blade${side}`, 0, -0.62, 0.02, _a);
+      if (Math.hypot(_a.x - target.x, _a.z - target.z) < HERO + 0.06 && _a.y > target.y + 0.1 && _a.y < chestY() + 0.6) return true;
+    }
+    return false;
+  }
+  const cut = (e, dmg) => { S.player.damage?.(dmg * e.damageScale, e.pos.clone()); S.render.addShake?.(0.12, 0.2); S.audio.play?.('impact_ceramic', { pos: e.pos, gain: 0.5, rate: 1.5 }); };
+
   function thinkShard(e, dt) {
     const s = e.spec, d = flat(e.pos, target), a = e.act;
     e.cool -= dt;
@@ -365,22 +405,25 @@ export function createBrain(ctx, api, slag, ground) {
       if (a.k < LEAP.go) { e.want.set(0, 0, 0); faceTarget(e, dt); e.primed = Math.max(e.primed, clamp(a.k / 0.1)); return; }
       if (!a.fired) {
         a.fired = 1;
-        const v = clamp((d - 1.4) / 0.375, 2, 10.5), dx = target.x + targetVel.x * 0.25 - e.pos.x, dz = target.z + targetVel.z * 0.25 - e.pos.z, l = Math.hypot(dx, dz) || 1;
+        const v = clamp((d - 1.1) / (LEAP.air * a.dur), 2, 12.5), dx = target.x + targetVel.x * 0.25 - e.pos.x, dz = target.z + targetVel.z * 0.25 - e.pos.z, l = Math.hypot(dx, dz) || 1;
         e.jump.set((dx / l) * v, 0, (dz / l) * v); e.yaw = Math.atan2(dx, dz); e.turn = 0;
         S.audio.play?.('shard_voice', { pos: e.pos, rate: 1.25 });
       }
-      const f = clamp((a.k - LEAP.go) / LEAP.air);
-      e.want.copy(e.jump).multiplyScalar(f < 1 ? 1 : 0); e.vel.x = e.want.x; e.vel.z = e.want.z;
-      e.pounce = Math.sin(f * Math.PI) * 0.85;
-      if (a.fired === 1 && f > 0.55 && hitPlayer(e, 1.95, 1.2, 15)) a.fired = 2;
-      if (f >= 1 && !e.touched) { e.touched = true; kick(e, 8, -4); S.vfx.footstep?.(e.pos, { strength: 1.6 }); }
+      const f = (a.k - LEAP.go) / LEAP.air, down = (f - 1) * LEAP.air * a.dur;
+      // The blow throws it back off her; a miss only lets it slide on a little.
+      if (a.fired === 1 && f > 0.35 && down < 0.1 && bitten(e, 'LR')) { a.fired = 2; cut(e, 15); e.jump.multiplyScalar(-0.3); }
+      e.want.copy(e.jump).multiplyScalar(f < 1 ? 1 : (a.fired === 2 ? 1 : 0.2) * clamp(1 - down / 0.28)); e.vel.x = e.want.x; e.vel.z = e.want.z;
+      e.pounce = Math.sin(clamp(f) * Math.PI) * 0.85;
+      if (f >= 1 && !e.touched) { e.touched = true; S.vfx.footstep?.(e.pos, { strength: 1.6 }); }
       return;
     }
     e.pounce = 0; e.touched = false;
     if (a.name === 'slash') {
       e.want.set(0, 0, 0);
       if (a.k < 0.5) faceTarget(e, dt);
-      if (a.k > 0.54 && !a.fired) { a.fired = 1; e.want.set(Math.sin(e.yaw) * 5, 0, Math.cos(e.yaw) * 5); hitPlayer(e, 2.25, 0.95, 12); S.audio.play?.('impact_ceramic', { pos: e.pos, gain: 0.5, rate: 1.5 }); }
+      // It steps in under the raised blade, so that the cut reaches her.
+      if (a.k > 0.42 && a.k < 0.58) { const v = clamp((d - 1.3) / 0.08, 0, 7); e.want.set(Math.sin(e.yaw) * v, 0, Math.cos(e.yaw) * v); e.vel.copy(e.want); }
+      if (a.k > 0.51 && a.k < 0.68 && !a.fired && bitten(e, a.side > 0 ? 'L' : 'R')) { a.fired = 1; cut(e, 12); }
       return;
     }
     if (e.mood === 'away') {
@@ -394,7 +437,7 @@ export function createBrain(ctx, api, slag, ground) {
     // Without a turn to strike, or still recovering, it prowls round the player just out of reach.
     // A couple of seconds of that is enough: then it breaks off and comes in again from the other side. Its rest is not cut short.
     if (e.prowl > 2.5) { e.prowl = 0; e.mood = 'away'; e.moodT = 1 + rng() * 0.8; e.side = -e.side; return; }
-    const wary = d < 7 && (e.cool > 0.25 || (!held.blade.has(e) && held.blade.size >= TOKENS.blade));
+    const wary = d < 7 && (e.cool > 0.25 || (!held.blade.has(e) && held.blade.size >= most.blade));
     if (wary) { e.prowl += dt; strafe(e, d, dt, 1.5, 3.9 + e.seed * 1.3); } else if (d < 1.7) e.want.set(0, 0, 0); else {
       // Come in on a curve; a straight charge is easy to read and dull to watch.
       const w = d > 6 ? Math.sin(e.time * 0.9 + e.seed * 6) * Math.min(4, d * 0.3) : 0;
@@ -405,9 +448,26 @@ export function createBrain(ctx, api, slag, ground) {
     if (d < 2.1 && claim(e, 'blade')) { e.begin('slash', 1.0, rng() < 0.5 ? -1 : 1); done(e, 0.9 + rng()); }
     else if (d > 3 && d < 5.8 && e.sees && claim(e, 'blade')) { e.begin('leap', 1.45); done(e, 1.6 + rng() * 1.2); }
   }
-  const done = (e, cool) => { e.prowl = 0; e.cool = e.act.dur + cool / e.aggression; e.mood = 'away'; e.moodT = 0.7 + rng() * 0.7; e.side = rng() < 0.5 ? -1 : 1; e.freeAt = ctx.time.t + e.act.dur; };
+  const done = (e, cool) => { e.prowl = 0; e.cool = e.act.dur + cool / e.aggression + lull; e.mood = 'away'; e.moodT = 0.7 + rng() * 0.7; e.side = rng() < 0.5 ? -1 : 1; e.freeAt = ctx.time.t + e.act.dur; };
 
   // ---- Bellows -----------------------------------------------------------------------------------------------------
+
+  /**
+   * Fire hurts only where it is drawn: the jet itself says whether it touches her, so its front, its bend and its last
+   * tongue after the valve has shut all count, and nothing else does.
+   */
+  function scorch(e, dt) {
+    // Emitters are reused: until the effects have run once, a new one still holds the jet of the last user.
+    if (e.gout?.jet?.owner === e.gout) e.jet = e.gout.jet;
+    if (!e.jet) return;
+    const { run, dir, mesh: { position: from } } = e.jet;
+    // The height on her body that the cone passes closest to.
+    _a.set(target.x, clamp(from.y + dir.y * flat(from, target), target.y + 0.4, chestY()), target.z);
+    if ((e.burn -= dt) <= 0 && e.jet.touches(_a, 0.3) && (!live(S.physics) || !S.physics.visible || S.physics.visible(from, _a.x, _a.y, _a.z))) { e.burn = BURN; S.player.damage?.(7 * e.damageScale, e.pos.clone()); }
+    if (!e.gout && run.y <= run.x) e.jet = null;
+  }
+
+  const quench = (e) => { if (e.gout) { e.gout.release(); e.gout = null; } };
 
   function thinkBellows(e, dt) {
     const s = e.spec, d = flat(e.pos, target), a = e.act;
@@ -419,15 +479,9 @@ export function createBrain(ctx, api, slag, ground) {
       e.point('handR', 0, -0.42, 0, _a); e.dir('handR', 0, -1, 0, _b);
       if (on && !e.gout) { e.gout = S.vfx.emitter?.('gout', { pos: _a, dir: _b, level: 1 }) || null; S.audio.play?.('bellows_gout', { pos: _a, follow: e.pos }); }
       if (e.gout) { e.gout.pos.copy(_a); e.gout.dir.copy(_b); e.gout.on = on; if (!on) { e.gout.release(); e.gout = null; } }
-      if (on && (e.burn = (e.burn || 0) - dt) <= 0) {
-        e.burn = 0.2;
-        _c.set(target.x, chestY(), target.z).sub(_a);
-        const l = _c.length();
-        if (l < 7.2 && _c.dot(_b) / l > 0.9 && (!live(S.physics) || !S.physics.visible || S.physics.visible(_a, target.x, chestY(), target.z))) S.player.damage?.(7 * e.damageScale, e.pos.clone());
-      }
       return;
     }
-    if (e.gout) { e.gout.release(); e.gout = null; }
+    quench(e);
     if (a.name === 'slam') {
       e.want.set(0, 0, 0);
       if (a.k < 0.42) faceTarget(e, dt);
@@ -473,43 +527,101 @@ export function createBrain(ctx, api, slag, ground) {
     if (!e.wards.length && e.sees && e.cool <= 0 && d < 22 && claim(e, 'rifle')) { e.cool = 3.6; e.charge = 0.7; }
     if (e.charge > 0) {
       e.primed = Math.max(e.primed, 1 - e.charge / 0.7);
-      if ((e.charge -= dt) <= 0) { e.point('emitter', 0, -0.02, 0.36, _a); slag.lob(_a, _b.copy(target), clamp(d / 11, 0.6, 1.8), { r: 0.13, dmg: 11 * e.damageScale, pool: 0, blast: 1.5 }); release(e); }
+      if ((e.charge -= dt) <= 0) { e.point('emitter', 0, -0.02, 0.36, _a); slag.lob(_a, _b.copy(target), clamp(d / 11, 0.6, 1.8), { r: 0.13, dmg: 11 * e.damageScale, pool: 0, blast: 1.1 }); release(e); }
     }
   }
 
   // ---- Crucible Saint ----------------------------------------------------------------------------------------------
 
   const NEAR = 7.4;
+  /** Metres from her: where it stands to throw, how near it comes to pour and stamp, and from where it does either. */
+  const HOLD = 11.5, CLOSE = 7.8, REACH = 9.8;
+  /** Further out than FAR it throws once at the gate and once more, STRETCH metres on; then it comes. */
+  const FAR = 14, STRETCH = 14;
+  /** From further off than this a stamp would fall short of her. */
+  const STAMP = 8.2;
+  /** Metres a second at full stride, which it keeps up until it is near. */
+  const STRIDE = 4.7;
   /** Backs away from the player, or round to one side if there is no room behind. */
   function retreat(e, speed) {
     const n = nav(), away = Math.atan2(e.pos.x - target.x, e.pos.z - target.z);
     e.want.set(0, 0, 0);
     for (const turn of [0, 0.7 * e.side, -0.7 * e.side, 1.4 * e.side, -1.4 * e.side]) {
       const x = Math.sin(away + turn), z = Math.cos(away + turn);
-      if (n?.isWalkable && !(n.isWalkable(e.pos.x + x * 1.4, e.pos.z + z * 1.4) && n.isWalkable(e.pos.x + x * 2.8, e.pos.z + z * 2.8))) continue;
+      if (n?.clearance && Math.min(n.clearance(e.pos.x + x * 1.4, e.pos.z + z * 1.4), n.clearance(e.pos.x + x * 2.8, e.pos.z + z * 2.8)) < e.radius) continue;
       e.want.set(x * speed, 0, z * speed);
       return;
     }
   }
 
+  /** The nearest open ground that it can walk to and see her from. Spots close to `not` are left out. */
+  function vantage(e, not) {
+    const n = nav(), spots = [];
+    if (!n?.nearest || !live(S.physics)) return null;
+    for (const r of [10.5, 13, 16, 19.5]) for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2, x = target.x + Math.sin(a) * r, z = target.z + Math.cos(a) * r, q = n.nearest(x, z, GIRTH);
+      if (q && Math.hypot(q.x - x, q.z - z) < 1.5 && !(not && flat(q, not) < 5)) spots.push({ q, cost: flat(q, e.pos) + r * 0.5 });
+    }
+    spots.sort((a, b) => a.cost - b.cost);
+    let tries = 3;
+    for (const { q } of spots) {
+      if (!S.physics.visible(_a.set(q.x, q.y + e.spec.eye, q.z), target.x, chestY(), target.z)) continue;
+      if (flat(q, e.pos) < 1 || way(e, q).length) return q;
+      if (!--tries) break;
+    }
+    return null;
+  }
+
+  /** No stride of an attack or a retreat, which follow no route, may carry it into a wall or to the brink. */
+  function footed(e) {
+    const n = nav(), v = Math.hypot(e.want.x, e.want.z);
+    if (!n?.clearance || v < 0.05) return;
+    const ahead = n.clearance(e.pos.x + (e.want.x / v) * 0.8, e.pos.z + (e.want.z / v) * 0.8);
+    if (ahead < 1.1 && ahead <= n.clearance(e.pos.x, e.pos.z)) { e.want.set(0, 0, 0); e.vel.multiplyScalar(0.8); }
+  }
+
+  /** A great blow spins it half round on its legs, and the flank it shows her is one whose core is still sealed. */
+  function spin(e, dt) {
+    if (e.pourFx) { e.pourFx.release(); e.pourFx = null; }
+    const shut = (k) => e.plates.some((p) => p.part === k && !p.state), left = shut('core1'), right = shut('core2');
+    if (!left && !right) return;
+    const to = Math.atan2(target.x - e.pos.x, target.z - e.pos.z), side = left && right ? (wrap(to - e.yaw) < 0 ? -1 : 1) : left ? 1 : -1;
+    // The side cores sit a third of a turn from the front.
+    face(e, Math.sin(to - side * 2), Math.cos(to - side * 2), dt, 2);
+    e.cool = Math.max(e.cool, 2.6);
+  }
+
+  /** Now and then: can it come to her at all? If not, or if she stays out of sight, it picks a place to throw from. */
+  function survey(e, dt) {
+    if ((e.scanT -= dt) > 0) return;
+    e.scanT = 1.6;
+    const p = nav()?.path ? way(e, target) : null;
+    e.barred = !!p && (p.length ? flat(p[p.length - 1], target) > HOLD : flat(e.pos, target) > 3);
+    if (!e.barred && e.blind < 4) e.spot = null;
+    else if (!e.spot || !S.physics.visible?.(_a.set(e.spot.x, e.spot.y + e.spec.eye, e.spot.z), target.x, chestY(), target.z)) e.spot = vantage(e);
+  }
+
   function thinkSaint(e, dt) {
-    const s = e.spec, d = flat(e.pos, target), a = e.act, rage = 1 + (e.cores || 0) * 0.22;
+    const s = e.spec, d = flat(e.pos, target), a = e.act, rage = 1 + (e.cores || 0) * 0.1;
     e.cool -= dt * rage;
     if (a.name === 'pour') {
       e.want.set(Math.sin(e.yaw), 0, Math.cos(e.yaw)).multiplyScalar(a.k > 0.3 && a.k < 0.8 ? 0.7 : 0);
-      faceTarget(e, dt, a.k > 0.3 ? 0.55 : 1);
+      faceTarget(e, dt, a.k > 0.3 ? 0.4 : 0.7);
       if (a.k < 0.8) e.primed = Math.max(e.primed, clamp(a.k / 0.22));
       if (a.k > 0.31 && a.k < 0.82) {
         e.point('crucible', ...LIP, _a);
         _b.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
         e.pourFx ||= S.vfx.emitter?.('pour', { pos: _a, dir: _b, level: 1, radius: 0.19 }) || null;
         if (e.pourFx) { e.pourFx.pos.copy(_a); e.pourFx.dir.copy(_b); }
-        if ((e.burn = (e.burn || 0) - dt) <= 0) {
-          // The slag runs on over the stone: each pool lies further out than the last.
-          const run = 0.5 + clamp((a.k - 0.33) / 0.45) * 4.2;
-          e.burn = 0.24; _b.set(_a.x + Math.sin(e.yaw) * run + rng.range(-0.4, 0.4), 0, _a.z + Math.cos(e.yaw) * run + rng.range(-0.4, 0.4)); _b.y = ground(_b.x, _b.z) + 0.02;
-          slag.pool(_b, 1.15, 6, 18 * e.damageScale);
-          if (!a.fired) { a.fired = 1; S.audio.play?.('saint_pour', { pos: _a }); }
+        if (!a.fired) { a.fired = 1; e.ran = 0; S.audio.play?.('saint_pour', { pos: _a }); }
+        // The slag runs on over the stone from where the stream comes down: each pool lies further out than the last, and
+        // far enough from it that the two are drawn as two.
+        const fall = e.pourFx?.pour;
+        if (fall?.owner === e.pourFx && fall.landed && (e.ran += dt * 3.6) >= (a.fired - 1) * 2.4) {
+          const run = (a.fired++ - 1) * 2.4;
+          if (!run) { e.spill.copy(fall.land); e.runs.copy(_b); }
+          _b.copy(e.spill).addScaledVector(e.runs, run); _b.y = ground(_b.x, _b.z) + 0.02;
+          slag.pool(_b, 1.1, 6, 15 * e.damageScale);
         }
       } else if (e.pourFx) { e.pourFx.release(); e.pourFx = null; }
       return;
@@ -534,30 +646,63 @@ export function createBrain(ctx, api, slag, ground) {
     if (a.name === 'lob') {
       e.want.set(0, 0, 0); if (a.k < 0.45) faceTarget(e, dt);
       if (a.k < 0.5) e.primed = Math.max(e.primed, clamp(a.k / 0.2));
-      const n = 3 + (e.cores || 0), next = 0.49 + a.fired * 0.035;
+      const n = 3, next = 0.49 + a.fired * 0.035;
       if (a.fired < n && a.k > next) {
         const i = a.fired++;
         e.point('crucible', 0, 0.4, 0.3, _a);
-        _b.copy(target).addScaledVector(targetVel, 0.7); _b.x += (i ? rng.range(-3.2, 3.2) : 0); _b.z += (i ? rng.range(-3.2, 3.2) : 0); _b.y = ground(_b.x, _b.z);
-        slag.lob(_a, _b, 1.25 + i * 0.12, { r: 0.24, dmg: 24 * e.damageScale, pool: 1.25, blast: 2.3 });
+        _b.copy(target).addScaledVector(targetVel, 0.7); // From far off it throws beside her first, and nearer to her as it comes on.
+        const wide = (i ? 0.6 : 0) + clamp((d - FAR) / 5), off = rng() * 6.283; _b.x += Math.sin(off) * wide * (2.6 + rng()); _b.z += Math.cos(off) * wide * (2.6 + rng()); _b.y = ground(_b.x, _b.z);
+        slag.lob(_a, _b, 1.25 + i * 0.12, { r: 0.24, dmg: 17 * e.damageScale, pool: 1.25, blast: 1.7 });
         S.vfx.muzzle?.({ pos: _a, dir: _c.set(0, 1, 0), weapon: 'hullgate', scale: 1.2 });
       }
       return;
     }
-    const left = go(e, target, s.speed * (0.8 + rage * 0.2));
-    // Out of reach it is at its best: the player can see and hit its head, and it has room to throw and pour. It only comes closer to stamp.
-    if (d < NEAR) retreat(e, s.speed * 1.7); else if (d < NEAR + 1.2) e.want.set(0, 0, 0);
-    faceTarget(e, dt);
-    if (e.cool > 0 || Math.abs(e.lookYaw) > 0.6 || left > 40) return;
-    // Too close to throw or pour, it makes room first, unless it is cornered or chased.
-    if (d < NEAR - 0.4 && e.used.stamp > ctx.time.t - 8 && e.cool > -2.5) return;
-    // Whatever it has gone longest without, among the attacks that can reach.
-    const haste = Math.max(0.85, 1 / Math.sqrt(rage)), can = { stamp: d < 9.5, pour: d < 10.5, lob: d > 5.5 };
-    let name = 'lob', longest = -1;
-    for (const k in can) { const idle = can[k] ? ctx.time.t - (e.used[k] ?? -60) + rng() * 4 : -1; if (idle > longest) { longest = idle; name = k; } }
+    // ---- between attacks it comes on ----
+    survey(e, dt);
+    if (e.cores > e.backed) { e.backed = e.cores; e.away = 2.4; e.plan = null; }
+    const near = s.speed * (1 + rage * 0.2), run = clamp((Math.max(d, ahead(e)) - 11) / 7), pace = near + (STRIDE - near) * run, stop = e.plan === 'close' || d < REACH || e.blind > 1 ? CLOSE : HOLD;
+    e.rush = 1.5 * run;
+    // The first time it looms over her it lets her take it in.
+    if (!e.arrived && d < FAR) { e.arrived = true; e.cool = Math.max(e.cool, 3.6); }
+    if ((e.away -= dt) > 0 && d < FAR) retreat(e, pace);
+    else if (e.spot) go(e, e.spot, pace);
+    else {
+      e.going = d > stop + (e.going ? 0 : 1.2);
+      if (e.going) go(e, target, pace); else if (d < 5) retreat(e, s.speed); else e.want.set(0, 0, 0);
+    }
+    e.walked += Math.hypot(e.vel.x, e.vel.z) * dt;
+    // Near her five tonnes turn slower than she can run round them, and hardly at all while it gathers itself after an
+    // attack: that is how she gets at the cores in its sides. Each core it loses leaves it slower still.
+    faceTarget(e, dt, d > FAR ? 1 : e.cool > 0.8 ? 0.15 : 0.42 - 0.1 * (e.cores || 0));
+    if (e.cool > 0 || e.away > 0) return;
+    // What it cannot turn to in time it throws at over its shoulder.
+    const round = Math.abs(e.lookYaw) > 0.6;
+    if (round && (d > FAR || d < 5 || e.cool > -1.8 || Math.abs(e.lookYaw) > 1.9)) return;
+    // Close to her it pours and stamps, whichever it has gone longest without, and seldom throws.
+    const idle = (k) => ctx.time.t - (e.used[k] ?? -60) + rng() * 4, there = e.spot && flat(e.pos, e.spot) < 1;
+    let name = 'lob';
+    if (round) e.surge = 0;
+    else if (d < REACH && e.sees) {
+      name = d < 3.5 || (d < STAMP && idle('stamp') > idle('pour')) ? 'stamp' : 'pour';
+      if (d > 5.5 && idle('lob') * 0.35 > idle(name)) name = 'lob';
+      e.surge = e.thrown = 0;
+    } else {
+      // On its way in for a close attack. If she keeps running from it, it throws after all.
+      if (e.plan === 'close' && !there && (e.surge += d > FAR ? dt * 0.5 : dt) < 7) return;
+      if (!there && e.surge < 7 && e.thrown > 1) { e.plan = 'close'; return; }
+      if (!there && d > FAR && e.thrown === 1 && e.walked < STRETCH) return;
+      if (there && e.thrown > 1) { e.thrown = 0; e.spot = vantage(e, e.spot); return; }
+      // Without a line to her it throws only to drive her out, and only once it has looked for a better place.
+      if (!e.sees && !there && e.blind < 6) return;
+      // Having just thrown from further out, it comes in to her first.
+      if (d <= FAR && !there && idle('lob') < 9) { e.plan = 'close'; return; }
+      e.thrown++; e.walked = 0; e.surge = 0;
+      if (d <= FAR) e.plan = 'close';
+    }
+    const haste = Math.max(0.85, 1 / Math.sqrt(rage));
     e.used[name] = ctx.time.t;
     e.begin(name, { stamp: 2.4 * haste, pour: 4.6, lob: 2.6 * haste }[name]);
-    e.cool = e.act.dur + 1.3;
+    e.cool = e.act.dur + 2.9;
     S.audio.play?.('saint_voice', { pos: e.look, gain: 0.8 });
   }
 
@@ -578,9 +723,15 @@ export function createBrain(ctx, api, slag, ground) {
     /** One enemy, one frame: senses, decision, movement. */
     step(e, dt) {
       e.routeT -= dt;
+      if (e.type === 'bellows') scorch(e, dt);
       if (e.mood === 'enter') arrive(e, dt);
-      else if (e.busy('stagger')) {
-        e.want.set(0, 0, 0);
+      else if (e.busy('reel')) {
+        // Rocked by a heavy blow, it gives ground.
+        const v = 1.3 * (1 - e.act.k), c = Math.cos(e.yaw), s = Math.sin(e.yaw);
+        e.want.set((e.push.x * c + e.push.z * s) * v, 0, (e.push.z * c - e.push.x * s) * v);
+      } else if (e.busy('stagger')) {
+        e.want.set(0, 0, 0); quench(e);
+        if (e.type === 'saint') spin(e, dt);
         // The stagger took its token away, so it has to ask again before it fires or spits.
         if (e.mood === 'fire') { e.mood = e.back; e.burst = 0; e.cool = 1; e.wait = 1; }
         e.charge = 0;
@@ -598,6 +749,7 @@ export function createBrain(ctx, api, slag, ground) {
       }
       if (e.freeAt && ctx.time.t > e.freeAt) { e.freeAt = 0; release(e); }
       if (e.act.name !== 'leap') separate(e);
+      if (e.type === 'saint' && (e.busy() || e.away > 0)) footed(e);
       move(e, dt);
       if (e.mood !== 'enter') e.rise = 0;
       if (e.pounce) e.rise = e.pounce;

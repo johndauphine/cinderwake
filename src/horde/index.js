@@ -7,10 +7,11 @@
  *   timer, untimed (the first build waits for the player), remaining, total, rules, boss, prompt, choices, choosePerk(i), rerollCost, reroll(), perks, stats, best,
  *   bleed (0..1 of the down window), bleedLeft (seconds), canBuild, summary, forts (each with pos, hp, damage(n, from)), lureAt(pos), marked(),
  *   toMenu(), holdOn(), canReroll, GOAL
- * Extra events: game:won (the goal is held; the run waits for holdOn or toMenu), perk:offer, perk:taken, horde:note { title, text, tone }, down:end, cover:changed, strike.
+ *   arrival (null, or { enemy, gate, k: 0..1 } while the Saint walks in: nothing else happens and nothing can hurt the player)
+ * Extra events: game:won (the goal is held; the run waits for holdOn or toMenu), perk:offer, perk:taken, horde:note { title, text, tone }, horde:gate { name, pos } (a group is coming in through a named gate), down:end, cover:changed, strike.
  */
 import * as THREE from 'three';
-import { composeWave, rulesFor, clearPay, payScale, isBossWave, FOES, ACTIVE_CAP, GOAL_WAVE, hotPayFor } from './composer.js';
+import { composeWave, rulesFor, clearPay, payScale, isBossWave, FOES, ACTIVE_CAP, GOAL_WAVE, hotPayFor, AIR } from './composer.js';
 import { createPerkSet } from './perks.js';
 import { createForts, gainsOf, FORTS, FORT_TYPES, foePos, foeDead } from './forts.js';
 import { FLASK } from '../weapons/specs.js';
@@ -20,6 +21,8 @@ import { loadBest, saveBest } from './records.js';
 import { systemsOf } from './systems.js';
 
 const BUILD_S = 30, CLEAR_S = 3.6, GOAL_S = 2.2, HOLD_S = 0.45, SALVAGE_S = 1, START_ALLOY = 320;
+/** The Saint's arrival: how long it is watched, from when a key may cut it short, and the protection after it. */
+const ARRIVE_S = 2, SKIP_S = 0.3, SAFE_S = 0.6;
 const REACH = 2.5;
 /** The opening banner. Low Tide's own rule is about banked heat, which a new player has not met yet. */
 const OPENING = 'The sea is out and the air is clear.';
@@ -36,7 +39,8 @@ export async function create(ctx) {
   ctx.scene.add(group);
   const palette = createPalette(ctx);
 
-  const off = [], timers = [];
+  const off = [], timers = [], arrival = { enemy: null, gate: null, k: 0, t: 0 };
+  let safeT = 0, struck = false;
   const on = (name, fn) => off.push(events.on(name, fn));
   const later = (t, fn) => timers.push({ t, fn });
   const _v = new THREE.Vector3(), _w = new THREE.Vector3();
@@ -44,7 +48,7 @@ export async function create(ctx) {
   // ---------------------------------------------------------------- state
   let phase = 'menu', wave = 0, alloy = 0, timer = 0, plan = null, queue = [], nextGroup = 0, trickle = [], trickleT = 0;
   let foes = [], paid = new WeakSet(), depth = 0, lastHit = null, cover = false, downs = 0, bleed = 0, bleedMax = 1, autoUp = false;
-  let choices = [], rerolls = 0, slowT = 0, hone = 0, temper = 0, summary = null, strikeT = 0, surgeT = 0, bossFoe = null, waveT = 0, openT = 0;
+  let choices = [], rerolls = 0, slowT = 0, hone = 0, temper = 0, summary = null, strikeT = 0, surgeT = 0, bossFoe = null, waveT = 0, openT = 0, sinceT = 0;
   let stats = freshStats();
   let best = loadBest();
 
@@ -165,7 +169,7 @@ export async function create(ctx) {
 
   // Previous and next: their keys, the wheel, or left and right on the d-pad. While a list is open the d-pad belongs to it,
   // so browsing does not also change the weapon.
-  const browsing = () => (prompt.options.length > 1 || (prompt.sel < 0 && prompt.options.length > 0)) && !ctx.loop?.paused;
+  const browsing = () => prompt.options.length > 1 && !ctx.loop?.paused;
   const onWheel = (e) => { if (browsing() && e.deltaY) turn = Math.sign(e.deltaY); };
   addEventListener('wheel', onWheel, { passive: true });
   const input = ctx.systems.input, pressed = input?.pressed;
@@ -247,11 +251,11 @@ export async function create(ctx) {
     prompt.id = ''; prompt.options = []; prompt.hold = 0; prompt.rev++;
   }
 
-  /** The line marked when a list opens: one the player can pay for, else one they could. Never Salvage; -1 marks nothing. */
+  /** The line marked when a list opens: one the player can pay for, else one they could. Salvage only if it is all there is. */
   function firstPick(t, opts) {
     if (t !== press && t.state === 'empty') return lastSel;
     const buys = (o) => o.ok && o.id !== 'scrap', now = opts.findIndex((o) => buys(o) && o.cost <= alloy);
-    return now >= 0 ? now : opts.findIndex(buys);
+    return Math.max(0, now >= 0 ? now : opts.findIndex(buys));
   }
 
   /** Hold `use` to buy the marked option. */
@@ -265,14 +269,14 @@ export async function create(ctx) {
       near_ = t; listed = kinds; holdArmed = false; prompt.hold = 0;
       prompt.sel = firstPick(t, opts);
     }
-    if (dir && (opts.length > 1 || prompt.sel < 0)) {
-      prompt.sel = prompt.sel < 0 ? (dir > 0 ? 0 : opts.length - 1) : (prompt.sel + dir + opts.length) % opts.length;
+    if (dir && opts.length > 1) {
+      prompt.sel = (prompt.sel + dir + opts.length) % opts.length;
       holdArmed = false; prompt.hold = 0;
       S.audio.play?.('ui_hover');
       if (t !== press && t.state === 'empty') lastSel = prompt.sel;
     }
     const pick = opts[prompt.sel];
-    if (pick && S.input.pressed?.('use')) { if (pick.ok && pick.cost <= alloy) holdArmed = true; else act(t, pick); }
+    if (S.input.pressed?.('use')) { if (pick.ok && pick.cost <= alloy) holdArmed = true; else act(t, pick); }
     if (holdArmed && S.input.down?.('use')) {
       prompt.hold += raw / (pick.id === 'scrap' ? SALVAGE_S : HOLD_S);
       if (prompt.hold >= 1) { act(t, pick); holdArmed = false; prompt.hold = 0; prompt.rev++; return; }
@@ -288,22 +292,44 @@ export async function create(ctx) {
     if (t !== press && t.state === 'empty') forts.showGhost(t, opts[prompt.sel].id);
   }
 
+  // ---------------------------------------------------------------- the Saint's arrival
+  /** Any key, button or click that goes down. Bound ones, the gamepad's included, come through the input system. */
+  const onPress = (e) => { if (!e.repeat) struck = true; };
+  addEventListener('keydown', onPress);
+  addEventListener('mousedown', onPress);
+  function beginArrival(e, gate) {
+    arrival.enemy = e; arrival.gate = gate; arrival.k = arrival.t = 0; struck = false;
+    S.player.hold = S.player.safe = true;
+    S.audio.play?.('saint_voice', { pos: e.pos, gain: 1 });
+  }
+  function endArrival() {
+    if (!arrival.enemy) return;
+    arrival.enemy = null;
+    S.player.hold = false; safeT = SAFE_S;
+  }
+  function watchArrival(raw) {
+    arrival.t += raw; arrival.k = Math.min(1, arrival.t / ARRIVE_S);
+    const skip = struck || Object.values(input?.bindings || {}).some((a) => pressed(a));
+    struck = false;
+    if (arrival.k >= 1 || (skip && arrival.t > SKIP_S) || foeDead(arrival.enemy)) endArrival();
+  }
+
   // ---------------------------------------------------------------- waves
   function beginBuild() {
+    const was = wave ? plan.rules.name : '';
     wave++;
     plan = composeWave(wave, rng.fork(wave * 31 + 7));
     timer = BUILD_S; openT = 0;
     perks.run('build');
-    const fresh = (wave - 1) % 5 === 0;
-    S.render.setGrade?.({ haze: plan.rules.haze });
+    S.render.setGrade?.({ haze: plan.rules.haze, fog: { color: plan.rules.air } });
     setPhase('build');
-    if (fresh) note(plan.rules.name, wave === 1 ? OPENING : plan.rules.text, 'rule');
+    if (plan.rules.name !== was) note(plan.rules.name, wave === 1 ? OPENING : plan.rules.text, 'rule');
   }
 
   function beginCombat() {
     closePrompt();
     queue = [...plan.groups];
-    trickle = []; nextGroup = 0; trickleT = 0; waveT = 0; bossFoe = null;
+    trickle = []; nextGroup = queue[0]?.delay ?? 0; trickleT = 0; waveT = sinceT = 0; bossFoe = null;
     strikeT = plan.rules.strikeEvery; surgeT = plan.rules.surgeEvery;
     perks.run('wave');
     setPhase('combat');
@@ -335,13 +361,13 @@ export async function create(ctx) {
     paid.delete(e);
     // Systems that do not know the options still get tougher enemies.
     if (e.hpScale === undefined && e.hp > 0) { e.hpScale = scaling.hp; e.hp *= scaling.hp; if (e.maxHp) e.maxHp *= scaling.hp; }
-    if (u.type === 'saint') bossFoe = e;
+    if (u.type === 'saint') { bossFoe = e; beginArrival(e, s); }
   }
 
   function release(dt) {
     const active = foes.length;
-    nextGroup -= dt;
-    if (queue.length && (nextGroup <= 0 || (active + trickle.length <= 2 + wave * 0.15 && waveT > 2))) {
+    nextGroup -= dt; sinceT += dt;
+    if (queue.length && (nextGroup <= 0 || (active + trickle.length <= 2 + wave * 0.15 && waveT > 2 && sinceT >= queue[0].least))) {
       const g = queue[0];
       if (active + trickle.length + g.units.length <= ACTIVE_CAP || active + trickle.length === 0) {
         queue.shift();
@@ -349,7 +375,9 @@ export async function create(ctx) {
         // A pincer splits over two entrances.
         const other = g.template === 'pincer' ? pickSpawn(rng.pick(['sluice', 'gantry', 'kiln'])) : spawnAt;
         g.units.forEach((type, i) => trickle.push({ type, spawn: i % 2 ? other : spawnAt, side: ((i % 3) - 1) * 0.85 }));
-        nextGroup = queue[0]?.delay ?? 0;
+        // The Saint has its own arrival.
+        if (!g.units.includes('saint')) for (const s of new Set([spawnAt, other])) if (s.name) events.emit('horde:gate', { name: s.name, pos: s.pos });
+        nextGroup = queue[0]?.delay ?? 0; sinceT = 0;
       }
     }
     trickleT -= dt;
@@ -465,6 +493,7 @@ export async function create(ctx) {
   /** Puts every system back to its first frame. Nothing is rebuilt, so nothing leaks between runs. */
   function resetRun() {
     timers.length = 0; queue = []; trickle = []; choices = [];
+    endArrival(); safeT = 0; S.player.safe = false;
     S.enemies.clear?.();
     forts.reset(); perks.reset();
     foes.length = 0; paid = new WeakSet(); lastHit = null; bossFoe = null;
@@ -477,7 +506,7 @@ export async function create(ctx) {
     S.player.reset?.(st?.pos, st?.yaw);
     S.weapons.reset?.();
     S.vfx.clear?.();
-    S.render.setGrade?.({ haze: 1 });
+    S.render.setGrade?.({ haze: 1, fog: { color: AIR } });
   }
 
   // ---------------------------------------------------------------- events from the fight
@@ -539,6 +568,8 @@ export async function create(ctx) {
     alive();
     forts.update(dt, foes);
     if (phase === 'over') return;
+    if (safeT > 0 && (safeT -= raw) <= 0) S.player.safe = false;
+    if (arrival.enemy) { watchArrival(raw); return; }
     if (!api.untimed) stats.time += dt;
     interact(raw);
     perks.run('tick', dt);
@@ -578,6 +609,7 @@ export async function create(ctx) {
     get rules() { return plan?.rules || rulesFor(1); },
     get next() { return plan; },
     get boss() { return bossFoe && !foeDead(bossFoe) ? bossFoe : null; },
+    get arrival() { return arrival.enemy ? arrival : null; },
     get bleed() { return bleed / bleedMax; },
     get bleedLeft() { return Math.max(0, bleed); },
     /** True while an empty mounting plate and the Alloy for the cheapest defence are both at hand. */
@@ -637,6 +669,7 @@ export async function create(ctx) {
     dispose() {
       off.forEach((f) => f());
       removeEventListener('wheel', onWheel);
+      removeEventListener('keydown', onPress); removeEventListener('mousedown', onPress);
       if (pressed) input.pressed = pressed;
       forts.dispose(); press.dispose(); palette.dispose();
       ring.geometry.dispose(); ring.material.dispose();

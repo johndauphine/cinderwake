@@ -52,7 +52,7 @@ export function deepline(kit) {
   kit.contact([0, AXIS, 0.86], 0.07);
   kit.contact([0.1, 0.245, 0.09], 0.022, 0.8);
   kit.contact([-0.1, 0.245, 0.09], 0.022, 0.8);
-  kit.contact([0, -0.09, 0.345], 0.035, 0.7);
+  kit.contact([0, -0.09, 0.325], 0.028, 0.5);
   kit.contact([0, 0.165, -0.172], 0.05, 0.8);
   kit.contact([0.05, 0.075, -0.172], 0.05, 0.5);
 
@@ -114,10 +114,12 @@ export function deepline(kit) {
     // Bulkheads at both ends, a roof, and the keel the fore-grip hangs from.
     const bulk = [[-0.046, 0.083, 0.006], [-0.034, 0.07, 0.006], [0.034, 0.07, 0.006], [0.046, 0.083, 0.006], [0.046, 0.164, 0.006], [0.036, 0.177, 0.006], [-0.036, 0.177, 0.006], [-0.046, 0.164, 0.006]];
     for (const [z, t] of [[0.238, 0.018], [0.462, 0.014]]) {
-      K(plate(bulk, t, { plane: 'front', bevel: 0.0024, holes: z > 0.3 ? [rect(-0.0205, 0.1, 0.0205, 0.15, 0.004)] : [] }), 'blackIron', { at: [0, 0, z], tone: 0.5 });
+      K(plate(bulk, t, { plane: 'front', bevel: 0.0024, holes: z > 0.3 ? [rect(-0.0205, 0.1, 0.0205, 0.15, 0.004)] : [] }), 'blackIron', { at: [0, 0, z], tone: 0.5, glow: z > 0.3 ? 0.3 : (x, y) => 0.34 + 0.3 * Math.max(0, Math.min(1, (y - 0.08) / 0.08)) });
       for (const s of [-1, 1]) kit.fasten(G.hexBolt(0.0048), 'brass', [[s * 0.046, 0.097, z], [s * 0.046, 0.15, z]], [s, 0, 0]);
     }
-    K(plate(rect(0.246, -0.036, 0.456, 0.036, 0.003), 0.0045, { plane: 'top', bevel: 0.0014, holes: Array.from({ length: 5 }, (_, i) => slot(0.275 + i * 0.038, -0.022, 0.275 + i * 0.038, -0.006, 0.0042, 3)) }), 'paintedSteel', { at: [0, 0.1745, 0], tone: 0.55 });
+    K(plate(rect(0.246, -0.036, 0.456, 0.036, 0.003), 0.0045, { plane: 'top', bevel: 0.0014, holes: [-1, 1].flatMap((s) => Array.from({ length: 5 }, (_, i) => slot(0.275 + i * 0.038, s * 0.026, 0.275 + i * 0.038, s * 0.01, 0.0058, 2))) }), 'paintedSteel', { at: [0, 0.1745, 0], tone: 0.55, glow: (x, y, z) => 0.6 - (z - 0.25) * 1.1 });
+    // Hot core close under the slots, so that it shows at the low angle the shooter sees it from.
+    K(plate(rect(0.254, -0.032, 0.448, 0.032, 0.001), 0.004, { plane: 'top', bevel: 0.0006, lo: true }), 'verdigrisCopper', { at: [0, 0.1715, 0], glow: (x, y, z) => 0.95 - (z - 0.25) * 1.2 });
     K(plate([[0.21, 0.066, 0.006], [0.466, 0.066, 0.006], [0.466, 0.08, 0.004], [0.21, 0.08, 0.004]], 0.05, { bevel: 0.0026 }), 'blackIron', { tone: 0.35 });
   }
 
@@ -248,7 +250,7 @@ export function deepline(kit) {
     K(turn(fg, { segs: 18 }), 'rubber', { at: [0, 0.06, 0.322], dir: [0, -1, 0.12] });
     K(turn([[0.134, 0.0178], [0.14, 0.0195], [0.147, 0.0262, 0.003], [0.154, 0.0262, 0.003], [0.158, 0.019], [0.158, 0]], { segs: 24 }), 'brass', { at: [0, 0.06, 0.322], dir: [0, -1, 0.12] });
     // Knuckle guard from the keel to the pommel, standing clear of the fingers.
-    K(plate([[0.372, 0.072, 0.002], [0.404, 0.072, 0.002], [0.398, 0.05, 0.02], [0.398, -0.068, 0.022], [0.376, -0.093, 0.014], [0.345, -0.093, 0.002], [0.345, -0.086, 0.002], [0.373, -0.086, 0.01], [0.391, -0.065, 0.016], [0.391, 0.05, 0.016]], 0.02, { bevel: 0.0018, lo: true }), 'paintedSteel', { tone: 0.55 });
+    K(plate([[0.372, 0.072, 0.002], [0.404, 0.072, 0.002], [0.398, 0.05, 0.02], [0.398, -0.068, 0.022], [0.376, -0.093, 0.014], [0.345, -0.093, 0.002], [0.345, -0.086, 0.002], [0.373, -0.086, 0.01], [0.391, -0.065, 0.016], [0.391, 0.05, 0.016]], 0.02, { bevel: 0.0018, lo: true }), 'paintedSteel', { tone: 0.55, wear: 0.3 });
     kit.fasten(G.hexBolt(0.0042), 'brass', [[0, -0.02, 0.398]], [0, 0, 1]);
   }
 
@@ -275,5 +277,15 @@ export function deepline(kit) {
   }
 }
 
-/** Loose harpoon for flight and for pinned targets. */
-export function harpoon(kit) { harpoonParts((...a) => kit.add(...a)); }
+/** Length of the cut line that hangs from a harpoon once it has struck. */
+export const TAIL = 0.62;
+
+/** Loose harpoon for flight and for pinned targets. Its 'line' bone hangs straight down at rest; the holder keeps it plumb. */
+export function harpoon(kit) {
+  harpoonParts((...a) => kit.add(...a));
+  kit.bone('line', [0, 0, 0.012]);
+  kit.add(G.tube([[0, 0, 0.012], [0.004, -0.1, 0.01], [-0.006, -0.25, 0.018], [0.008, -0.42, 0.006], [-0.004, -0.54, 0.016], [0.012, -TAIL, 0.004]], 0.0085, { segs: 6, rows: 22 }), 'rubber', { bone: 'line', look: LOOK.rope, wear: 0 });
+  // A canvas telltale and a broad brass collar, so that a shot can be found again from across the yard.
+  for (const turn of [0, Math.PI / 2]) kit.add(G.plate([[-0.04, -0.05, 0.004], [0.04, -0.05, 0.004], [0.052, -0.42, 0.002], [0, -0.36, 0.002], [-0.052, -0.42, 0.002]], 0.003, { plane: 'front', bevel: 0.0008, lo: true }), 'rubber', { at: [0, 0, 0.012], rot: [0, turn, 0], bone: 'line', look: LOOK.rope, wear: 0 });
+  kit.add(G.turn([[-0.006, 0], [-0.006, 0.014], [0.002, 0.0175], [0.012, 0.0175], [0.02, 0.0085]], { segs: 18 }), 'brass', { tone: 0.9 });
+}

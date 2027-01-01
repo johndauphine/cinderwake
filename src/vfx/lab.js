@@ -3,7 +3,7 @@
  * With t the effect is fired, stepped to that age at 60 Hz and frozen. Without it, it repeats in real time.
  *
  *   muzzle  muzzleside  hullgate  deepline  potter  tracer
- *   stone  metal  ceramic  water  wood  core  decals
+ *   stone  metal  ceramic  water  wood  core  decals  marks (every gun on stone and metal)
  *   explosion  explosionwide  threeblasts  trails  debris  flare  shatter  coreburst  slag  melee  vent  ventlow  ventcold  shimmer
  *   gout  goutside  steam  fire  drip  veil  footstep  sluice  gantry  kiln
  *   waterfall  furnace  breaker   the standing arena effects
@@ -56,6 +56,7 @@ export async function lab(ctx, api) {
     water: { cam: [[0.7, 0.9, 5.1], [0, 0.3, 3.2], 42], go: () => api.impact(V(0, 0.02, 3.2), UP, 'water'), every: 1.2 },
     core: { cam: [[0.6, 1.5, 2.4], [0, 1.0, 0], 50], go: () => api.impact(V(0, 1.2, 0), OUT, 'core'), every: 1 },
     decals: { cam: [[0, 1.5, 3.0], [0, 1.1, -2], 60], go: () => { for (const s in WALL) hit(s, 9)(); api.decal(V(0, 0, 0.4), UP, 'scorch', 2.4); api.decal(V(1.9, 0, 0.6), UP, 'crater', 0.9); api.decal(V(-1.9, 0, 0.6), UP, 'gouge', 0.6); }, every: 9 },
+    marks: { cam: [[-2, 1.5, 1.7], [-2, 1.15, -2], 50], go: () => ['tidebreaker', 'hullgate', 'deepline'].forEach((w, i) => { for (const s of ['stone', 'metal']) for (let n = w === 'hullgate' ? 6 : 1; n--;) api.impact(V(WALL[s] - 0.55 + i * 0.55 + (w === 'hullgate' ? rng.range(-0.2, 0.2) : 0), 1.3 + (w === 'hullgate' ? rng.range(-0.25, 0.25) : 0), -1.85), OUT, s, w === 'hullgate' ? 0.75 : 1, w); }), every: 4 },
     explosion: { cam: [[2.4, 1.9, 9.5], [0, 1.5, 0.4], 50], go: () => api.explosion(V(0, 0.2, 0.8), { radius: 4.5 }), every: 4 },
     explosionwide: { cam: [[-7, 2.2, 14], [0, 2, 0.4], 58], go: () => api.explosion(V(0, 0.2, 0.8), { radius: 4.5 }), every: 4 },
     threeblasts: { cam: [[2.4, 1.9, 9.5], [0, 1.5, 0.4], 62], go: () => { for (const x of [-3, 0, 3]) api.explosion(V(x, 0.2, 0.8 - Math.abs(x) * 0.4), { radius: 4.5 }); }, every: 4 },

@@ -99,19 +99,24 @@ export function createDial(parent) {
 const ARC_R = 4.3;
 /**
  * The hot part of the dial, drawn as a hairline round the reticle at the same angles, so heat can be read without looking
- * away. It has no backing and is gone below the Banked band. An overheated gun adds its warning under the reticle.
+ * away. It has no backing and is gone below the Banked band. An overheated gun says under the reticle how to cool it; the word itself is on the dial.
  */
 export function createHeatArc(parent) {
-  const root = el('div', 'heat', parent), c = canvas(root, '', 10), warn = el('div', 'hot', parent, '<i class="key"></i><b>Overheated</b>'), key = warn.firstChild;
-  let px = 0, sig = '';
+  const root = el('div', 'heat', parent), c = canvas(root, '', 10), warn = el('div', 'hot', parent, '<b>Hold</b><i class="key"></i><b>to cool</b>'), key = warn.children[1];
+  let px = 0, sig = '', said = '', half = 0, telling = false;
   return {
-    scale(p) { px = p; sig = ''; },
+    /** Half the width of the words under the reticle, in em, or 0 while there are none. */
+    get words() { return telling ? half : 0; },
+    scale(p) { px = p; sig = said = ''; },
     update(st, cap, hidden) {
       const on = !hidden && st.heat > BANK.from;
       setOpacity(root, on ? 1 : 0);
       setOpacity(warn, st.locked && !hidden ? 1 : 0);
       setText(key, cap);
-      setClass(warn, 'venting', !!st.vent);
+      setText(warn.firstChild, st.vent ? 'Cooling' : 'Hold'); setClass(warn, 'venting', !!st.vent);
+      telling = st.locked && !hidden;
+      const now = `${cap}|${!!st.vent}`;
+      if (telling && now !== said) { said = now; half = warn.offsetWidth / 2 / px; }
       if (!on) return;
       const s = `${Math.round(st.heat * 160)}|${st.locked}|${!!st.vent}|${px}`;
       if (s === sig) return;
@@ -138,7 +143,7 @@ export function createPressure(parent) {
   const root = el('div', 'hp', parent);
   el('div', 'back', root);
   const face = el('div', 'faces', root), c = canvas(face, '', 9);
-  const needle = el('div', 'needle', face, '<i></i>'), n = el('b', '', el('div', 'num', root));
+  const n = el('b', '', el('div', 'num', root));
   let px = 0, sig = '', shown = 1, last = 1, awake = 0;
   return {
     root,
@@ -148,11 +153,10 @@ export function createPressure(parent) {
       awake = Math.max(0, awake - dt);
       shown += (st.hp - shown) * (1 - Math.exp(-9 * dt));
       if (Math.abs(st.hp - shown) < 0.002) shown = st.hp;
-      setTransform(needle, `rotate(${(H0 + (H1 - H0) * shown).toFixed(3)}rad)`);
       setOpacity(face, st.hp > 0.98 && awake <= 0 ? 0.72 : 1);
       setText(n, `${Math.round(st.hp * 100)}`);
-      setClass(root, 'low', st.hp < 0.34 && st.hp > 0);
-      const s = `${st.hp < 0.34}|${Math.round(shown * 60)}|${px}`;
+      setClass(root, 'low', st.hp < 0.34 && st.hp > 0); setClass(root, 'full', st.hp > 0.98 && awake <= 0);
+      const s = `${st.hp < 0.34}|${Math.round(shown * 400)}|${px}`;
       if (s === sig) return;
       sig = s;
       const g = c.g;
@@ -162,6 +166,11 @@ export function createPressure(parent) {
       arc(g, 3.95, H0, low, 0.14, EMBER);
       if (shown > 0) arc(g, 3.05, H0, H0 + (H1 - H0) * shown, st.hp < 0.34 ? 0.6 : 0.32, st.hp < 0.34 ? EMBER : '#b6d8c2');
       g.fillStyle = INK; g.beginPath(); g.arc(0, 0, 0.2, 0, TAU); g.fill();
+      // The needle is part of the drawing: the dial shrinks while aiming, and a clipped element on that moving layer froze the first fight.
+      g.rotate(H0 + (H1 - H0) * shown);
+      g.beginPath(); g.moveTo(0, -3.3);
+      for (const [x, y] of [[0.07, -2.85], [0.07, 0.45], [-0.07, 0.45], [-0.07, -2.85]]) g.lineTo(x, y);
+      g.fill();
     },
   };
 }

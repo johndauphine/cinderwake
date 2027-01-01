@@ -24,10 +24,18 @@ window.__cw = ctx;
 fetchSystem('../render/index.js').then(() => SYSTEMS.forEach(([, path]) => fetchSystem(path)));
 
 const lampsDone = SYSTEMS.findIndex(([name]) => name === 'vfx');
-const warmUp = () => { try { ctx.renderer.compile(ctx.scene, ctx.camera); } catch (e) { console.error('warm-up:', e); } };
+const warmUp = () => { try { ctx.systems.render.ask(); } catch (e) { console.error('warm-up:', e); } };
 
+const started = {};
 for (let i = 0; i < SYSTEMS.length; i++) {
-  const [name, path] = SYSTEMS[i], system = await loadSystem(ctx, name, path);
+  const [name, path] = SYSTEMS[i];
+  if (name === 'render') {
+    started.render = loadSystem(ctx, name, path);
+    // render sets the renderer up before its first wait for shaders; materials bakes its textures during those waits.
+    const [next, file] = SYSTEMS[i + 1];
+    started[next] = fetchSystem(path).then(() => loadSystem(ctx, next, file));
+  }
+  const system = await (started[name] || loadSystem(ctx, name, path));
   // Shaders depend on the number of lamps, so the world's must be in the scene before anything compiles for it.
   if (name === 'world' && system.group && !system.group.parent) ctx.scene.add(system.group);
   // The driver compiles on its own threads while the next system loads.

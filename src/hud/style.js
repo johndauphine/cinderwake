@@ -69,12 +69,12 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .hp{position:absolute;left:0;bottom:0;width:9em;height:7.6em}
 .hp .back{left:.35em;top:.35em;width:8.3em;height:8.3em}
 .hp canvas{position:absolute;left:0;top:0}
-.hp .needle{position:absolute;left:4.5em;top:4.5em;width:0;height:0}
-.hp .needle i{position:absolute;left:-.07em;top:-3.3em;width:.14em;height:3.75em;background:var(--ink);clip-path:polygon(50% 0,100% 12%,100% 100%,0 100%,0 12%)}
 .hp .num{position:absolute;left:0;right:0;top:5.35em;text-align:center}
 .hp .num b{font-size:1.6em;font-weight:600}
 .hp{transform-origin:0 112%}
 .hp.low{animation:cwbeat .9s ease-out infinite}
+/* Aiming brings her into this corner. A full suit has nothing to say, so the dial leaves; otherwise it draws in, and its number keeps its size. */
+.hp{transition:scale .16s,opacity .16s}.aim .hp{scale:.72}.aim .hp .num b{font-size:2.2em}.aim .hp .num{top:4.9em}.aim .hp.full{opacity:0}
 .hp.low .back{background:rgba(96,20,4,.8);box-shadow:0 0 0 .16em var(--ember)}
 .hp.low .num b{font-size:2em;color:#fff}
 @keyframes cwbeat{0%{transform:scale(1.2)}55%,100%{transform:scale(1.08)}}
@@ -100,7 +100,7 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .clock .t{margin-top:-1.1em;padding:1.35em 4em .6em;white-space:nowrap;background:linear-gradient(90deg,transparent,rgba(11,16,18,.8) 16%,rgba(11,16,18,.8) 84%,transparent)}
 .clock .t b{display:block;font-size:1.8em;font-weight:600;color:var(--hot);line-height:1.2}
 .clock .t span{display:block;font-size:1.4em}
-.clock .t .go{margin-top:.4em}
+.clock .t .go{margin-top:.4em}.clock .key{height:1.3em}
 .clock.free .face{display:none}.clock.free .t{margin-top:0;padding-top:.5em}
 
 .boss{position:absolute;left:50%;top:-.4em;width:44em;margin-left:-22em;padding:.5em 1em .2em;opacity:0;background:rgba(9,13,15,.8)}
@@ -133,7 +133,7 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .ret .kill .o{fill:var(--foe);stroke:#fff1de;stroke-width:1.2}.ret .kill .u{fill:rgba(6,9,10,.95);stroke:rgba(6,9,10,.95);stroke-width:6;stroke-linejoin:round}
 .heat{position:absolute;left:-5em;top:-5em;opacity:0}
 .hot{position:absolute;left:0;top:10.4em;transform:translateX(-50%);display:flex;align-items:center;padding:.2em .7em .25em;white-space:nowrap;background:#a8310a;box-shadow:0 0 0 .1em #ffc36b;color:#fff;opacity:0}
-.hot b{font-size:1.7em;font-weight:600}.hot .key{font-size:1.45em}.hot.venting .key{display:none}
+.hot b{font-size:1.7em;font-weight:600}.hot .key{font-size:1.45em;margin:0 .4em}.hot.venting .key,.hot.venting .key+b{display:none}
 .dial{position:absolute;right:0;bottom:1.5em;width:7.4em;height:7.4em}
 .dial .back{inset:.2em}
 .dial canvas{position:absolute;inset:0}
@@ -158,6 +158,11 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .banner{position:absolute;left:50%;top:27%;width:60em;margin-left:-30em;padding:1.1em 0 1.3em;text-align:center;opacity:0;background:linear-gradient(90deg,transparent,rgba(9,13,15,.66) 26%,rgba(9,13,15,.66) 74%,transparent)}
 .banner h2{margin:0;font-size:4.1em;font-weight:600;letter-spacing:.015em;line-height:1.05}
 .banner p{margin:.4em auto 0;font-size:1.55em;color:var(--ink);max-width:34em}
+.arrive{position:absolute;left:max(6vw,calc(50% - 50em));bottom:11em;padding:1.5em 7em 1.5em 2.2em;opacity:0;background:linear-gradient(90deg,rgba(9,13,15,.84) 55%,transparent);box-shadow:inset .5em 0 0 var(--ember)}
+.arrive h2{margin:0;font-size:5.6em;font-weight:600;line-height:1;letter-spacing:.005em}
+.arrive i{display:block;width:30em;height:.16em;margin:1em 0 .8em;background:linear-gradient(90deg,var(--ember),var(--hot) 45%,transparent)}
+.arrive p{margin:0;font-size:1.7em}.arrive .from{color:var(--hot)}.arrive .from:empty{display:none}.arrive span{display:block;margin-top:.9em;font-size:1.4em;color:var(--dim)}
+.arrival .cw-safearea>*:not(.boss),.arrival .centre,.arrival .prompt,.arrival .tip,.arrival .mk,.arrival .banner,.arrival .hurt,.arrival .rim{visibility:hidden}
 .banner i{display:block;width:21em;height:.1em;margin:.75em auto 0;background:linear-gradient(90deg,transparent,var(--brass) 20%,var(--brass) 80%,transparent)}
 
 .prompt{position:absolute!important;left:min(50% + 24em,100% - 36.5em);bottom:7.5em;width:26em;padding:1.9em 1.2em 1.9em!important;opacity:0;text-shadow:none}
@@ -168,8 +173,8 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .opt .stamp{font-size:.82em}
 .opt b{font-weight:600}
 .opt .cost{margin-left:auto;font-weight:600;color:var(--brass);white-space:nowrap}
-.opt.poor .cost{color:#ff9a73}
-.opt.none{color:#8b9490}.opt.none .stamp{filter:grayscale(1) brightness(.62)}
+.opt.poor .cost{color:#ff6b45}
+.opt.none{color:#8b9490}.opt.none .stamp{color:#0e0e0e;background:linear-gradient(155deg,#828282 0,#5a5a5a 42%,#343434 100%);box-shadow:inset 0 0 0 .1em rgba(22,22,22,.65),inset 0 .14em 0 rgba(149,149,149,.6)}.opt.none .stamp .g{filter:drop-shadow(0 .05em 0 rgba(147,147,147,.65))}
 .opt.none.cur{color:#c4cac4!important;background:rgba(233,229,214,.09)!important;box-shadow:inset .34em 0 0 #7d8783,inset 0 0 0 .09em rgba(233,229,214,.3)}
 .prompt .info{margin:.45em 0 0;font-size:1.4em;line-height:1.2;min-height:2.4em}
 .prompt .info span{display:block}.prompt .info.poor>span:first-child{color:#ffb090}
@@ -204,9 +209,11 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .mk .sh .u path{stroke:var(--dark);stroke-width:6;fill:var(--dark)}
 .mk.foe .sh path{stroke:var(--foe)}.mk.foe .sh .u path{stroke:var(--dark)}
 .mk .sh .solid{fill:var(--ally);stroke:none}.mk.foe .sh .solid{fill:var(--foe)}
+.mk.saint svg.sh{width:4.6em;height:4.6em}.mk.saint .sh path{stroke:var(--hot);fill:#8d2206}.mk.saint .sh .u path{stroke:var(--dark)}.mk.saint .sh .solid{fill:#fff1de}
+.mk.saint .lb{font-weight:600;color:var(--hot);background:rgba(9,13,15,.9)}
 .mk .ar{position:absolute;left:0;top:0;opacity:0}
 .mk .ar svg{position:absolute;width:4.6em;height:4.6em;left:-2.3em;top:-2.3em;overflow:visible}
-.mk .ar path{fill:var(--ally);stroke:var(--dark);stroke-width:3;paint-order:stroke;stroke-linejoin:round}.mk.foe .ar path{fill:var(--foe)}
+.mk .ar path{fill:var(--ally);stroke:var(--dark);stroke-width:3;paint-order:stroke;stroke-linejoin:round}.mk.foe .ar path{fill:var(--foe)}.mk.saint .ar svg{width:8.4em;height:8.4em;left:-4.2em;top:-4.2em}.mk.saint .ar path{fill:var(--hot)}
 .mk .lb{margin-top:.2em;padding:.05em .4em .1em;font-size:1.375em;white-space:nowrap;background:rgba(9,13,15,.74)}
 .mk .lb:empty{display:none}
 
@@ -232,7 +239,14 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .panel{position:absolute!important;left:50%;top:47.5%;transform:translate(-50%,-50%);width:72em;max-width:94vw;max-height:86vh;display:flex;flex-direction:column}
 .scr h1{margin:0 0 .4em;font-size:2.7em;font-weight:600;letter-spacing:.005em;line-height:1.1}
 .panel.slim{width:32em}
-.scroll{overflow-y:auto;flex:1 1 auto;min-height:0;padding-right:1em;scrollbar-width:auto;scrollbar-color:var(--brass) rgba(0,0,0,.45)}
+/* The browser's own bar is hidden; "rail" is drawn beside the text whenever there is more of it, and the last line fades. */
+.scrolls{position:relative;flex:0 1 auto;min-height:0;display:flex}
+.scroll{overflow-y:auto;flex:1 1 auto;min-width:0;min-height:0;scrollbar-width:none}.scroll::-webkit-scrollbar{display:none}
+.more>.scroll{padding-right:2.4em}
+.rail{position:absolute;right:0;top:0;bottom:0;width:1em;background:rgba(4,8,10,.6);box-shadow:inset 0 0 0 .07em rgba(233,229,214,.28);opacity:0;pointer-events:none}
+.more>.rail{opacity:1;pointer-events:auto;cursor:pointer}
+.rail i{position:absolute;left:.14em;right:.14em;top:0;background:linear-gradient(90deg,#f0cf8e,#a87c38)}
+.fadeout{position:absolute;left:0;right:1.4em;bottom:0;height:3.4em;background:linear-gradient(transparent,#1e282b);opacity:0;pointer-events:none;transition:opacity .12s}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 2.6em;align-items:start}
 .settings .panel,.controls .panel{width:98em}
 .hint{margin:-.2em 0 .7em;font-size:1.45em;color:var(--dim)}
@@ -265,7 +279,7 @@ clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em
 .lic{white-space:pre-wrap;color:var(--dim);font-size:1.375em;line-height:1.45;padding:.6em .4em;margin:0;font-family:inherit;max-width:46em}
 
 .perk .panel{width:84em}
-.perk .lead{font-size:1.5em;margin:0 0 1em}
+.perk .lead{display:flex;justify-content:space-between;font-size:1.5em;margin:0 0 1em}.perk .lead b{font-weight:600;color:var(--brass);font-size:1.15em}
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:1.2em}
 .card{min-height:23em;padding:1.6em 1.5em 1.4em!important;background:rgba(8,12,14,.5)!important;display:flex!important;flex-direction:column;box-shadow:inset 0 0 0 .09em rgba(233,229,214,.2)}
 .card .stamp{font-size:2.35em;margin-bottom:.55em}

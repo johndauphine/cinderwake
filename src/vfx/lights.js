@@ -11,7 +11,7 @@ export class LightPool {
       light.castShadow = false;
       light.position.set(0, -50, 0);
       group.add(light);
-      return { light, peak: 0, age: 0, hold: 0, decay: 1, flicker: 0, frames: 0, owner: null };
+      return { light, peak: 0, age: 0, hold: 0, decay: 1, flicker: 0, frames: 0, haze: 1, owner: null };
     });
   }
 
@@ -29,16 +29,16 @@ export class LightPool {
 
   /**
    * One-shot light. `frames` > 0 holds it for exactly that many rendered frames; otherwise it holds for `hold`
-   * seconds and then falls off exponentially with time constant `decay`.
+   * seconds and then falls off exponentially with time constant `decay`. `haze` is its share of glow in the air.
    */
-  flash(x, y, z, color, peak, range, hold, decay, frames = 0, flicker = 0) {
+  flash(x, y, z, color, peak, range, hold, decay, frames = 0, flicker = 0, haze = 1) {
     const s = this.take(peak);
     if (!s) return;
     s.light.position.set(x, y, z);
     s.light.color.setHex(color);
     s.light.distance = range;
     s.light.intensity = s.peak = peak;
-    s.age = 0; s.hold = hold; s.decay = decay; s.frames = frames; s.flicker = flicker;
+    s.age = 0; s.hold = hold; s.decay = decay; s.frames = frames; s.flicker = flicker; s.haze = haze;
   }
 
   /** Lights held by a running emitter. Returns false when the pool is busy with brighter things. */
@@ -51,7 +51,7 @@ export class LightPool {
     }
     s.light.position.set(x, y, z);
     s.light.distance = range;
-    s.peak = level; s.age = 0; s.hold = 0.05; s.decay = 0.08; s.frames = 0; s.flicker = 0;
+    s.peak = level; s.age = 0; s.hold = 0.05; s.decay = 0.08; s.frames = 0; s.flicker = 0; s.haze = 1;
     s.light.intensity += (level - s.light.intensity) * 0.5;
     return true;
   }

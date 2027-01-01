@@ -258,6 +258,11 @@ void main() {
   blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
 });
 
+/**
+ * Temporal anti-aliasing. The history's alpha holds how many frames a pixel has gathered (0..7, whole part) and its
+ * depth (log scale, fraction). Ground that a moving figure has just uncovered starts again from a soft average and
+ * then counts every frame alike, so it settles in a few frames instead of trailing ghosts and raw steps.
+ */
 export const taa = () => pass(/* glsl */`
 #include <cw_scene>
 uniform sampler2D tNow, tHist, tPre;
@@ -279,10 +284,11 @@ vec3 fetchHist(vec2 uv) {
     + vec4(textureLod(tHist, vec2(t12.x, t3.y), 0.0).rgb, 1.0) * w12.x * w3.y;
   return s.rgb / max(s.a, 1e-3);
 }
+float note(float age, float d) { return age + clamp(log2(1.0 + d) / 14.0, 0.0, 0.96); }
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy), mx = ivec2(cwRes.xy) - 1, near = px;
   float nd = 1e9;
-  vec3 m1 = vec3(0.0), m2 = vec3(0.0), sum = vec3(0.0); float ws = 0.0;
+  vec3 m1 = vec3(0.0), m2 = vec3(0.0), sum = vec3(0.0), wide = vec3(0.0); float ws = 0.0, ww = 0.0;
   vec3 lo = vec3(9.0), hi = vec3(-9.0);
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     ivec2 q = clamp(px + ivec2(x, y), ivec2(0), mx);
@@ -292,6 +298,7 @@ void main() {
     m1 += c; m2 += c * c; lo = min(lo, c); hi = max(hi, c);
     vec2 o = vec2(x, y) + uJit; float w = exp(-2.1 * dot(o, o));
     sum += c * w; ws += w;
+    w = exp(-0.7 * dot(o, o)); wide += c * w; ww += w;
   }
   vec3 cur = sum / ws;
   vec2 vel;
@@ -302,10 +309,10 @@ void main() {
   } else vel = texelFetch(tPre, near, 0).ba;
   vec2 huv = vUv - vel;
   if (uReset > 0.5 || huv.x < 0.0 || huv.y < 0.0 || huv.x > 1.0 || huv.y > 1.0) {
-    gl_FragColor = vec4(dec(cur), 1.0); return;
+    gl_FragColor = vec4(dec(cur), note(0.0, nd)); return;
   }
   vec3 hraw = fetchHist(huv);
-  if (any(isnan(hraw)) || any(isinf(hraw))) { gl_FragColor = vec4(dec(cur), 1.0); return; }
+  if (any(isnan(hraw)) || any(isinf(hraw))) { gl_FragColor = vec4(dec(cur), note(0.0, nd)); return; }
   vec3 h = enc(hraw), mean = m1 / 9.0, dev = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
   float speed = length(vel * cwRes.xy);
   float g = mix(1.35, 0.9, clamp(speed * 0.1, 0.0, 1.0));
@@ -315,7 +322,11 @@ void main() {
   if (over > 1.0) h = mid + off / over;
   float k = mix(0.055, 0.14, clamp(speed * 0.06, 0.0, 1.0));
   k = clamp(k + 0.16 * clamp(over * 0.5 - 1.0, 0.0, 1.0), 0.0, 0.3);
-  gl_FragColor = vec4(clamp(dec(mix(h, cur, k)), vec3(0.0), vec3(200.0)), 1.0);
+  float last = texelFetch(tHist, clamp(ivec2(huv * cwRes.xy), ivec2(0), mx), 0).a, age = min(floor(last), 7.0);
+  float was = exp2(fract(last) * 14.0) - 1.0;
+  if (over > 1.0 && was < nd * 0.85 - 0.3) { age = 0.0; cur = wide / ww; }
+  if (age < 7.0) k = max(k, 1.0 / (age + 1.0));
+  gl_FragColor = vec4(clamp(dec(mix(h, cur, k)), vec3(0.0), vec3(200.0)), note(min(age + 1.0, 7.0), nd));
 }`, { tNow: null, tHist: null, tPre: null, uJit: new THREE.Vector2(), uReset: 1, uInvVP: new THREE.Matrix4() });
 
 /** 13-tap downsample. The first step weights by brightness so single hot pixels cannot flicker in the bloom. */
@@ -410,8 +421,8 @@ void main() {
 export const copy = () => pass('uniform sampler2D tSrc; varying vec2 vUv; void main() { gl_FragColor = textureLod(tSrc, vUv, 0.0); }', { tSrc: null });
 
 /**
- * Motion blur along the prepass velocity, plus a radial push for explosions. The player's own body gets a third of it:
- * she is always close and in focus, and full blur turns a swinging boot into a smear. uHero is her feet, in world space.
+ * Motion blur along the prepass velocity, plus a radial push for explosions. The player's own body and gun get none:
+ * she is always close and in focus, and any blur turns a swinging boot into a smear. uHero is her feet, in world space.
  */
 export const motion = () => pass(/* glsl */`
 #include <cw_scene>
@@ -429,12 +440,16 @@ void main() {
   if (uHero.w > 0.5 && d < 12.0) {
     vec3 ray = (cwInvProj * vec4(c * 2.0, 1.0, 1.0)).xyz;
     vec3 h = (cwInvView * vec4(ray * (d / -ray.z), 1.0)).xyz - uHero.xyz;
-    v *= 1.0 - 0.67 * smoothstep(1.5, 1.1, length(h.xz)) * smoothstep(0.01, 0.06, h.y) * smoothstep(2.6, 2.2, h.y);
+    v *= 1.0 - smoothstep(1.5, 1.1, length(h.xz)) * smoothstep(0.01, 0.06, h.y) * smoothstep(2.6, 2.2, h.y);
   }
   v += c * dot(c, c) * uRadial;
   float len = length(v * cwRes.xy), cap = cwRes.y * 0.028;
   vec3 col = textureLod(tSrc, vUv, 0.0).rgb;
   if (len < 0.75) { gl_FragColor = vec4(col, 1.0); return; }
+  // A pixel beside something nearer already holds a share of it. Averaging that away would leave a stair-stepped outline.
+  vec2 p = gl_FragCoord.xy;
+  float by = min(min(cwSceneDepth(p + vec2(1, 0)), cwSceneDepth(p - vec2(1, 0))), min(cwSceneDepth(p + vec2(0, 1)), cwSceneDepth(p - vec2(0, 1))));
+  if (by < d - 0.25 - d * 0.1) { gl_FragColor = vec4(col, 1.0); return; }
   if (len > cap) v *= cap / len;
   float j = cwBlue(gl_FragCoord.xy, 7.0) - 0.5, w = 1.0;
   for (int i = 0; i < 9; i++) {

@@ -148,16 +148,19 @@ export function createFx(ctx, group, kit, f, props, out) {
     uniform float t; varying vec2 vUv; varying vec3 vP; ${NOISE}
     void main() {
       float heat, soot = wf(vP.xz * 0.9 + vP.y * 0.7), lick = wf(vec2((vP.x + vP.z) * 1.4, vP.y * 1.1 - t * 1.7));
+      float px = max(0.004, 1.5 * (fwidth(vUv.x) + fwidth(vUv.y)));   // a joint softens with distance and never flickers
       if (vUv.x > 40.0) {
         float n = wf(vUv * 3.4), seam = 1.0 - smoothstep(0.0, 0.13, abs(n - 0.48));
         heat = 0.34 + seam * 0.75 + 0.22 * wf(vUv * 1.3 + vec2(t * 0.25, -t * 0.4));
       } else {
-        float row = floor(vUv.y / 0.17); vec2 f = vec2(fract(vUv.x / 0.36 + 0.5 * mod(row, 2.0)), fract(vUv.y / 0.17));
-        vec2 id = vec2(floor(vUv.x / 0.36 + 0.5 * mod(row, 2.0)), row);
-        float joint = 1.0 - smoothstep(0.02, 0.06, min(f.x, 1.0 - f.x)) * smoothstep(0.05, 0.14, min(f.y, 1.0 - f.y));
-        heat = (0.72 + 0.62 * exp(-vP.y * 0.75)) * (0.7 + 0.5 * lick) * (0.68 + 0.42 * wh(id)) - soot * 0.34;
-        // Kept well under the flames in front of it, and blackest up in the vault.
-        heat *= (1.0 - joint * 0.45) * mix(0.66, 0.42, smoothstep(0.6, 2.6, vP.y));
+        // Fire brick, 23 by 7.5 cm: mortar set back, arrises chipped, hottest at the bed and black with soot up in the vault.
+        float v = vUv.y / 0.082, row = floor(v), along = vUv.x / 0.24 + 0.5 * mod(row, 2.0) + 0.12 * (wh(vec2(row, 3.0)) - 0.5);
+        vec2 id = vec2(floor(along), row), f = vec2(fract(along), fract(v)), m = min(f, 1.0 - f) * vec2(0.24, 0.082); // metres from a joint
+        float chip = 0.014 * smoothstep(0.52, 0.8, wf(vUv * 21.0)), d = min(m.x, m.y) - chip;
+        float face = smoothstep(0.003, 0.003 + px, d), lip = face * (1.0 - smoothstep(0.006, 0.02, d));
+        float pit = wf(vUv * 48.0), rise = exp(-vP.y * 0.85), sooty = smoothstep(0.35, 0.75, soot + 0.16 * (vP.y - 1.0));
+        heat = (0.3 + 0.85 * rise) * (0.78 + 0.34 * lick) * (0.92 + 0.16 * wh(id)) * (0.86 + 0.28 * pit);
+        heat *= mix(0.5, 1.0, face) * (1.0 + 0.18 * lip) * (1.0 - 0.6 * sooty);
       }
       heat = max(heat, 0.05);
       vec3 c = vec3(1.0, 0.2, 0.028) * pow(heat, 2.3) * 1.35 + vec3(0.9, 0.62, 0.22) * pow(max(heat - 0.6, 0.0), 2.0) * 2.4;

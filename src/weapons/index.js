@@ -8,6 +8,10 @@
  * fire()     call every frame the trigger is held. It handles rate, lockout and dry clicks; returns true when a round left.
  * vent()     call every frame the vent is held. The louvres stay open and heat falls until a frame goes by without it.
  * equip(id), swap(), throwHold(), throwRelease(), throwCancel(), addFlasks(n), reset(), attach(parent)
+ * carry({ id: node })  hangs the guns not in use on those nodes, where they stay in sight. During a swap the holder then calls
+ *            hang(id) as the old gun meets its node and take(id) as the hand closes on the new one; `held` is the gun in the hand.
+ *            Two nodes serve three guns: the one put away always gets the place of the one drawn.
+ *            Each gun's object.userData.fade.value, 1 to 0, thins it out; take() sets it back to 1.
  * enemyShot({ from, dir, damage, owner, speed, range, spread, weapon, quiet })   blast(point, { radius, damage, ... })
  *
  * HUD state: `hud` { id, heat, banked, locked, spread, vent: { from } | null, flasks }, one reused object. Also on the system itself:
@@ -22,11 +26,12 @@
  * whether the character is free to shoot. Set `manual = true` to take over the rest too, or `enabled = false` to block.
  *
  * Player hooks used if present: recoil(pitch, yaw, kick), aiming, throwPoint, maxHp.
- * Events out: shot, hit, overheat, weapon:swap, throw, explosion, pin, and vent:start, vent:end, vent:cold, which carry
+ * Events out: shot, hit, overheat, weapon:swap { id, from, object, old, held, time }, throw, explosion, pin, and vent:start, vent:end, vent:cold, which carry
  *            { weapon, pos, dir, heat, from }. shot, hit and kill carry `banked`.
  */
 import * as THREE from 'three';
 import { createArsenal } from './arsenal.js';
+import { ready } from './baked.js';
 import { createBallistics, WORLD } from './ballistics.js';
 import { createFlasks } from './flasks.js';
 import { createHeat } from './heat.js';
@@ -37,6 +42,7 @@ const SWAP_TIME = 0.42;
 const SPENT = 40;
 
 export async function create(ctx) {
+  await ready();
   const S = ctx.systems, { events } = ctx, rng = ctx.rng.fork(17);
   const arsenal = createArsenal(ctx), ballistics = createBallistics(ctx, arsenal), flasks = createFlasks(ctx, arsenal, ballistics);
   const v = new THREE.Vector3(), d = new THREE.Vector3(), e = new THREE.Vector3(), q = new THREE.Quaternion();
@@ -45,6 +51,8 @@ export async function create(ctx) {
   const guns = new Map(ORDER.map((id) => {
     const spec = SPECS[id], object = arsenal.build(id), heat = createHeat(spec);
     object.visible = false;
+    // Baked now, because it takes too long to do at the first swap.
+    arsenal.slim(id);
     ctx.scene.add(object);
     const node = (n) => object.getObjectByName(n);
     return [id, {
@@ -56,7 +64,9 @@ export async function create(ctx) {
     }];
   }));
 
-  let cur = guns.get(ORDER[0]), last = ORDER[1], swapT = 0, trigger = 0, firedFrame = -9, ventFrame = -9, ventGun = null, swapFrame = -9, dryT = 0;
+  // `cur` is the gun chosen; `held` is the one really in the hand, which during a swap may be another or none.
+  let cur = guns.get(ORDER[0]), held = cur, socket = null, stows = null;
+  let last = ORDER[1], swapT = 0, trigger = 0, firedFrame = -9, ventFrame = -9, ventGun = null, swapFrame = -9, dryT = 0;
   const queue = [];      // second bore of the Hullgate
   const hudVent = { from: 0 }, hud = { id: cur.id, heat: 0, banked: 0, locked: false, spread: 0, vent: null, flasks: flasks.count };
 
@@ -195,6 +205,32 @@ export async function create(ctx) {
 
   /* ---------------------------------------------------------------- carrying */
 
+  function place(g, node) {
+    node.add(g.object);
+    g.object.position.set(0, 0, 0); g.object.quaternion.identity(); g.object.scale.setScalar(1);
+    g.object.visible = g.shown = true;
+    // On her back nobody can make out a bolt, and three full guns would cost more than the frame can spare.
+    arsenal.setLight(g.object, node !== socket);
+  }
+  /** Hangs g where the gun with the id `drawn` hangs, or hung until now. */
+  function putAway(g, drawn) {
+    stows[g.id] = stows[drawn] || stows[g.id];
+    place(g, stows[g.id]);
+  }
+  function hang(id) {
+    const g = guns.get(id);
+    if (!stows || !g) return;
+    putAway(g, cur.id);
+    if (held === g) held = null;
+  }
+  function take(id) {
+    if (!stows || !socket || !guns.has(id)) return;
+    if (held && held.id !== id) putAway(held, id);
+    held = guns.get(id);
+    place(held, socket);
+    held.object.userData.fade.value = 1;
+  }
+
   function equip(id) {
     if (!guns.has(id) || id === cur.id || ctx.time.frame === swapFrame) return false;
     swapFrame = ctx.time.frame;
@@ -202,18 +238,20 @@ export async function create(ctx) {
     queue.length = 0;
     flasks.cancel();
     const from = cur;
-    // All of them: a swap cut short by another would leave its first gun showing in the hand.
-    guns.forEach((g) => { g.object.visible = false; });
     last = from.id;
     cur = guns.get(id);
     cur.motion.reset();
     cur.wait = 0;
-    if (from.object.parent) { from.object.parent.add(cur.object); cur.object.position.copy(from.object.position); cur.object.quaternion.copy(from.object.quaternion); cur.object.scale.copy(from.object.scale); }
-    cur.object.visible = from.shown;
-    cur.shown = from.shown;
+    if (!stows) {
+      // All of them: a swap cut short by another would leave its first gun showing in the hand.
+      guns.forEach((g) => { g.object.visible = false; });
+      if (from.object.parent) { from.object.parent.add(cur.object); cur.object.position.copy(from.object.position); cur.object.quaternion.copy(from.object.quaternion); cur.object.scale.copy(from.object.scale); }
+      cur.object.visible = cur.shown = from.shown;
+      held = cur;
+    }
     swapT = SWAP_TIME;
     S.audio?.play?.('weapon_swap', { pos: S.player?.pos });
-    events.emit('weapon:swap', { id, from: from.id, object: cur.object, time: SWAP_TIME });
+    events.emit('weapon:swap', { id, from: from.id, object: cur.object, old: stows ? held?.object || null : from.object, held: stows ? held?.id || null : from.id, time: SWAP_TIME });
     return true;
   }
 
@@ -234,7 +272,7 @@ export async function create(ctx) {
     g.wait = Math.max(g === cur && trigger > 0 ? -dt : 0, g.wait - dt);
     g.bloom = Math.max(0, g.bloom - s.settle * dt * (g.calm < 0.09 ? 0.25 : 1));
     if ((g.calm += dt) > 0.3) g.step = 0;
-    if (g !== cur) return;
+    if (g !== cur && !stows) return;
     const u = g.object.userData.heat;
     // Metal lags the number a little, so glow swells and fades instead of stepping.
     u.x += (h.heat - u.x) * Math.min(1, dt * (h.heat > u.x ? 9 : 5));
@@ -242,8 +280,11 @@ export async function create(ctx) {
     // Thick metal is slower still, both ways, which is what leaves the last patches glowing.
     const deep = g.object.userData.soak;
     deep.value += (h.heat - deep.value) * Math.min(1, dt * (h.heat > deep.value ? 3.5 : 1.3));
+    // A locked gun flares and beats slowly until it is cold, so the lock can be read from the metal alone.
+    const { lock } = g.object.userData;
+    lock.value += ((h.locked ? 0.8 + 0.2 * Math.cos(ctx.time.t * 8) : 0) - lock.value) * Math.min(1, dt * 14);
     g.motion.settle(dt, g.spec.kick.settle);
-    g.motion.update(g.object, dt, h.heat, h.venting, trigger, g.interval);
+    g.motion.update(g.object, dt, h.heat, h.venting, g === cur ? trigger : 0, g.interval);
     if (!h.venting) return;
     if (g.steam) { worldPos(g.ventNode, g.steam.pos); blastDir(g, g.steam.dir); g.steam.level = h.heat; }
     scald(g);
@@ -269,7 +310,10 @@ export async function create(ctx) {
     fire, vent, equip,
     swap: () => equip(last),
     /** Puts the gun in hand under a node, such as the rig's right-hand socket, and shows it. */
-    attach(node) { node.add(cur.object); cur.object.visible = cur.shown = true; return cur.object; },
+    attach(node) { socket = node; node.add(cur.object); cur.object.visible = cur.shown = true; held = cur; return cur.object; },
+    carry(nodes) { stows = { ...nodes }; guns.forEach((g) => { if (g !== held) place(g, stows[g.id]); }); },
+    hang, take,
+    get held() { return held; },
     throwHold() { return api.enabled && !cur.state.venting && flasks.hold(); },
     throwRelease: () => flasks.release(),
     throwCancel: () => flasks.cancel(),
@@ -278,19 +322,21 @@ export async function create(ctx) {
     blast: ballistics.blast,
     hitStop: ballistics.hitStop,
     reset() {
-      guns.forEach((g) => { shutVent(g); g.state.reset(); g.motion.reset(); g.wait = g.bloom = 0; g.object.userData.heat.x = g.object.userData.heat.y = g.object.userData.soak.value = 0; });
+      guns.forEach((g) => { shutVent(g); g.state.reset(); g.motion.reset(); g.wait = g.bloom = 0; g.object.userData.heat.x = g.object.userData.heat.y = g.object.userData.soak.value = g.object.userData.lock.value = 0; });
       queue.length = 0; swapT = 0;
       flasks.reset();
       ballistics.clear();
       // A reset is not a swap: it must work in the same frame as one, and leave the next swap free.
       swapFrame = -9;
-      equip(ORDER[0]);
+      if (stows) { cur = guns.get(ORDER[0]); last = ORDER[1]; take(cur.id); } else equip(ORDER[0]);
       swapT = 0; swapFrame = -9;
     },
 
     update(dt) {
       trigger = Math.max(0, trigger - (ctx.time.frame - firedFrame > 1 ? dt * 14 : 0));
       swapT = Math.max(0, swapT - dt);
+      // Nothing may be fired from a gun that is still on her back, whatever became of the animation.
+      if (swapT <= 0 && held !== cur) take(cur.id);
       dryT = Math.max(0, dryT - dt);
       readInput();
       // Whoever was holding it open has let go, or may no longer hold it.
@@ -306,7 +352,7 @@ export async function create(ctx) {
     fixedUpdate(dt) { flasks.fixedUpdate(dt); },
     lateUpdate() {
       // Keep the reticle's wall warning live even when not shooting.
-      if (S.player?.pos && cur.object.visible) ballistics.solve(worldPos(cur.muzzle, v), cur.spec.range);
+      if (S.player?.pos && cur.object.visible && held === cur) ballistics.solve(worldPos(cur.muzzle, v), cur.spec.range);
     },
     dispose() {
       ballistics.clear(); flasks.dispose();

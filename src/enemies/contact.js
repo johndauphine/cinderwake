@@ -1,6 +1,5 @@
 /** A soft dark patch under every foot that is near the ground, so that figures stand on the floor in shade as well as in sun. */
 import * as THREE from 'three';
-import { FOOT } from './motion/common.js';
 
 const MAX = 160;
 /** Half width and half length of the patch, and how far forward of the foot joint it lies. */
@@ -28,8 +27,8 @@ export function createContact(ground) {
         const sin = Math.sin(e.yaw), cos = Math.cos(e.yaw);
         q.setFromAxisAngle(up, e.yaw);
         for (let i = 0; i < e.spec.homes.length && n < MAX; i++) {
-          const k = i * FOOT, x = e.feet[k] + sin * sole[2], z = e.feet[k + 2] + cos * sole[2], y = ground(x, z), off = Math.abs(e.feet[k + 1] - y), dark = 0.72 * (1 - off / 0.35);
-          if (dark <= 0) continue;
+          const k = i * 3, x = e.tread[k] + sin * sole[2], z = e.tread[k + 2] + cos * sole[2], y = ground(x, z), off = Math.abs(e.tread[k + 1] - y), dark = 0.72 * Math.max(0, 1 - off / 0.3) ** 1.6;
+          if (dark < 0.01) continue;
           const wide = 1 + off * 1.5;
           mesh.setMatrixAt(n++, m.compose(p.set(x, y + 0.012, z), q, s.set(sole[0] * wide, dark, sole[1] * wide)));
         }

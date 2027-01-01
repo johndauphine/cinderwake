@@ -207,7 +207,7 @@ const FRAG_HEAD = /* glsl */`
 precision highp sampler2DArray; precision highp sampler3D;
 varying vec4 vWpFx; varying vec4 vWpMark; varying vec3 vWpPos; varying vec3 vWpNrm; varying vec2 vWpUv;
 uniform sampler2DArray wpSheet; uniform sampler3D wpDensity;
-uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpA, wpB, wpHeat, wpHue; uniform vec3 wpC; uniform float wpSoak, wpRain, wpDrink;
+uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpA, wpB, wpHeat, wpHue; uniform vec3 wpC; uniform float wpSoak, wpLock, wpRain, wpDrink, uFade;
 float wpAo = 1.0; vec3 wpGlow = vec3(0.0);
 
 /* Furnace range only: dull red, then #ff5a14, then #ffc36b. */
@@ -237,6 +237,11 @@ float wpMarkAt(vec2 m, float cell) {
   vec2 base = vec2(mod(c, 4.0), floor(c / 4.0));
   return texture(wpSheet, vec3((base + vec2(m.x, 1.0 - m.y)) * 0.25, 2.0)).r;
 }
+`;
+
+/* The same screen dither as her suit, so that the two thin out as one. */
+const FRAG_FADE = /* glsl */`
+if (uFade < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > uFade) discard;
 `;
 
 const FRAG_BODY = /* glsl */`
@@ -382,10 +387,13 @@ const FRAG_BODY = /* glsl */`
   /* Banked heat gathers at the heart of the coils or the bore: hotter and brighter there, and nowhere else. */
   float heart = wpHeat.y * smoothstep(0.45, 0.95, core);
   t += heart * 0.25;
+  /* Locked: all of the hot metal flares at once, so the change shows even in the corner of the eye. */
+  float flare = wpLock * level * smoothstep(0.3, 0.7, core);
+  t += flare * 0.3;
   /* Eased off at the top, or the hottest metal would lose its shape in one flat patch. */
   t = clamp(t, 0.0, 1.3) * smoothstep(0.02, 0.2, core);
   t /= 1.0 + 0.36 * t * t;
-  wpGlow = wpBlackBody(t) * wpHeat.z * (1.0 + 0.9 * heart) * (0.45 + 0.6 * ndv) + vec3(1.0, 0.36, 0.07) * vWpFx.w;
+  wpGlow = wpBlackBody(t) * wpHeat.z * (1.0 + 0.9 * heart + 0.7 * flare) * (0.45 + 0.6 * ndv) + vec3(1.0, 0.36, 0.07) * vWpFx.w;
   /* Light thrown by hot metal onto its neighbours. */
   float near = texture(wpDensity, q).g, fire = wpHeat.x;
   wpGlow += (col * 1.6 + 0.012) * vec3(1.0, 0.27, 0.05) * near * fire * fire * 2.4;
@@ -423,7 +431,7 @@ export function createFinisher(ctx) {
 
   /**
    * heat is the instance's shared uniform: x heat 0..1, y banked heat 0..1, z gain, w slag drift. heat.soak is a second one, the heat
-   * still held by the thick parts. paint is the CSS colour of painted parts.
+   * still held by the thick parts, and heat.lock a third, 0..1 while the gun is overheated and will not fire. heat.fade thins the gun out below 1. paint is the CSS colour of painted parts.
    */
   function material(name, density, heat, paint) {
     const lib = ctx.systems.materials, f = FINISH[name];
@@ -438,14 +446,17 @@ export function createFinisher(ctx) {
       wpInk: { value: new THREE.Vector3(...f.ink) }, wpBare: { value: new THREE.Vector4(...f.bare, f.bareRough) },
       wpA: { value: new THREE.Vector4(f.grain, f.brush, f.wear, name === 'rubber' ? 0.35 : 0.8) },
       wpB: { value: new THREE.Vector4(f.layers, f.stencil, name === 'rubber' || name === 'charredWood' ? 0 : 1, f.lift || 1) }, wpHeat: heat,
-      wpSoak: heat.soak, wpRain: { value: 1 }, wpDrink: { value: name === 'charredWood' ? 1 : 0 },
+      wpSoak: heat.soak, wpLock: heat.lock, uFade: heat.fade, wpRain: { value: 1 }, wpDrink: { value: name === 'charredWood' ? 1 : 0 },
       wpHue: { value: new THREE.Vector4(...(f.hue || [0.2, 0.2, 0.2]), f.hold) }, wpC: { value: new THREE.Vector3(f.rough, f.mottle, f.flat) },
     };
+    // The depth prepass looks here, to treat a gun that is thinning out as one with holes.
+    m.userData.uniforms = uniforms;
     m.onBeforeCompile = (shader, renderer) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${VERT_HEAD}`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${name === 'charredWood' ? '#define WP_WOOD\n' : ''}${FRAG_HEAD}`)
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${FRAG_FADE}`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${FRAG_BODY}`)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += wpGlow;')
         .replace('#include <aomap_fragment>', `#include <aomap_fragment>\n${AO_BODY}`);

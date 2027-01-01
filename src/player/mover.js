@@ -357,7 +357,8 @@ export function createMover(ctx, anim) {
     } else if (m.state === 'roll') {
       const k = m.t / TUNE.roll.time, s = TUNE.roll.speed * (k < 0.6 ? 1 : 1 - 0.55 * (k - 0.6) / 0.4) * m.slow;
       vel.x = dir.x * s; vel.z = dir.z * s;
-      turn(Math.atan2(dir.x, dir.z), 22, dt);
+      // Out of a roll away from what she is looking at, she comes up already turning back to it.
+      if (k > 0.58 && Math.cos(i.yaw - Math.atan2(dir.x, dir.z)) < -0.3) turn(i.yaw, 10, dt); else turn(Math.atan2(dir.x, dir.z), 22, dt);
       // Up on her feet again, she may bring the gun to bear before the tumble has quite run out.
       if (k >= 1 || (k > 0.86 && (i.aim || i.fire))) { m.state = 'free'; anim.stop(0.2); }
     } else if (m.state === 'vault') {
@@ -374,7 +375,13 @@ export function createMover(ctx, anim) {
       turn(Math.atan2(dir.x, dir.z), 20, dt);
       if (!struck && m.t >= TUNE.melee.hit) land();
       if (k >= 0.92) { m.state = 'free'; anim.stop(0.2); }
-    } else if (m.state === 'down') toward(0, 0, 20, dt);
+    } else if (m.state === 'down') {
+      toward(0, 0, 20, dt);
+      m.aiming = i.aim;
+      // On her knees she only comes round when the aim has gone past what her back can turn.
+      const gap = wrap(i.yaw - m.facing);
+      if (Math.abs(gap) > 1) turn(i.yaw - Math.sign(gap) * 0.9, 5, dt);
+    }
     if (m.state !== 'free') { stature(); m.braced = false; }
 
     if (dt > 0) travel(dt);

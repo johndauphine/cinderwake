@@ -22,6 +22,11 @@ const jag1 = (x, seed) => {
   const i = Math.floor(x), f = x - i;
   return mix(hash(i + seed * 91.7), hash(i + 1 + seed * 91.7), f) * 2 - 1;
 };
+/** The same line with its corners melted away. */
+const melt1 = (x, seed) => {
+  const i = Math.floor(x), f = x - i;
+  return mix(hash(i + seed * 91.7), hash(i + 1 + seed * 91.7), f * f * (3 - 2 * f)) * 2 - 1;
+};
 export const fracture = (x, seed) => jag1(x, seed) * 0.62 + jag1(x * 2.7 + 5, seed + 1) * 0.27 + jag1(x * 7.1, seed + 2) * 0.11;
 
 /** Smooth curve through points of any dimension; returns f(t) for t in 0..1. */
@@ -320,6 +325,7 @@ export class Sculpt {
    *   chip   metres that small breaks bite into every edge
    *   snap   { l, r, b, t }: metres that a large break reaches into that side
    *   pitch  size of a grid cell in metres before detail is applied
+   *   melted the breaks were licked smooth by fire: long swells in place of struck runs, glazed all round
    */
   slab(rows, o = {}) {
     const { crown = 0.06, chip = 0.006, snap = {}, pitch = 0.018, seed = this.seed * 1.37, wear = 1 } = o;
@@ -346,25 +352,28 @@ export class Sculpt {
     const w = length((k, out) => place(k, 0.5, out)), h = length((k, out) => place(0.5, k, out));
     // A whole edge runs smooth, with a nick here and there. A broken one is struck in straight runs between random points.
     const nick = (side, len) => (k) => Math.max(0, fracture(k * (len / 0.045), seed + side * 3.1) - 0.3) * 1.5;
-    const gash = (side, len) => (k) => (snap['lrbt'[side]] ? Math.max(0, fracture(k * (len / 0.16) + side, seed + side * 5.3) * 0.7 + 0.45) : 0);
-    const bite = (side, len, across) => (k) => (chip * nick(side, len)(k) + (snap['lrbt'[side]] || 0) * gash(side, len)(k)) / across;
+    const gash = (side, len) => (k) => (snap['lrbt'[side]] ? o.melted ? melt1(k * (len / 0.3) + side, seed + side * 5.3) * 0.5 + 0.5 : Math.max(0, fracture(k * (len / 0.16) + side, seed + side * 5.3) * 0.7 + 0.45 + fracture(k * (len / 0.055) + side, seed + side * 7.7) * 0.16) : 0);
+    // Lines stand closer where a break crosses them. Every edge is averaged over one cell, so none ends in a splinter of a single point.
+    const crossed = (a, b) => (fine && (snap[a] || snap[b]) ? (o.melted ? 0.26 : 0.62) : 1), [cellU, cellV] = [[w, crossed('b', 't')], [h, crossed('l', 'r')]].map(([len, c]) => Math.min(0.2, (pitch * c) / Math.max(this.detail, 0.1) / len));
+    const even = (f, cell) => (k) => (f(k - cell * 0.5) + f(k - cell * 0.25) + f(k) + f(k + cell * 0.25) + f(k + cell * 0.5)) / 5;
+    const bite = (side, len, across) => even((k) => (chip * nick(side, len)(k) + (snap['lrbt'[side]] || 0) * gash(side, len)(k)) / across, side < 2 ? cellV : cellU);
     const [bl, br, bb, bt] = [bite(0, h, w), bite(1, h, w), bite(2, w, h), bite(3, w, h)];
     const pull = (k, lo, hi) => k + Math.min(lo, 0.3) * Math.max(0, 1 - k / 0.34) - Math.min(hi, 0.3) * Math.max(0, (k - 0.66) / 0.34);
     // Corners are thumbed round before firing; one beside a break is nearly sharp.
     const bend = (o.corner ?? 0.24) * Math.min(w, h), arc = (d, r) => (d < r ? r - Math.sqrt(r * r - (r - d) ** 2) : 0);
-    const round = (side) => { const a = snap[side] ? 0.3 : 1, b = bend * (snap.b ? 0.3 : a), c = bend * (snap.t ? 0.3 : a); return (v) => (arc(v * h, b) + arc((1 - v) * h, c)) / w; };
+    const round = (side) => { const a = snap[side] ? 0.3 : 1, b = bend * (snap.b && !o.melted ? 0.3 : a), c = bend * (snap.t && !o.melted ? 0.3 : a); return (v) => (arc(v * h, b) + arc((1 - v) * h, c)) / w; };
     const [rl, rr] = [round('l'), round('r')];
     const surf = (u, v, out) => place(pull(u + rl(v) * Math.max(0, 1 - 2 * u) - rr(v) * Math.max(0, 2 * u - 1), bl(v), br(v)), pull(v, bb(u), bt(u)), out);
     // Close up, lines follow the rim so that its bead is round and its corners are arcs.
     const rim = Math.min(t * 0.9, 0.1 * Math.min(w, h));
-    const grid = (panels, len, turn = 0) => {
-      const n = panels * Math.max(fine ? 3 : this.detail < 0.2 ? 1 : 2, Math.round((len / panels / pitch) * this.detail)), edge = (fine ? [0.38 * rim, rim, 1.9 * rim, ...(turn > 3 * rim ? [(1.9 * rim + turn) / 2, turn] : [])] : turn > 0.02 && this.detail > 0.2 ? [turn * 0.3, turn] : []).map((d) => d / len), from = fine ? edge[edge.length - 1] + 0.35 / n : 0;
+    const grid = (panels, len, close, turn = 0) => {
+      const n = panels * Math.max(fine ? 3 : this.detail < 0.2 ? 1 : 2, Math.round((len / panels / (pitch * close)) * this.detail)), edge = (fine ? [0.38 * rim, rim, 1.9 * rim, ...[0.3, 0.48, 0.72, 1].map((x) => x * turn).filter((x) => x > 2.3 * rim)] : turn > 0.02 && this.detail > 0.2 ? [turn * 0.3, turn] : []).map((d) => d / len), from = fine ? edge[edge.length - 1] + 0.35 / n : 0;
       const a = [0, ...edge, ...edge.map((x) => 1 - x), 1];
       for (let i = 1; i < n; i++) if (i / n > from && i / n < 1 - from) a.push(i / n);
       return a.sort((x, y) => x - y);
     };
     // Clay shows only where a piece really came away; every other edge is a thin glazed lip.
-    const torn = [h, h, w, w].map((len, i) => (q) => Math.max(smooth(0.3, 0.55, gash(i, len)(q)), 0.8 * smooth(0.5, 0.9, nick(i, len)(q))));
+    const torn = [h, h, w, w].map((len, i) => (q) => o.melted ? 0 : Math.max(smooth(0.3, 0.55, gash(i, len)(q)), 0.8 * smooth(0.5, 0.9, nick(i, len)(q))));
     const raw = (u, v) => {
       let s = 0, sum = 0;
       [u * w, (1 - u) * w, v * h, (1 - v) * h].forEach((d, i) => { const near = 1 / (d + 0.004) ** 2; s += near * torn[i](i < 2 ? v : u); sum += near; });
@@ -376,11 +385,11 @@ export class Sculpt {
     const bead = (u, v) => {
       if (!fine) return 0;
       const x = inset(u, v) / rim, whole = 1 - raw(u, v);
-      return x > 4 ? 0 : t * (whole * (0.34 * Math.exp(-(((x - 0.55) / 0.42) ** 2)) - 0.1 * Math.exp(-(((x - 1.8) / 0.7) ** 2))) - 0.42 * Math.max(0, 1 - x / 0.38) ** 2);
+      return x > 4 ? 0 : t * (whole * Math.min(1, 0.024 / t) * (0.34 * Math.exp(-(((x - 0.55) / 0.42) ** 2)) - 0.1 * Math.exp(-(((x - 1.8) / 0.7) ** 2))) - 0.42 * Math.max(0, 1 - x / 0.38) ** 2);
     };
     const open = (u, v) => { const x = inset(u, v) / rim; return x > 5 ? 1 : 1 - 0.5 * (1 - raw(u, v)) * Math.exp(-(((x - 1.7) / 0.9) ** 2)); };
     const swell = crown * Math.min(w, h);
-    return this.shell(surf, { ...o, t: thick, wear, u0: 0, u1: 1, v0: 0, v1: 1, gu: grid(C, w), gv: grid(R, h, bend), raw, open: fine ? open : null,
+    return this.shell(surf, { ...o, t: thick, wear, u0: 0, u1: 1, v0: 0, v1: 1, gu: grid(C, w, crossed('b', 't')), gv: grid(R, h, crossed('l', 'r'), bend), raw, open: fine ? open : null,
       disp: (u, v) => swell * (1 - (2 * u - 1) ** 2) * (1 - (2 * v - 1) ** 2) + bead(u, v) });
   }
 

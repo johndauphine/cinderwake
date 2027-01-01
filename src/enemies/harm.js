@@ -8,8 +8,10 @@ import { FALL } from './motion/creatures.js';
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0), HUMAN = { potter: 1, bellows: 0.75 }; // playback rate of recorded reactions
 const LOOSE = 1, GONE = 2;          // plate states; 0 is attached
-const LINGER = 5.2, SINK = 2.2;     // seconds a wreck lies there cooling, then how long it takes to go under
-const BURIED = { shard: 0.7, potter: 0.8, bellows: 1.7, lantern: 0.9, saint: 3.6 }; // metres
+/** Seconds a wreck lies cooling. After `unseen` it goes as soon as nobody looks; after `seen`, or `short` when its kind runs out of room, it crumbles. */
+const LINGER = { unseen: 6, seen: 11, short: 3 };
+const CRUMBLE = 1.5, CRUSH = 0.3;   // seconds over which its pieces give way, and that each of them takes
+const HEAVY = 110;                  // damage within a tenth of a second that rocks a Bellows on its feet
 const GLAZE = /^(pauldron|tassetR|cheekR|sill|humpR|ridge|core[FLR]|haunch|capL|cuisseL|greave[LR]|sleeveR)$/;
 
 /** Damage multiplier with the shell on, and once the core is bare. */
@@ -41,7 +43,7 @@ export function createHarm(ctx, api, ground) {
     _a.set(at[0], at[1], at[2]);
     const biggest = Math.max(box.half.x, box.half.y, box.half.z);
     S.vfx.shatter?.({ pos: _a, dir, count: Math.round(6 + 7 * k), scale: 0.9 + biggest * 2.2, power, color: GLAZE.test(p.name) ? 'celadon' : 'white', heat: 0.8 });
-    e.pose.damage[p.i] = 0.8;
+    e.pose.damage[p.i] = 0.8; p.tries = 0;
     if (!live(S.physics) || !S.physics.addBody || (!e.dead && rng() < 0.3)) { p.state = GONE; return; }
     p.node ||= new THREE.Object3D();
     p.state = LOOSE;
@@ -56,6 +58,39 @@ export function createHarm(ctx, api, ground) {
       vel: { x: e.vel.x + _d.x * power * rng.range(0.5, 1), y: rng.range(1.2, 3) * Math.min(1, power / 3), z: e.vel.z + _d.z * power * rng.range(0.5, 1) },
       angVel: { x: rng.range(-7, 7), y: rng.range(-5, 5), z: rng.range(-7, 7) }, mass: 4 + 60 * biggest * biggest, surface: 'ceramic', life: 60,
     });
+  }
+
+  /** Plates are bowls and blades: one left standing on its edge is pushed over on to its broad side. */
+  function topple(e) {
+    for (const p of e.plates) {
+      if (p.state !== LOOSE || !p.body?.alive || p.tries > 6 || p.loose < 0.8 + p.tries * 0.5) continue;
+      const { half } = e.spec.rig.bones[p.i].plate.box, thin = half.x <= half.y && half.x <= half.z ? 'x' : half.y <= half.z ? 'y' : 'z';
+      _a.set(0, 0, 0)[thin] = 1;
+      _a.applyQuaternion(p.body.quaternion(_q));
+      if (Math.abs(_a.y) > 0.75) continue;
+      p.tries++;
+      if (p.tries > 6) {
+        S.vfx.shatter?.({ pos: p.body.position(_d), count: 6, scale: 0.7, power: 1.5, color: GLAZE.test(p.name) ? 'celadon' : 'white', heat: 0 });
+        p.body.remove(); p.body = null; p.state = GONE;
+        continue;
+      }
+      const long = Math.max(half.x, half.y, half.z), way = (Math.abs(_a.y) > 0.08 ? Math.sign(_a.y) : 1) * (p.tries % 3 ? 1 : -1);
+      _b.copy(_a).setY(0).normalize().multiplyScalar(way * p.body.mass * (1.2 + 0.3 * p.tries) * Math.sqrt(long + 0.1));
+      p.body.applyImpulse(_b, p.body.position(_d).setY(_d.y + long * 0.9));
+    }
+  }
+
+  /** One great blow rocks even a Bellows: it gives ground and its shell chips, but it keeps its guard. */
+  function rock(e, dir, point, plate) {
+    const now = ctx.time.t;
+    S.vfx.shatter?.({ pos: point, dir: _b.copy(dir).negate(), count: 7, scale: 0.9, power: 4, color: plate && GLAZE.test(plate.name) ? 'celadon' : 'white', heat: 0.5 });
+    if (plate) e.pose.damage[plate.i] = Math.max(e.pose.damage[plate.i], 0.6);
+    kick(e, 5, e.push.z * 3.2); kick(e, 6, -e.push.x * 3.2); kick(e, 8, -3);
+    // A blow in the middle of an attack does not stop it, and the next one does not rock it again at once.
+    if (e.busy() || now - e.rocked < 3) return;
+    e.rocked = now;
+    e.begin('reel', 0.95);
+    react(e, 'death', e.push, 0.62, 0.72, 0.4);
   }
 
   function stagger(e, dur = e.spec.stagger) {
@@ -106,10 +141,15 @@ export function createHarm(ctx, api, ground) {
 
     const execution = blade && (e.staggered || dmg >= e.hp) && e.type !== 'saint';
     if (execution) dmg = Math.max(dmg, e.hp);
+    const blow = dmg; // what it feels, even when it cannot fall yet
     // A boss never drops while a core is still sealed.
     if (e.type === 'saint' && e.plates.some((p) => p.part.startsWith('core') && !p.state)) {
       const spent = e.hp - dmg < 1, now = ctx.time.t;
-      if (spent) dmg = Math.max(0, e.hp - 1);
+      if (spent) {
+        dmg = Math.max(0, e.hp - 1);
+        // All that holds it up is the seal: it sinks down, turns that flank to her and stays so for a while, again and again.
+        if (!e.busy('stagger') && !(now - e.sankAt < 11)) { e.sankAt = now; stagger(e, 6.5); }
+      }
       // Tell a player who keeps shooting the shell what to aim for, more often once nothing else will hurt it.
       if (!part.startsWith('core') && e.hp < e.maxHp * 0.9 && !(now - e.toldAt < (spent ? 8 : 25))) {
         e.toldAt = now;
@@ -126,14 +166,20 @@ export function createHarm(ctx, api, ground) {
       if (plate.hp <= 0) {
         shed(e, plate, dir, 3.5);
         S.audio.play?.(e.type === 'saint' || e.type === 'bellows' ? 'ceramic_crack_l' : 'ceramic_crack_m', { pos: point });
-        if (part.startsWith('core')) { e.cores = (e.cores || 0) + 1; stagger(e); events.emit('boss:core', { enemy: e, broken: e.cores, total: 3 }); S.render.addShake?.(0.3, 0.6); S.audio.play?.('saint_hurt', { pos: point }); }
+        if (part.startsWith('core')) { e.cores = (e.cores || 0) + 1; e.hp = Math.max(1, e.hp - e.maxHp * 0.12); stagger(e); events.emit('boss:core', { enemy: e, broken: e.cores, total: 3 }); S.render.addShake?.(0.3, 0.6); S.audio.play?.('saint_hurt', { pos: point }); }
         else e.poise -= e.spec.poise * 0.35;
       }
     }
     flinch(e, dir, dmg, point, part, hit.damage || 0, plate);
+    if (e.type === 'bellows' && !e.busy('stagger')) {
+      const now = ctx.time.t;
+      if (now - e.blowAt > 0.1) { e.blow = 0; e.blowAt = now; }
+      e.blow += hit.damage || 0;
+      if (e.blow >= HEAVY && e.blow - (hit.damage || 0) < HEAVY) rock(e, dir, point, plate);
+    }
     events.emit('hit', { enemy: e, ...hit, damage: dmg, part, point, dir, weak, surface: weak && bare ? 'core' : 'ceramic' });
     if (e.hp <= 0) { die(e, { ...hit, part, point, dir, weak, execution }); return dmg; }
-    if (e.type !== 'saint' || part.startsWith('core')) e.poise -= dmg;
+    if (e.type !== 'saint' || part.startsWith('core')) e.poise -= blow;
     if (e.poise <= 0 && !e.busy('stagger')) stagger(e);
     return dmg;
   }
@@ -195,7 +241,7 @@ export function createHarm(ctx, api, ground) {
     e.pinned = { i, from: at, to: o.point.clone().addScaledVector(o.normal, 0.2), time: Math.max(0.05, o.time || 0.1), t: 0 };
   }
 
-  /** Wrecks: legs give way, the ragdoll takes over, plates shake loose, the core cools, and the ground takes it. True when finished. */
+  /** Wrecks: legs give way, the ragdoll takes over, plates shake loose, the core cools, and the shell crumbles. True when finished. */
   function rot(e, dt) {
     if (e.act.name === 'buckle' && !e.doll && e.act.k >= e.give) drop(e);
     const d = e.doll;
@@ -215,13 +261,40 @@ export function createHarm(ctx, api, ground) {
         if (e.type === 'bellows') S.render.addShake?.(0.12, 0.3);
       }
     }
-    // Settles into the silt slowly at first, then goes under.
-    const t = Math.min(1, (e.deadT - LINGER - (e.type === 'saint' ? FALL.time : 0)) / SINK);
-    if (t > 0) {
-      if (!e.pose.sink) { _a.fromArray(e.pose.wp, 0); _a.y = ground(_a.x, _a.z) + 0.03; S.vfx.footstep?.(_a, { strength: 1.2 * size[e.type] }); }
-      e.pose.sink = t * t * BURIED[e.type] + 1e-4;
+    topple(e);
+    const age = e.deadT - (e.type === 'saint' ? FALL.time : 0);
+    if (!e.fading) {
+      const seen = inView(e);
+      if (age > LINGER.unseen && !seen) return true;
+      if (age < (api.crowds[e.type].free.length < 3 ? LINGER.short : LINGER.seen)) return false;
+      e.fading = Float32Array.from(e.pose.scale, () => rng() * CRUMBLE); e.faded = 0;
     }
-    return t >= 1;
+    crumble(e, dt);
+    return e.faded > CRUMBLE + CRUSH;
+  }
+
+  /** The cold shell falls to pieces: one part after another breaks up, small shards and dust are left. */
+  function crumble(e, dt) {
+    const was = e.faded, now = (e.faded += dt), { scale } = e.pose;
+    for (let i = 0; i < scale.length; i++) {
+      const at = e.fading[i], k = (now - at) / CRUSH;
+      if (k <= 0 || scale[i] < 0.01) continue;
+      scale[i] = Math.max(1e-4, 1 - k * k);
+      const { plate } = e.spec.rig.bones[i];
+      if (was > at || !(plate ? rng() < 0.6 : rng() < 0.2)) continue;
+      const c = plate?.box.center, v = e.pose.point(i, c?.x || 0, c?.y || 0, c?.z || 0);
+      _a.set(v[0], Math.max(v[1], ground(v[0], v[2]) + 0.05), v[2]);
+      S.vfx.shatter?.({ pos: _a, count: 4, scale: 0.55 + 0.25 * size[e.type], power: 1.2, color: plate && GLAZE.test(plate.name) ? 'celadon' : 'white', heat: 0 });
+      if (rng() < 0.4) S.audio.play?.('ceramic_crack_s', { pos: _a.clone(), gain: 0.25, rate: rng.range(0.9, 1.3) });
+    }
+  }
+
+  /** Could the camera see any of it? A generous ball round the body against the view cone. */
+  function inView(e) {
+    const c = ctx.camera, r = 1.5 + 1.2 * size[e.type];
+    _a.fromArray(e.pose.wp, 0).sub(c.position);
+    const deep = _a.dot(c.getWorldDirection(_b)), wide = Math.tan(c.fov * Math.PI / 360) * Math.hypot(1, c.aspect);
+    return deep > -r && Math.sqrt(Math.max(0, _a.lengthSq() - deep * deep)) < Math.max(0, deep) * wide + r * 1.5;
   }
 
   /** Everything a finished wreck borrowed goes back. */
@@ -232,5 +305,5 @@ export function createHarm(ctx, api, ground) {
     if (live(S.physics)) { S.physics.unregisterHitVolumes?.(e); if (e.capsule) S.physics.removeCapsule?.(e.capsule); }
   }
 
-  return { damage, stagger, die, shed, pin, rot, bury };
+  return { damage, stagger, die, shed, pin, rot, bury, topple };
 }

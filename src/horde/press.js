@@ -9,6 +9,22 @@ const RAM_TOP = 1.92, STROKE = 0.58, DIE = new THREE.Vector3(0, 1.02, 0.04);
 /** Clear floor between the crucible and the player start, used unless the world names its own spot. */
 const DEFAULT_SPOT = { pos: { x: 5.1, y: 0, z: 6.6 }, yaw: 0.35 };
 
+/**
+ * What stops a shot, part by part, measured on the model: [x from, x to, y from, y to, z from, z to] in its own axes. Over
+ * the table the box runs on to 1.2 m, so that whoever crouches behind the Press stays hidden.
+ */
+const PARTS = [
+  [-0.95, 0.95, 0, 0.22, -0.75, 0.75], [-0.72, 0.72, 0.22, 0.72, -0.5, 0.5], [-0.75, 0.75, 0.72, 1.2, -0.53, 0.53],   // plinth, bed, table
+  [-1.25, -0.72, 0, 1.44, -0.55, -0.01], [-1.05, -0.9, 1.44, 2.1, -0.37, -0.21],                                      // boiler, stack and pipe
+  [0.8, 1.22, 0.22, 0.78, -0.41, -0.31], [0.73, 1.27, 0.78, 1.28, -0.47, 0.07],                                       // hopper legs, hopper
+  [-0.62, -0.42, 1.2, 2.1, -0.22, -0.02], [0.42, 0.62, 1.2, 2.1, -0.22, -0.02],                                       // columns
+  [-0.21, 0.21, 1.6, 1.83, -0.22, 0.14], [-0.43, 0.43, 1.82, 2, -0.22, -0.02],                                        // die, slide
+  [-0.76, 0.76, 2.11, 2.4, -0.36, 0.09], [-0.3, 0.3, 2.02, 2.49, -0.36, 0.09],                                        // crosshead
+  [-0.08, 0.08, 2.49, 2.86, -0.2, -0.04], [-0.67, 0.67, 2.86, 3.01, -0.17, -0.07], [-0.05, 0.05, 2.86, 3.01, -0.79, 0.55],   // screw, capstan
+];
+/** What stops people: one plain block up to the same height. Shots and sight pass through it. */
+const WALK = [-1.28, 1.28, 0, 1.2, -0.72, 0.72];
+
 export function createPress(ctx, { palette, group }) {
   const S = systemsOf(ctx);
   const spot = S.world.pressSpot || DEFAULT_SPOT;
@@ -24,11 +40,13 @@ export function createPress(ctx, { palette, group }) {
   root.add(base, ram, wheel);
   group.add(root);
 
-  const collider = {
-    type: 'box', center: new THREE.Vector3(root.position.x, root.position.y + 1.2, root.position.z),
-    half: new THREE.Vector3(1.28, 1.2, 0.72), yaw: root.rotation.y, surface: 'metal',
-  };
-  S.physics.addCollider?.(collider);
+  root.updateMatrixWorld();
+  const block = ([x0, x1, y0, y1, z0, z1], more) => ({
+    type: 'box', center: root.localToWorld(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)),
+    half: new THREE.Vector3((x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2), yaw: root.rotation.y, surface: 'metal', ...more,
+  });
+  const colliders = [block(WALK, { bullets: false }), ...PARTS.map((p, i) => block(p, i ? null : { surface: 'stone' }))];
+  for (const c of colliders) S.physics.addCollider?.(c);
   const open = S.world.nav?.block?.(root.position.x, root.position.z, 1.05);
 
   // One stroke: slow lift, hard drop, long press, release.
@@ -43,7 +61,7 @@ export function createPress(ctx, { palette, group }) {
   };
 
   return {
-    pos: root.position, root, collider,
+    pos: root.position, root, colliders,
     stamp() { t = 0; struck = false; },
     update(dt) {
       if (t > 2.4) return;
@@ -62,7 +80,7 @@ export function createPress(ctx, { palette, group }) {
       }
     },
     dispose() {
-      S.physics.removeCollider?.(collider);
+      for (const c of colliders) S.physics.removeCollider?.(c);
       open?.();
       base.release(); ram.release(); wheel.release();
       root.removeFromParent();

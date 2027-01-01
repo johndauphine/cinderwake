@@ -1,11 +1,11 @@
 /** Beyond the broken wall: storm sea, drowned city, caldera cliffs and the lighthouse. Unlit shaders with their own haze. */
 import * as THREE from 'three';
-import { chamferBox, lathe, merge, noise3, rock } from './geo.js';
+import { chamferBox, faces, lathe, merge, noise3, sift } from './geo.js';
 import { M } from './kit.js';
 import { NOISE } from './fx.js';
-import { createCliffs } from './cliffs.js';
+import { STACK_H, createCliffs } from './cliffs.js';
 
-const SEA_Y = -3.4, STACKS = 11;
+const SEA_Y = -3.4, STACKS = STACK_H.length;
 const OUT = '\n#include <tonemapping_fragment>\n#include <colorspace_fragment>';
 
 /** Haze shared by all distant things: teal, turning peach towards the sun, thickest at the waterline. */
@@ -30,11 +30,6 @@ function soup() {
       pos.push(...a, ...b, ...c, ...d); nor.push(...n, ...n, ...n, ...n); uv.push(u0, v0, u1, v0, u1, v1, u0, v1); sh.push(s, s, s, s);
       if (turned(a, b, c, n)) idx.push(i, i + 2, i + 1, i, i + 3, i + 2); else idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
     },
-    fan(pts, n, s = 1) {
-      const i = pos.length / 3;
-      for (const p of pts) { pos.push(...p); nor.push(...n); uv.push(p[0], p[2]); sh.push(s); }
-      for (let k = 1; k < pts.length - 1; k++) idx.push(i, i + k, i + k + 1);
-    },
     geometry() {
       const g = new THREE.BufferGeometry();
       for (const [name, data, size] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2], ['shade', sh, 1]]) g.setAttribute(name, new THREE.Float32BufferAttribute(data, size));
@@ -54,15 +49,18 @@ export function createSea(ctx, group, scan) {
 
   // ---------------------------------------------------------------- water
 
-  // Polar grid: dense near the wall, stretching to the horizon.
-  const pos = [], idx = [], NR = 108, NA = 108;
-  for (let i = 0; i <= NR; i++) {
-    const r = 22 + 860 * (i / NR) ** 2.6;
+  // Polar grid: dense near the wall, stretching to the horizon. Past 220 m rings are a few pixels apart, so every second one goes.
+  const pos = [], idx = [], NA = 108, rings = Array.from({ length: 109 }, (_, i) => i).filter((i) => i < 62 || i % 2 === 0), NR = rings.length - 1;
+  for (const i of rings) {
+    const r = 22 + 860 * (i / 108) ** 2.6;
     for (let j = 0; j <= NA; j++) { const a = -Math.PI / 2 + (j / NA - 0.5) * 2.7; pos.push(Math.cos(a) * r, SEA_Y, Math.sin(a) * r); }
   }
   for (let i = 0; i < NR; i++) for (let j = 0; j < NA; j++) { const a = i * (NA + 1) + j, b = a + NA + 1; idx.push(a, a + 1, b, a + 1, b + 1, b); }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+  // The foundry floor lies over the near edge of the grid.
+  const covered = (p) => Math.abs(p.x) < 31 && p.z > -21.5;
+  sift(g, (a, b, c) => !(covered(a) && covered(b) && covered(c)));
   const sea = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms, vertexShader: /* glsl */`
     uniform float t; varying vec3 vP; varying float vCrest;
     vec3 wave(vec2 p, vec2 d, float len, float amp, float sp) {
@@ -96,10 +94,13 @@ export function createSea(ctx, group, scan) {
       // Seas break round the stacks and drain off in streaks.
       float surf = 0.0;
       for (int i = 0; i < ${STACKS}; i++) {
-        float d = length(p - stacks[i].xy) - stacks[i].z, swell = sin(t * 0.8 + float(i) * 2.1);
-        surf = max(surf, smoothstep(2.6 + swell * 0.7, 0.0, d));
+        vec2 q = p - stacks[i].xy; float l = length(q), swell = sin(t * 0.8 + float(i) * 2.1);
+        if (l > stacks[i].z + 9.0) continue;
+        // The reach wanders round the stack, and trails off down the wind.
+        float d = l - stacks[i].z * (0.75 + 0.4 * wn(q / l * 1.6 + float(i) * 7.0));
+        surf = max(surf, smoothstep(4.2 + swell * 0.8 + 2.5 * wn(q * 0.35 + float(i)), 0.0, d));
       }
-      foam = max(foam, surf * smoothstep(0.4, 0.72, wf(p * 1.4 + vec2(t * 0.3, -t * 0.2)) + surf * 0.12) * (0.5 + 0.5 * wf(p * 4.3)));
+      foam = max(foam, smoothstep(0.0, 0.5, surf) * smoothstep(0.42, 0.72, wf(p * 1.4 + vec2(t * 0.3, -t * 0.2)) + surf * 0.3 - 0.12) * (0.5 + 0.5 * wf(p * 4.3)));
       c = mix(c, vec3(0.34, 0.4, 0.4), foam * 0.75);
       gl_FragColor = vec4(mix(c, hazeColor(V), hazeAmount(d, vP.y)), 1.0); ${OUT} }` }));
   sea.material.userData.cwPrepass = true; // the flat sheet is close enough for haze
@@ -114,42 +115,29 @@ export function createSea(ctx, group, scan) {
     varying vec3 vP, vN, vC; varying vec2 vUv; uniform float t; ${NOISE} ${HAZE}
     void main() {
       vec3 V = vP - cameraPosition, N = normalize(vN); float d = length(V); V /= d;
-      bool rock = vC.r < 0.25; float seam = 1.0, tone = vC.g;
-      if (rock && abs(N.y) < 0.6) {
-        // Each modelled column is a bundle of finer ones: rounded faces, dark joints, cross cracks at uneven heights.
-        float k = vUv.x / mix(1.05, 0.62, vC.b) + 1.3 * wf(vec2(vUv.x * 0.8, tone * 9.0)), id = floor(k), f = fract(k), blur = (1.0 - smoothstep(0.25, 0.9, fwidth(k))) * smoothstep(0.4, 0.6, wf(vec2(vP.x - vP.z, vP.y * 1.4) * mix(0.035, 0.16, vC.b)));
-        float len = 1.6 + 2.6 * wh(vec2(id, tone * 57.0)), j = fract(vUv.y / len + wh(vec2(id * 3.1, tone * 23.0)));
-        N = normalize(N + vec3(N.z, 0.0, -N.x) * (0.5 - f) * 1.3 * blur);
-        seam = mix(0.5 + 0.6 * wf(vUv * vec2(0.9, 0.45)), (0.35 + 0.65 * smoothstep(0.0, 0.16, min(f, 1.0 - f))) * (0.45 + 0.55 * smoothstep(0.0, 0.07, min(j, 1.0 - j))), blur);
-        tone = mix(tone, wh(vec2(id, floor(vUv.y / len) + tone * 91.0)), 0.5 * blur);
-      }
       float lit = max(dot(N, sunDir), 0.0), rim = pow(1.0 - abs(dot(N, V)), 3.0) * max(dot(V, sunDir), 0.0);
       float n = wf(vP.xy * 0.35 + vP.z * 0.21), base = 0.014 + 0.022 * n;
       vec3 c = base * vec3(0.8, 0.95, 1.0) * (0.55 + 0.45 * N.y + 0.3) + (lit * 0.07 + rim * 0.35) * hazeWarm * (0.3 + n);
       if (vC.r > 0.75) {
         // Openings drawn per bay and storey; the seed picks the building's window.
-        vec2 f = fract(vUv), i = floor(vUv); float kind = floor(wh(vec2(vC.g * 71.0, 3.0)) * 4.0), h = wh(i + vC.g * 90.0);
+        vec2 f = fract(vUv), i = floor(vUv); float kind = floor(wh(vec2(vC.g * 71.0, 3.0)) * 7.0), h = wh(i + vC.g * 90.0), a = abs(f.x - 0.5);
         float lod = 1.0 - smoothstep(0.2, 0.7, max(fwidth(vUv.x), fwidth(vUv.y))), open;
-        if (kind < 0.5) open = step(abs(f.x - 0.5), 0.15) * step(0.16, f.y) * step(f.y, 0.84);
-        else if (kind < 1.5) open = step(abs(f.x - 0.5), 0.41) * step(0.38, f.y) * step(f.y, 0.78);
-        else if (kind < 2.5) open = step(abs(f.x - 0.5), 0.27) * step(0.12, f.y) * step(length(vec2(f.x - 0.5, max(f.y - 0.58, 0.0))), 0.27);
-        else open = step(abs(abs(f.x - 0.5) - 0.2), 0.11) * step(0.2, f.y) * step(f.y, 0.74);
+        if (kind < 0.5) open = step(a, 0.15) * step(0.16, f.y) * step(f.y, 0.84);
+        else if (kind < 1.5) open = step(a, 0.41) * step(0.38, f.y) * step(f.y, 0.78);
+        else if (kind < 2.5) open = step(a, 0.27) * step(0.12, f.y) * step(length(vec2(f.x - 0.5, max(f.y - 0.58, 0.0))), 0.27);
+        else if (kind < 3.5) open = step(abs(a - 0.2), 0.11) * step(0.2, f.y) * step(f.y, 0.74);
+        else if (kind < 4.5) open = step(abs(mod(f.x, 0.333) - 0.166), 0.055) * step(0.08, f.y) * step(f.y, 0.9);
+        else if (kind < 5.5) open = step(a, 0.13) * step(0.42, f.y) * step(f.y, 0.7);
+        else open = step(a, 0.34) * step(0.24, f.y) * step(f.y, 0.7) * step(0.04, a);
+        // Blank piers run the full height and plain storeys right across, so a wall is not one even grid.
+        float pier = wh(vec2(i.x + 3.0, floor(vC.g * 170.0))), belt = wh(vec2(i.y + 11.0, floor(vC.g * 290.0)));
+        open *= step(0.24, pier) * step(0.16, belt);
         // Some are walled up; round others the wall has gone too.
-        open = h < 0.14 ? 0.0 : h > 0.9 ? step(length((f - vec2(0.5, 0.48)) * vec2(1.0, 0.85)) + 0.16 * wn(vUv * 5.0), 0.5) : open;
+        open = h < 0.14 ? 0.0 : h > 0.94 && vC.b > 0.1 ? step(length((f - vec2(0.5, 0.48)) * vec2(1.0, 0.85)) + 0.16 * wn(vUv * 5.0), 0.5) : open;
         if (open * lod > 0.5 && wh(i * 1.7 + vC.g * 33.0) < vC.b) discard;
         c *= mix(1.0, mix(0.8, 0.22 + 0.2 * h, open), lod) * (0.72 + 0.5 * wf(vUv * vec2(0.7, 0.16) + vC.g * 40.0));
-        c *= 1.0 - 0.35 * step(0.93, f.y) * lod;
-      } else if (rock) {
-        c = base * vec3(0.86, 0.95, 1.0) * (0.5 + 0.9 * max(N.y, 0.0)) * (0.55 + 0.9 * tone) + (lit * 0.2 + rim * 0.2) * hazeWarm * (0.3 + n);
-        c *= seam * (0.45 + 1.1 * wf(vec2(vP.x + vP.z, vP.y * 1.6) * 0.06 + 3.0)) * (abs(N.y) > 0.3 ? 0.6 + 0.8 * wf(vP.xz * 0.9) : 1.0);
-        c *= 0.62 + 0.76 * wf(vec2(vP.x + vP.z, vP.y * 1.3) * 1.1) * (0.6 + 0.8 * wf(vec2(vP.x - vP.z, vP.y) * 3.3));
-        // Dark wet rock and weed above the waterline.
-        float wet = vC.b * (1.0 - smoothstep(1.1, 3.0, vP.y - ${SEA_Y.toFixed(1)} + 1.6 * wf(vP.xz * 0.5) - 0.8));
-        c *= mix(vec3(1.0), vec3(0.34, 0.46, 0.33), wet);
-        // Breaking water climbs the foot of each stack.
-        float wash = wf(vec2(vP.x + vP.z * 0.6, vP.y * 1.3 + t * 0.35) * 1.5);
-        c = mix(c, vec3(0.2, 0.25, 0.25) * (0.45 + 0.9 * wash) + lit * 0.08 * hazeWarm, vC.b * smoothstep(0.45, 0.8, wash + 0.48 - 0.8 * (vP.y - ${SEA_Y.toFixed(1)})) * 0.75);
-      }
+        c *= 1.0 - 0.35 * step(0.93, f.y) * lod + 0.3 * step(belt, 0.16) * lod;
+      } else if (vC.r < 0.25) c *= 0.6 + 0.8 * wf(vP.xy * 0.4);
       else if (vC.r > 0.55) {
         // Stacks: staggered riveted plates, each weathered its own way, with rust running down from the seams.
         vec2 size = vec2(1.9, 1.45), q = vUv / size; q.x += 0.5 * mod(floor(q.y), 2.0);
@@ -160,17 +148,19 @@ export function createSea(ctx, group, scan) {
       }
       else c *= (0.6 + 0.7 * wf(vec2(vUv.x * 0.8, vUv.y * 0.12))) * (0.85 + 0.15 * step(0.12, fract(vUv.y * 0.9))) * (1.0 - 0.75 * vC.b);
       // Tide line and spray at the water.
-      c = mix(c, vec3(0.2, 0.24, 0.24), smoothstep(3.0, 0.0, vP.y - ${SEA_Y.toFixed(1)}) * (rock ? 0.14 : 0.35) * wn(vP.xz * 0.4 + t * 0.2));
+      c = mix(c, vec3(0.2, 0.24, 0.24), smoothstep(3.0, 0.0, vP.y - ${SEA_Y.toFixed(1)}) * 0.35 * wn(vP.xz * 0.4 + t * 0.2));
       gl_FragColor = vec4(mix(c, hazeColor(V), hazeAmount(d, vP.y + 8.0 * wn(vP.xz * 0.012 + t * 0.02))), 1.0); ${OUT} }` });
   far.userData.cwPrepass = true;
-  /** Colours carry the surface: r picks windows, plated stacks, masonry or rock, g is a seed, b soot on masonry, surf on rock and gutted rooms behind windows. */
+  /** Colours carry the surface: r picks windows, plated stacks, masonry or rock, g is a seed, b soot on masonry and gutted rooms behind windows. */
   const parts = [], put = (geo, m, r, seed, b = 0) => parts.push({ g: geo, m, f: (p, n, s, o) => { o[0] = r; o[1] = seed ?? s; o[2] = typeof b === 'function' ? b(p) : b; } });
 
   // Drowned city in three tiers. Only the sides that face the arena exist.
   function tower(x, z, w, h, tier) {
     const bay = [2.7, 3.6, 6][tier], storey = [3.5, 4, 7][tier], seed = rng(), nx = Math.max(3, Math.round(w / bay)), nz = Math.max(3, Math.round((w * 0.8) / bay));
     const F = Math.max(3, Math.round(h / storey)), walls = soup(), inner = soup();
-    const bx = rng.pick([-1, 1]), bz = rng.range(-0.3, 1), start = rng.range(0.1, 0.75), steep = rng.range(1.1, 3), steps = [rng.range(0.35, 0.6), rng.range(0.66, 0.9)];
+    const bx = rng.pick([-1, 1]), bz = rng.range(-0.3, 1), early = rng.range(0.1, 0.75), slow = rng.range(1.1, 3), steps = [rng.range(0.35, 0.6), rng.range(0.66, 0.9)];
+    // Two in five are heavy blocks that lost no more than their crown; the rest are open shells.
+    const solid = (seed * 53.9) % 1 < 0.42, start = solid ? 0.66 + 0.36 * early : early, steep = solid ? slow + 1.6 : slow;
     // A third are round with a drawn-in waist; the rest lean in as they rise.
     const round = (seed * 97.3) % 1 < 0.3, batter = round ? 0.3 : 0.05 + 0.2 * ((seed * 41.7) % 1);
     const place = (px, y, pz, W, D) => {
@@ -225,7 +215,7 @@ export function createSea(ctx, group, scan) {
     const root = M(x, SEA_Y - rng.range(2, 6), z, rng.range(-0.45, 0.45), rng.range(-0.03, 0.03), rng.range(-0.05, 0.05) * (rng() < 0.2 ? 3 : 1));
     // Upper storeys are gutted: blue on a windowed wall is the share of openings that show sky.
     const sill = root.elements[13], gutted = start * 0.55;
-    put(walls.geometry(), root, 1, seed, (p) => Math.min(0.95, Math.max(0, ((p.y - sill) / (F * storey) - gutted) * 2.2))); if (tier < 2) put(inner.geometry(), root, 0.5, seed, 0.55);
+    put(walls.geometry(), root, 1, seed, (p) => (solid ? 0 : Math.min(0.6, Math.max(0, ((p.y - sill) / (F * storey) - gutted) * 1.5)))); if (tier < 2) put(inner.geometry(), root, 0.5, seed, 0.55);
     // A bent mast left standing on the sound side.
     if (rng() < 0.35) {
       const lean = rng.range(-0.2, 0.2);
@@ -242,56 +232,6 @@ export function createSea(ctx, group, scan) {
     }
   }
 
-  /** One basalt column: a hexagon with a sheared top. `seen(nx, nz)` drops faces nobody can look at. */
-  function column(q, x, z, r, y0, y1, turn, flare, seen) {
-    const s = rng(), sx = rng.range(-0.35, 0.35), sz = rng.range(-0.35, 0.35), at = (k, m) => [x + Math.cos(turn + k * 1.0472) * r * m, z + Math.sin(turn + k * 1.0472) * r * m];
-    const lift = (k) => y1 + (Math.cos(turn + k * 1.0472) * sx + Math.sin(turn + k * 1.0472) * sz) * r, ring = [];
-    for (let k = 0; k < 6; k++) {
-      const n = [Math.cos(turn + (k + 0.5) * 1.0472), 0, Math.sin(turn + (k + 0.5) * 1.0472)], [ax, az] = at(k + 1, flare), [bx, bz] = at(k, flare), [cx, cz] = at(k, 1), [dx, dz] = at(k + 1, 1);
-      ring.push([cx, lift(k), cz]);
-      if (seen(n[0], n[2])) q.quad([ax, y0, az], [bx, y0, bz], [cx, lift(k), cz], [dx, lift(k + 1), dz], n, k * r, y0, (k + 1) * r, y1, s);
-    }
-    q.fan(ring.reverse(), [0, 1, 0], s);
-  }
-  /** Flat-shaded surface over a grid of [x, y, z, u, v] with m + 1 points per strip; `keep(strip)` drops hidden strips. */
-  function faceted(grid, n, m, keep = () => true) {
-    const pos = [], uv = [], ix = [];
-    for (let i = 0; i < n; i++) if (keep(i)) for (let k = 0; k < m; k++) {
-      const p = i * (m + 1) + k, s = p + m + 1;
-      for (const v of [p, s, p + 1, s, s + 1, p + 1]) { const c = grid[v]; ix.push(ix.length); pos.push(c[0], c[1], c[2]); uv.push(c[3], c[4]); }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals();
-    return g;
-  }
-  // Sea stacks: one fractured mass each, widening in ledges to a foot under the surf, with its fallen columns round it.
-  const boulders = Array.from({ length: 4 }, () => rock(rng, 1, 1));
-  for (let i = 0; i < STACKS; i++) {
-    const x = -50 + i * 10 + rng.range(-4, 4), z = -52 - rng.range(0, 34), h = 4 + 11 * rng() ** 1.7, R = rng.range(3.4, 6.4), n = 36, m = 16, seed = rng() * 50, grid = [];
-    const lx = rng.range(-0.22, 0.22), lz = rng.range(-0.12, 0.12);
-    for (let j = 0; j <= n; j++) {
-      // Strips run clockwise from above so the faces look outwards.
-      const a = -((j % n) / n) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a), u = ((j % n) / n) * 6.283 * R, plan = 0.6 + 0.8 * noise3(ca * 1.2 + seed, 1, sa * 1.2 + seed);
-      const tall = h * (0.5 + 0.8 * noise3(ca * 1.1 + seed, 7, sa * 1.1 + seed)), col = Math.floor(u / 1.35 + noise3(u * 0.4, seed, 2) * 1.6);
-      for (let k = 0; k <= m; k++) {
-        const over = Math.max(0, k - (m - 3)), q = (Math.min(k, m - 3) / (m - 3)) * 4 + 0.95 * noise3(ca * 0.9 + seed, 3, sa * 0.9) + 1.5 * (noise3(Math.floor(col / 3) * 2.3 + seed, 11, seed) - 0.5) * Math.min(1, k / 3), whole = Math.floor(q), f = q - whole;
-        const y = (tall * (whole + Math.min(1, f / 0.72))) / 4.95, tread = whole + Math.max(0, f - 0.72) / 0.28;
-        const block = noise3(col * 2.9 + seed, Math.floor(y / 2 + noise3(col * 5.1, seed, 2) * 3) * 3.3, seed) - 0.5;
-        const r = (R * plan * (1.3 - 0.18 * tread) + block * 1.9 + 2.4 * Math.max(0, 1 - y / 2.2) ** 2) * (1 - over * 0.31);
-        const top = y + (over ? (noise3(col * 3.3, over * 2.7, seed) - 0.5) * h * 0.24 * (1 - over * 0.28) + over * 0.2 : 0);
-        grid.push([ca * r + lx * top, k ? top : -3, sa * r + lz * top, (j / n) * 6.283 * R, y]);
-      }
-    }
-    put(faceted(grid, n, m, (j) => Math.sin(-((j + 0.5) / n) * Math.PI * 2) > -0.6), M(x, SEA_Y, z), 0.1, rng(), 1);
-    // Columns that split away: some still lean on the face, most lie in the surf among boulders.
-    for (let j = 0; j < 9; j++) {
-      const a = rng.range(-0.25, 3.4), d = R * rng.range(0.95, 1.5), lean = j < 3, one = soup(), w = rng.range(0.28, 0.75);
-      column(one, 0, 0, w, 0, rng.range(1.6, lean ? h * 0.45 + 1.6 : 4.2), rng(), 1.1, () => true);
-      put(one.geometry(), M(x + Math.cos(a) * d, SEA_Y + (lean ? -0.8 : rng.range(-0.2, 0.7)), z + Math.sin(a) * d, lean ? Math.PI / 2 - a + rng.range(-0.4, 0.4) : rng() * 6, lean ? -rng.range(0.08, 0.4) : rng.range(1.05, 1.5)), 0.1, rng(), 1);
-      if (j < 7) put(boulders[j % 4], M(x + Math.cos(a + 0.5) * d * 1.1, SEA_Y + rng.range(-0.3, 0.3), z + Math.sin(a + 0.5) * d * 1.1, rng() * 6, rng() * 6, 0, rng.range(0.5, 1.5)), 0.1, rng(), 1);
-    }
-    uniforms.stacks.value[i].set(x, z, R * 1.15);
-  }
   // Arched viaduct crossing the bay side-on to the breach, so its arches show; two spans are down and the broken ends still stand.
   const SPAN = 19.1, arch = (broken) => {
     const s = new THREE.Shape().moveTo(0, -8).lineTo(1.7, -8).lineTo(1.7, 7);
@@ -328,6 +268,7 @@ export function createSea(ctx, group, scan) {
     put(g, M(x, 0, z), 0.62, seed, soot);
     for (let y = 7; y < top - 3; y += 5.2) put(lathe([[at(y) + 0.01, -0.14], [at(y) + 0.09, -0.12], [at(y) + 0.09, 0.12], [at(y) + 0.01, 0.14]], 26), M(x, y, z), 0.5, 0.3, 0.7);
     const face = Math.atan2(-x, -z), foot = 5, y1 = top - (snap ? 4 : 2.6), up = y1 - foot, side = new THREE.BoxGeometry(0.07, up, 0.07), rung = new THREE.BoxGeometry(0.5, 0.05, 0.05);
+    rung.setIndex([...rung.index.array].slice(12)); // the ends are inside the rails
     for (const s of [-0.27, 0.27]) put(side, M(x, 0, z, face).multiply(M(s, foot + up / 2, (at(foot) + at(y1)) / 2 + 0.3, 0, -Math.atan2(at(foot) - at(y1), up))), 0.5, 0.3, 0.6);
     for (let y = foot; y < y1; y += 0.75) put(rung, M(x, 0, z, face).multiply(M(0, y, at(foot) + (at(y1) - at(foot)) * ((y - foot) / up) + 0.3)), 0.5, 0.3, 0.6);
   }
@@ -339,8 +280,9 @@ export function createSea(ctx, group, scan) {
   put(lathe([[5, 0], [4.6, 4], [3.1, L.h - 7], [3.6, L.h - 6], [4.4, L.h - 5], [4.4, L.h - 4.2], [2.7, L.h - 4.1], [2.6, L.h - 1], [2.6, L.h + 1]], 24), M(L.x, SEA_Y + 8, L.z), 0.5, 0.2);
   put(lathe([[3.1, 3.4], [2.6, 4.6], [1.2, 6.4], [0.25, 7], [0.2, 10], [0, 10]], 18), M(L.x, lampY, L.z), 0.5, 0.2);
   for (let i = 0; i < 8; i++) put(chamferBox(0.28, 3, 0.28, 0.05), M(L.x + Math.cos(i * 0.785) * 2.5, lampY + 2, L.z + Math.sin(i * 0.785) * 2.5), 0.5, 0);
-  const solids = new THREE.Mesh(merge(parts, true), far);
-  solids.name = 'skyline'; solids.frustumCulled = false;
+  // Seen only from the arena, and never deeper than the troughs of the waves.
+  const city = merge(parts, true), every = city.index, solids = new THREE.Mesh(sift(city, (a, b, c) => Math.max(a.y, b.y, c.y) > SEA_Y - 2.2 && faces(a, b, c, [-36, -2, -30], [36, 36, 30])), far);
+  solids.name = 'skyline'; solids.frustumCulled = false; solids.userData.whole = every; // the bench checks support on all faces
   group.add(solids);
 
   const beam = new THREE.Group();

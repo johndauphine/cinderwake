@@ -115,12 +115,18 @@ export function createSlag(ctx, ground, tCrackle) {
     end(g);
     _p.set(g.pos.x, ground(g.pos.x, g.pos.z) + 0.02, g.pos.z);
     if (g.pool > 0) pool(_p, g.pool, 4.5, 14);
-    S.vfx.explosion?.(_p, { radius: g.blast * 1.3, kind: 'heat' });
+    S.vfx.explosion?.(_p, { radius: g.blast * 3, kind: 'heat' });   // at this size its licks reach as far as it hurts
     S.audio.play?.('explosion', { pos: _p, gain: 0.45, rate: 1.35 });
     const pl = S.player?.pos;
     if (!pl) return;
     const d = Math.hypot(pl.x - _p.x, pl.z - _p.z);
-    if (d < g.blast) S.player.damage?.(g.dmg * (1 - 0.6 * (d / g.blast)), _p.clone());
+    if (d < g.blast && Math.abs(pl.y - _p.y) < 1.2 && inSight(pl)) S.player.damage?.(g.dmg * (1 - 0.6 * (d / g.blast)), _p.clone());
+  }
+
+  /** No stone between the burst at _p and her: a wall stops the splash as it stops the picture of it. */
+  function inSight(pl) {
+    const ph = S.physics;
+    return !ph || ph.stub || !ph.visible || ph.visible(_v.set(_p.x, _p.y + 0.5, _p.z), pl.x, pl.y + 0.8, pl.z);
   }
 
   const heat = (g) => Math.exp(-g.age * 0.45);
@@ -186,9 +192,9 @@ export function createSlag(ctx, ground, tCrackle) {
         if ((p.t -= dt) <= 0) { p.live = false; continue; }
         if (pl && Math.abs(pl.y - p.pos.y) < 0.5 && Math.hypot(pl.x - p.pos.x, pl.z - p.pos.z) < p.r) hot = p;
       }
-      // Standing in slag hurts in ticks, so it reads as separate burns.
+      // Standing in slag hurts in ticks, so it reads as separate burns, and only where glowing slag is drawn under her.
       burn -= dt;
-      if (hot && burn <= 0) { burn = 0.4; S.player.damage?.(hot.dps * 0.4, hot.pos.clone()); }
+      if (hot && burn <= 0 && (S.vfx.slagAt?.(pl) ?? true)) { burn = 0.4; S.player.damage?.(hot.dps * 0.4, hot.pos.clone()); }
     },
   };
 }

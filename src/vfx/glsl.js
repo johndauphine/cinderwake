@@ -78,8 +78,12 @@ export function sceneBridge() {
     fragment: on ? /* glsl */`
       #include <cw_scene>
       float softness(float viewZ, float range){ return cwSoft(-viewZ, range); }
+      uniform float uClear;   // how far to clear the line of aim, 0..1
+      /** Gas thins out round the reticle, so the player can shoot what stands behind it. */
+      float aimed(){ return 1.0 - 0.60 * uClear * smoothstep(0.20, 0.04, length((gl_FragCoord.xy - 0.5 * cwRes.xy) * cwRes.w)); }
     ` : /* glsl */`
       float softness(float viewZ, float range){ return 1.0; }
+      float aimed(){ return 1.0; }
     `,
   };
 }

@@ -1,8 +1,8 @@
 /** Architecture of the foundry: floor, walls, terrace, channel, gates, colonnade, roof and services. */
 import * as THREE from 'three';
-import { cBeam, chainLink, chamferBox, drum, extrude, hexBolt, lathe, noise3, railBar, roofSheet, slab, splitPoly, tube, bendPath, voussoir } from './geo.js';
+import { cBeam, chainLink, chamferBox, crease, drum, extrude, hexBolt, lathe, noise3, railBar, roofSheet, sheetGrid, slab, splitPoly, tube, bendPath, voussoir } from './geo.js';
 import { M, along, facing } from './kit.js';
-import { IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, WORN, v3 } from './fittings.js';
+import { BONE, IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, WORN, v3 } from './fittings.js';
 import {
   BED, BREACH, BRIDGE, BUTTRESS, CHANNEL, COLUMNS, CRUCIBLE, DECK, GAP, GATES, HALF_X, HALF_Z, PROPS, RAMPS, RISERS, STAGES, STAGE_H, TERRACE, WALL, heightAt, onWall, railSegments,
 } from './layout.js';
@@ -38,7 +38,8 @@ export function buildShell(kit, f, props, out) {
       polys = polys.flatMap((q) => splitPoly(q, p, [Math.cos(a), Math.sin(a)]));
       if (rng() < 0.4) break;
     }
-    const base = y + rng.range(-0.02, 0.006), t = rng.range(0.8, 1);
+    // The low light never reaches the west side, so its floor is darker stone: the walls stand out from it.
+    const base = y + rng.range(-0.02, 0.006), t = rng.range(0.8, 1) * (1 - 0.3 * Math.min(1, Math.max(0, (-10 - cx) / 7)));
     for (const p of polys) {
       const g = slab(p, thick, cracked ? 0.018 : 0.026, 0.14);
       kit.add(mat, g, M(cx, base + (cracked ? rng.range(-0.022, 0.004) : 0), cz, 0, rng.range(-0.005, 0.005), rng.range(-0.005, 0.005)), { tint: tint.map((c) => c * t), grime: 0, streak: 0, vary: 0.12, shadow: false });
@@ -388,7 +389,11 @@ export function buildShell(kit, f, props, out) {
       const D = g.depth + 0.12;
       kit.add('basaltBlock', extrude([...throat, [R + 0.9, 0], [R + 0.9, g.h + 1], [-R - 0.9, g.h + 1], [-R - 0.9, 0]], 0.34), M(0, 0, -D), { tint: SOOT, shadow: false });
       f.box('basaltBlock', g.w + 1.7, 0.3, 1.1, 0, -0.17, -D, { tint: SOOT, shadow: false });
-      f.box('basaltBlock', g.w + 1.7, g.h + 1.4, 0.3, 0, (g.h + 1.4) / 2, -D - HEARTH - 0.3, { tint: SOOT, shadow: false });
+      // Basalt housing round throat and chamber: two sides, a back and a lid, standing on the rock outside.
+      const H = g.h + 1.3, back = -D - HEARTH - 0.7, deep = -0.9 - back, side = R + 0.78, zc = (back - 0.9) / 2, hull = { tint: [0.62, 0.64, 0.68], grime: 0 };
+      for (const s of [-1, 1]) f.box('basaltBlock', 0.56, H + 3.6, deep, s * side, H / 2 - 1.8, zc, hull);
+      f.box('basaltBlock', side * 2, H + 3.6, 0.5, 0, H / 2 - 1.8, back + 0.25, hull); f.box('basaltBlock', side * 2, 0.5, deep, 0, H - 0.25, zc, hull);
+      if (g.no === 1) housing(side + 0.28, H, deep, zc);
       for (let i = 0; i < 5; i++) f.stone(g.w / 5 - 0.01, 0.34, 0.34, (i - 2) * (g.w / 5), 0.17, -D - 0.12, 0, { chip: 0.7, tint: [0.8, 0.6, 0.5] });
       // Coke bed: dark lumps over the glow, and fire bars across it.
       f.box('basaltFloor', g.w + 0.3, 0.5, 2.1, 0, 0.14, -D - 1.3, { rx: 0.178, tint: SOOT, grime: 0, shadow: false });
@@ -400,27 +405,82 @@ export function buildShell(kit, f, props, out) {
       // Fire grate in the throat.
       for (let x = -R + 0.25; x < R; x += 0.24) kit.add('blackIron', tube([v3(x, 0, -g.depth + 0.06), v3(x, spring + Math.sqrt(Math.max(0, R * R - x * x)) - 0.05, -g.depth + 0.06)], 0.03, 8, false), null, { tint: RUST });
       f.box('blackIron', g.w, 0.09, 0.09, 0, 1, -g.depth + 0.06); f.box('blackIron', g.w, 0.09, 0.09, 0, 2.2, -g.depth + 0.06);
-      // Lift door parked above the mouth, in guides, on chains.
-      const dy = g.h + 1.75;
-      f.box('rivetPlate', g.w + 0.5, 2.1, 0.1, 0, dy, 0.5, { tint: RUST });
-      for (const y of [-0.9, 0, 0.9]) {
-        f.box('blackIron', g.w + 0.5, 0.16, 0.06, 0, dy + y, 0.57);
-        f.rivets(v3(-R - 0.1, dy + y, 0.6), v3(R + 0.1, dy + y, 0.6), 15, v3(0, 0, 1), 0.026);
-      }
-      for (const s of [-1, 1]) {
-        f.beam(v3(s * (R + 0.42), 0, 0.5), v3(s * (R + 0.42), g.h + 3.6, 0.5), 0.24, 0.2);
-        f.box('blackIron', 0.4, 0.05, 0.42, s * (R + 0.42), 0.025, 0.46);
-        kit.add('blackIron', drum(0.26, 0.12, 20, 0.02), M(s * R * 0.72, g.h + 3.45, 0.5, 0, Math.PI / 2));
-        f.chain(v3(s * R * 0.72 - s * 0.26, dy + 1, 0.5), v3(s * R * 0.72 - s * 0.26, g.h + 3.45, 0.5), 1.1);
-        f.chain(v3(s * R * 0.72 + s * 0.26, g.h + 1.3, 0.72), v3(s * R * 0.72 + s * 0.26, g.h + 3.45, 0.5), 1.1);
-        f.box('blackIron', 0.36, 0.9, 0.24, s * (R * 0.72 + 0.26), g.h + 0.9, 0.74, { c: 0.03 });
-      }
-      f.box('blackIron', g.w + 1.4, 0.2, 0.26, 0, g.h + 3.75, 0.48);
+      if (g.no === 1) liftDoor(g, R); else smokeHood(g);
       f.lamp(v3(R + 1.1, 2.9, 0.12), v3(0, 0, 1));
     });
-    const [bx, bz] = onWall(w, g.at, g.depth + 0.26), [lx, lz] = onWall(w, g.at, 0.4);
+    const [bx, bz] = onWall(w, g.at, g.depth + 0.26), [lx, lz] = onWall(w, g.at, 0.4), [px, pz] = onWall(w, g.at + SIGN[g.wall] * (R + 1.1), -0.9);
     out.fires.push({ pos: v3(bx, 0, bz), yaw: w.yaw, w: g.w, h: g.h, depth: HEARTH, light: v3(lx, 1.5, lz), in: v3(-w.out[0], 0, -w.out[1]) });
+    out.lamps.push({ pos: v3(px, 2.9, pz), power: 40, range: 12 });
   }
+
+  /** The seaward flank of a kiln that shows through the breach: coursed stone, a coping, and its square flue above the wall. */
+  function housing(x, h, deep, zc) {
+    kit.in(M(x, 0, zc, Math.PI / 2), () => {
+      const rows = 7, rh = (h + 0.8) / rows;
+      for (let r = 0; r < rows; r++) for (let u = -deep / 2, i = 0; u < deep / 2 - 0.05; i++) {
+        let w = rng.range(1.2, 2) * (i === 0 && r % 2 ? 0.55 : 1);
+        if (deep / 2 - u - w < 0.6) w = deep / 2 - u;
+        f.stone(w - 0.014, rh - 0.014, 0.7, u + w / 2, -0.8 + rh * (r + 0.5), -0.2 + rng.range(-0.04, 0.04), 0, { chip: 0.6, joint: true, seg: 0.9, streak: 1.1, vary: 0.3, shadow: false });
+        u += w;
+      }
+      for (let i = 0; i < 3; i++) f.stone(deep / 3 - 0.02, 0.3, 1.1, (i - 1) * (deep / 3), h + 0.13, -0.3, 0, { chip: 0.7, seg: 0.9, shadow: false });
+    });
+    const z = zc - 1.1, top = 14.6, rows = 13, rh = (top - h) / rows, wide = (y) => 2.3 - 0.07 * (y - h);
+    kit.add('basaltBlock', new THREE.BoxGeometry(1.4, top - h, 1.4), M(0, (top + h) / 2, z), { tint: SOOT });
+    for (let r = 0; r < rows; r++) {
+      const y = h + rh * (r + 0.5), w = wide(y) + (r === rows - 2 ? 0.36 : 0);
+      f.stone(w, rh - 0.014, w, 0, y, z, (r % 4) * (Math.PI / 2), { chip: 0.8, seg: 0.9, streak: 1.2, vary: 0.35, shadow: false, tint: r > rows - 4 ? SOOT : undefined });
+      if (r % 3 === 1 && r < rows - 2) for (const q of [0, 1]) f.box('blackIron', wide(y) + 0.06, 0.13, wide(y) + 0.06, 0, y + (q - 0.5) * 0.3, z, { tint: RUST, shadow: false });
+    }
+  }
+
+  /** Kiln 1: a red lift door parked above the mouth, in guides, on chains. */
+  function liftDoor(g, R) {
+    const dy = g.h + 1.75, red = { tint: RED, streak: 1.3 };
+    f.box('paintedSteel', g.w + 0.5, 2.1, 0.1, 0, dy, 0.5, red);
+    for (const y of [-0.96, 0.96]) {
+      f.box('blackIron', g.w + 0.5, 0.16, 0.06, 0, dy + y, 0.57);
+      f.rivets(v3(-R - 0.1, dy + y, 0.6), v3(R + 0.1, dy + y, 0.6), 15, v3(0, 0, 1), 0.026);
+    }
+    for (const s of [-1, 1]) for (const x of [0.58, 1]) f.box('paintedSteel', 0.1, 1.76, 0.06, s * x * R, dy, 0.56, red);
+    numeral(g, 0, dy, 0.553, 1.5);
+    for (const s of [-1, 1]) {
+      f.beam(v3(s * (R + 0.42), 0, 0.5), v3(s * (R + 0.42), g.h + 3.6, 0.5), 0.24, 0.2);
+      f.box('blackIron', 0.4, 0.05, 0.42, s * (R + 0.42), 0.025, 0.46);
+      kit.add('blackIron', drum(0.26, 0.12, 20, 0.02), M(s * R * 0.72, g.h + 3.45, 0.5, 0, Math.PI / 2));
+      f.chain(v3(s * R * 0.72 - s * 0.26, dy + 1, 0.5), v3(s * R * 0.72 - s * 0.26, g.h + 3.45, 0.5), 1.1);
+      f.chain(v3(s * R * 0.72 + s * 0.26, g.h + 1.3, 0.72), v3(s * R * 0.72 + s * 0.26, g.h + 3.45, 0.5), 1.1);
+      f.box('blackIron', 0.36, 0.9, 0.24, s * (R * 0.72 + 0.26), g.h + 0.9, 0.74, { c: 0.03 });
+    }
+    f.box('blackIron', g.w + 1.4, 0.2, 0.26, 0, g.h + 3.75, 0.48);
+  }
+
+  /** Kiln 2: no door, but a bone-white smoke hood that flares out over the mouth and draws into a duct through the wall. */
+  function smokeHood(g) {
+    const y0 = g.h + 0.5, h = 2.5, a = g.w / 2 + 0.85, b = 0.78, d0 = 1.5, d1 = 0.72, white = { tint: BONE, streak: 1.4 };
+    const ring = (w, d, y) => [[-w, y, 0.02], [-w, y, d], [w, y, d], [w, y, 0.02]], lo = ring(a, d0, y0), hi = ring(b, d1, y0 + h), pos = [];
+    for (let i = 0; i < 3; i++) for (const p of [lo[i], lo[i + 1], hi[i + 1], lo[i], hi[i + 1], hi[i]]) pos.push(...p);
+    // Soot-black inside, a hand's breadth under the skin.
+    const under = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([lo[0], lo[2], lo[1], lo[0], lo[3], lo[2]].flat(), 3));
+    kit.add('paintedSteel', crease(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)), 0.2), null, white);
+    kit.add('rivetPlate', crease(under, 0.2), M(0, 0.1, 0), { tint: SOOT, shadow: false });
+    // Rolled lip, arris straps, and the duct with its collar.
+    f.box('blackIron', a * 2 + 0.12, 0.2, 0.1, 0, y0 + 0.04, d0, { c: 0.02 }); f.rivets(v3(-a + 0.1, y0 + 0.04, d0 + 0.05), v3(a - 0.1, y0 + 0.04, d0 + 0.05), 17, v3(0, 0, 1), 0.026);
+    for (const s of [-1, 1]) {
+      f.box('blackIron', 0.1, 0.2, d0, s * a, y0 + 0.04, d0 / 2, { c: 0.02 });
+      kit.add('blackIron', chamferBox(0.13, 0.05, Math.hypot(a - b, h, d0 - d1), 0.01), along(v3(s * a, y0, d0), v3(s * b, y0 + h, d1)));
+      // Stays back to the wall, and brackets under the lip.
+      kit.add('blackIron', tube([v3(s * (a - 0.25), y0 + 0.1, d0 - 0.06), v3(s * (a - 0.1), y0 + 2.3, 0.04)], 0.035, 8), null, { tint: RUST });
+      kit.add('rivetPlate', extrude([[0, 0], [1.15, 0.86], [1.15, 0.98], [0, 0.98]], 0.09), M(s * (a - 0.06), y0 - 1.02, 0, -Math.PI / 2), { tint: RUST });
+    }
+    f.box('blackIron', b * 2 + 0.2, 0.16, d1 + 0.16, 0, y0 + h, d1 / 2, { c: 0.02 });
+    f.box('paintedSteel', b * 2 - 0.1, 1.1, d1 - 0.06, 0, y0 + h + 0.5, d1 / 2 - 0.03, white); f.box('blackIron', b * 2 + 0.06, 0.14, d1 + 0.08, 0, y0 + h + 1.05, d1 / 2, { c: 0.02 });
+    const t = 0.44, lean = Math.atan2(d0 - d1, h);
+    numeral(g, 0, y0 + h * t, d0 + (d1 - d0) * t + 0.008, 1.5, -lean);
+  }
+
+  /** The gate's number, painted in the current frame for signs.js to draw. */
+  function numeral(g, x, y, z, size, rx = 0) { out.numerals.push({ no: g.no, dark: g.no > 1, m: kit.top.clone().multiply(M(x, y, z, 0, rx, 0, size)) }); }
 
   function sluice(g) {
     const w = WALL[g.wall], [ox, oz] = onWall(w, g.at, 0), R = g.w / 2, sg = SIGN[g.wall];
@@ -450,8 +510,10 @@ export function buildShell(kit, f, props, out) {
       for (let i = 0; i < 14; i++) { const x = rng.range(-0.8, 0.8) * r, l = rng.range(0.15, 0.5), y0 = cy - Math.sqrt(r * r - x * x) + 0.03; kit.add('rope', tube([v3(x, y0, Z + 0.2), v3(x + 0.02, y0 - l * 0.5, Z + 0.28), v3(x, Math.max(0.03, y0 - l), Z + 0.27)], (t) => 0.02 * (1 - t * 0.7), 5, false), null, { tint: [0.34, 0.5, 0.28] }); }
       paving(-R, R, -g.depth, 0, 0, { max: 1.6, mat: 'wetConcrete', tint: [0.6, 0.7, 0.66] });
       // Raised gate leaf with stiffeners, lifting screws and a cross head.
-      const gy = g.h + 0.35, gh = 1.9;
-      f.box('rivetPlate', g.w, gh, 0.1, 0, gy, 0.42, { tint: TEAL, streak: 1.3 });
+      const gy = g.h + 0.35, gh = 1.9, coat = g.no === 3 ? TEAL : OCHRE;
+      f.box('paintedSteel', g.w, gh, 0.1, 0, gy, 0.42, { tint: coat, streak: 1.3 });
+      kit.add('paintedSteel', drum(0.78, 0.06, 30), M(0, gy, 0.63, 0, Math.PI / 2), { tint: BONE, streak: 1 }); f.boltRing(v3(0, gy, 0.66), v3(0, 0, 1), 0.69, 8, 0.024);
+      numeral(g, 0, gy, 0.668, 1.16);
       for (const y of [-0.8, -0.28, 0.28, 0.8]) {
         kit.add('blackIron', cBeam(g.w, 0.16, 0.12, 0.02), M(0, gy + y, 0.47, Math.PI / 2), { tint: RUST });
         f.rivets(v3(-R + 0.12, gy + y, 0.6), v3(R - 0.12, gy + y, 0.6), 14, v3(0, 0, 1), 0.024);
@@ -463,9 +525,18 @@ export function buildShell(kit, f, props, out) {
         f.box('blackIron', 0.4, 0.36, 0.36, s * R, g.h + 2.95, 0.5, { c: 0.04 });
       }
       f.box('blackIron', g.w + 0.7, 0.26, 0.3, 0, g.h + 2.75, 0.46);
-      kit.add('paintedSteel', new THREE.TorusGeometry(0.42, 0.03, 8, 28), M(0, g.h + 3.05, 0.66), { tint: RED });
-      for (let i = 0; i < 3; i++) f.box('paintedSteel', 0.82, 0.035, 0.03, 0, g.h + 3.05, 0.66, { rz: i * 1.047, tint: RED });
-      kit.add('brass', drum(0.07, 0.2, 10), M(0, g.h + 3.05, 0.6, 0, Math.PI / 2));
+      // The west leaf is wound up by hand; the sea leaf hangs on two great balance wheels.
+      const wheel = (x, y, r, tint) => {
+        kit.add('paintedSteel', new THREE.TorusGeometry(r, r * 0.075, 8, 30), M(x, y, 0.66), { tint });
+        for (let i = 0; i < 3; i++) f.box('paintedSteel', r * 1.95, r * 0.085, 0.035, x, y, 0.66, { rz: i * 1.047, tint });
+        kit.add('brass', drum(r * 0.17, 0.2, 10), M(x, y, 0.6, 0, Math.PI / 2));
+      };
+      if (g.no === 3) wheel(0, g.h + 3.05, 0.42, RED);
+      else for (const s of [-1, 1]) {
+        wheel(s * 1.15, g.h + 3.95, 1.02, OCHRE);
+        for (const t of [-0.55, 0.55]) f.beam(v3(s * 1.15 + t, g.h + 2.85, 0.4), v3(s * 1.15, g.h + 3.95, 0.4), 0.14, 0.12);
+        f.chain(v3(s * 2.17, g.h + 2.3, 0.68), v3(s * 2.17, g.h + 3.95, 0.68), 1.2); f.box('blackIron', 0.5, 1.2, 0.34, s * 2.17, g.h + 1.7, 0.7, { c: 0.04 });
+      }
       // Weed and scale ropes hanging from the lip.
       for (let i = 0; i < 16; i++) { const x = rng.range(-R, R), l = rng.range(0.15, 0.7); kit.add('rope', tube([v3(x, gy - gh / 2, 0.44), v3(x + 0.03, gy - gh / 2 - l * 0.5, 0.46), v3(x, gy - gh / 2 - l, 0.45)], (t) => 0.018 * (1 - t * 0.7), 5, false), null, { tint: [0.4, 0.55, 0.36] }); }
       f.lamp(v3(sg * (R + 1.2), 2.7 - g.y, 0.1), v3(0, 0, 1));
@@ -473,6 +544,9 @@ export function buildShell(kit, f, props, out) {
     const [bx, bz] = onWall(w, g.at, g.depth - 0.1), [lx, lz] = onWall(w, g.at + R + 1.2, -0.55), [fx, fz] = onWall(w, g.at, -0.4);
     out.falls.push({ pos: v3(fx, g.y, fz), back: v3(bx, g.y, bz), yaw: w.yaw, w: g.w, h: g.h, id: g.id, in: v3(-w.out[0], 0, -w.out[1]) });
     out.lamps.push({ pos: v3(lx, 2.7, lz), power: 24, range: 11 });
+    // Cold light off the falling water.
+    const [cx, cz] = onWall(w, g.at, -0.7);
+    out.glows.push({ pos: v3(cx, g.y + 1.9, cz), color: 0x86b9cc, power: 34, range: 13 });
   }
 
   // ---------------------------------------------------------------- iron roof
@@ -539,8 +613,8 @@ export function buildShell(kit, f, props, out) {
     const sheet = (x, y, z, pitch) => {
       const w = rng.range(4.1, 4.4), loose = rng(), slip = loose < 0.16, hang = loose > 0.92;
       const down = Math.sign(x) * (slip ? rng.range(0.3, 0.9) : 0);
-      // Slipped panels slide down the slope and swing on the fixing that held; hanging ones drop off the upper purlin.
-      const m = hang ? M(x + Math.sign(x) * 1.2, y - 0.75, z, rng.range(-0.08, 0.08), 0, pitch * 1.0 - Math.sign(x) * 0.62) : M(x + down, y + down * pitch + (slip ? 0.05 : 0), z, slip ? rng.range(-0.16, 0.16) : 0, 0, pitch);
+      // Slipped panels slide down the slope and swing on the fixing that held; hanging ones came off the upper purlin and swing from the lower.
+      const side = Math.sign(x), m = hang ? M(x + side * (2 - 1.94 * Math.cos(0.62)), y + side * 2 * pitch - 1.94 * Math.sin(0.62), z, rng.range(-0.03, 0.03), 0, side * 0.62) : M(x + down, y + down * pitch + (slip ? 0.05 : 0), z, slip ? rng.range(-0.16, 0.16) : 0, 0, pitch);
       kit.in(m, () => {
         const g = roofSheet(w, rng.range(1.86, 1.94), rng, rng.range(0.25, 1)), { at } = g.userData;
         kit.add('roofSheet', g, null, { tint: rng.pick([RUST, [0.7, 0.82, 0.8], [0.8, 0.84, 0.86]]), grime: 0, vary: 0.3 });
@@ -574,16 +648,28 @@ export function buildShell(kit, f, props, out) {
     // Broken west runway hangs from its last bracket.
     f.beam(v3(-15.05, 9.2, -5), v3(-14.7, 7.9, -1.6), 0.6, 0.3, { tint: RUST });
     const z = -11.8, y = 10.05;
+    // Girders that worked for decades over the melt: rust runs down from the rivets and soot lies where the heat rose.
+    const N = 52, pitch = 29.6 / (N - 1), lot = (i, k) => { const q = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return q - Math.floor(q); };
+    const wide = (i) => 0.03 + 0.07 * lot(i, 1) ** 2, weathered = (p, rgb) => {
+      const i = Math.round((p.x + 14.8) / pitch), h = y + 0.33 - p.y, run = lot(i, 2) < 0.3 ? 0 : Math.max(0, 1 - Math.abs(p.x + 14.8 - i * pitch) / wide(i));
+      const rust = h < -0.01 ? 0 : run * (0.55 + 0.45 * lot(i, 3)) * Math.max(0, 1 - h / (0.3 + 0.6 * lot(i, 4)));
+      const over = Math.exp(-((p.x / 6) ** 2)) * (p.z > z ? 1 : 0.3), soot = Math.min(0.8, over * (0.5 + 0.3 * h) * (0.7 + 0.7 * noise3(p.x * 0.7, p.y * 1.6, 3)) + 0.25 * noise3(p.x * 0.35, p.y * 2, 8));
+      const k = 1 - soot, worn = [1 - 0.3 * rust, 1 - 0.68 * rust, 1 - 0.74 * rust];
+      for (let c = 0; c < 3; c++) rgb[c] *= k * worn[c] + 0.012;
+    };
+    const cols = [-14.97]; for (let i = 0; i < N; i++) for (const t of [-1, 0, 1]) cols.push(-14.8 + i * pitch + t * wide(i)); cols.push(14.97);
+    const skin = sheetGrid(cols, [-0.37, -0.22, 0.06, 0.325, 0.37]);
     for (const s of [-0.85, 0.85]) {
-      kit.add('paintedSteel', chamferBox(30, 0.78, 0.34, 0.02), M(0, y, z + s), { tint: OCHRE, streak: 1.2 });
+      kit.add('blackIronOchre', chamferBox(30, 0.78, 0.34, 0.02), M(0, y, z + s), { streak: 1.2, wash: weathered });
+      kit.add('blackIronOchre', skin, M(0, y, z + s + Math.sign(s) * 0.176, s > 0 ? 0 : Math.PI), { streak: 0, vary: 0, shadow: false, still: true, wash: weathered });
       for (const h of [-0.33, 0.33]) f.rivets(v3(-14.8, y + h, z + s + Math.sign(s) * 0.17), v3(14.8, y + h, z + s + Math.sign(s) * 0.17), 52, v3(0, 0, Math.sign(s)), 0.022);
-      for (let x = -14; x <= 14; x += 2) f.box('paintedSteel', 0.05, 0.7, 0.05, x, y, z + s + Math.sign(s) * 0.18, { tint: OCHRE });
+      for (let x = -14; x <= 14; x += 2) f.box('blackIronOchre', 0.05, 0.7, 0.05, x, y, z + s + Math.sign(s) * 0.18, { wash: weathered });
     }
     for (const s of [-1, 1]) {
       f.box('blackIron', 0.5, 0.42, 3.4, s * 15.05, 9.82, z, { c: 0.03 });
       for (const t of [-1.2, 1.2]) kit.add('blackIron', drum(0.24, 0.14, 20, 0.02), M(s * 15.05, 9.72, z + t, 0, 0, Math.PI / 2), { tint: IRON });
     }
-    f.box('blackIron', 2, 0.34, 2.4, 6.2, y + 0.5, z, { c: 0.03 }); f.box('paintedSteel', 1.1, 0.62, 1.2, 6, y + 0.95, z, { tint: OCHRE, c: 0.05 });
+    f.box('blackIron', 2, 0.34, 2.4, 6.2, y + 0.5, z, { c: 0.03 }); f.box('blackIronOchre', 1.1, 0.62, 1.2, 6, y + 0.95, z, { c: 0.05 });
     kit.add('blackIron', drum(0.3, 1.5, 22, 0.03), M(6.9, y + 0.9, z, 0, Math.PI / 2));
     out.hangs.push({ kind: 'ladle', pivot: v3(6.2, y + 0.3, z), len: 4.2, r: 1, h: 1.7, sway: 0.012, hot: true });
     out.hangs.push({ kind: 'hook', pivot: v3(-7.4, 11, -6), len: 4.4, sway: 0.035 }, { kind: 'ladle', pivot: v3(8.4, 11, 5), len: 4.7, r: 0.62, h: 1.05, sway: 0.022 });

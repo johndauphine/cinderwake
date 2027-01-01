@@ -82,11 +82,13 @@ export function tidebreaker(kit) {
       K(G.spring(0.0046, 0.001, 0.036, 6, 5), 'brass', { at: [-0.0125, BORE + y, 0.112], micro: true });
     }
 
-    // Top cover: ribbed heat guard with a carrying channel for the pressure line.
+    // Top cover: ribbed heat guard with a carrying channel for the pressure line. Its ribs and the trunnion draw heat back from
+    // the breech, and they face the shooter, who reads the gun's heat from them.
+    const drawn = (x, y, z) => 0.42 + 0.46 * Math.max(0, Math.min(1, (z - 0.05) / 0.14));
     K(plate([[-0.03, 0.158, 0.002], [0.2, 0.158, 0.002], [0.2, 0.17, 0.004], [0.188, 0.175, 0.004], [-0.014, 0.175, 0.004], [-0.03, 0.166, 0.004]], 0.036, { bevel: 0.002 }), 'blackIron');
-    for (let i = 0; i < 11; i++) K(plate(rect(-0.0022, -0.0022, 0.0022, 0.0022, 0.0009), 0.028, { bevel: 0.0009 }), 'blackIron', { at: [0, 0.1765, 0.052 + i * 0.0125], micro: true });
+    for (let i = 0; i < 11; i++) K(plate(rect(-0.0022, -0.0022, 0.0022, 0.0022, 0.0009), 0.028, { bevel: 0.0009 }), 'blackIron', { at: [0, 0.1765, 0.052 + i * 0.0125], micro: true, glow: drawn });
     // Trunnion.
-    K(plate([[0.196, 0.066, 0.004], [0.232, 0.076, 0.004], [0.232, 0.158, 0.006], [0.196, 0.165, 0.005]], 0.064, { bevel: 0.0035 }), 'blackIron');
+    K(plate([[0.196, 0.066, 0.004], [0.232, 0.076, 0.004], [0.232, 0.158, 0.006], [0.196, 0.165, 0.005]], 0.064, { bevel: 0.0035 }), 'blackIron', { glow: (x, y) => 0.4 + 0.45 * Math.max(0, Math.min(1, (y - 0.08) / 0.07)) });
     kit.fasten(G.hexBolt(0.0052), 'brass', [[-0.032, 0.088, 0.214], [-0.032, 0.146, 0.214]], [-1, 0, 0]);
     kit.fasten(G.hexBolt(0.0052), 'brass', [[0.032, 0.088, 0.214], [0.032, 0.146, 0.214]], [1, 0, 0]);
     // Weld where the trunnion meets the core.
@@ -165,7 +167,7 @@ export function tidebreaker(kit) {
         // Each louvre is a dished blade hinged along its top edge.
         K(plate([[-0.0245, -0.032, 0.005], [0.0245, -0.032, 0.005], [0.0245, 0.003, 0.002], [-0.0245, 0.003, 0.002]], 0.0028, { bevel: 0.0011 }), 'paintedSteel', { at: [s * 0.0405, 0.142, z], bone, tone: 0.75 });
         for (let k = 0; k < 2; k++) K(plate(slot(-0.017, 0, 0.017, 0, 0.0022, 2), 0.0024, { bevel: 0.001, lo: true }), 'paintedSteel', { at: [s * 0.0421, 0.121 + k * 0.0095, z], bone, tone: 0.75, micro: true });
-        K(turn([[-0.026, 0], [-0.026, 0.0034], [0.026, 0.0034], [0.026, 0]], { segs: 8, round: 0.0007 }), 'brass', { at: [s * 0.0405, 0.1445, z], bone });
+        K(turn([[-0.026, 0], [-0.026, 0.0034], [0.026, 0.0034], [0.026, 0]], { segs: 8, round: 0.0007 }), 'brass', { at: [s * 0.0405, 0.1445, z], bone, glow: (x, y, z) => 0.85 * hot(x, y, z) });
       }
       kit.fasten(G.rivet(0.0036), 'blackIron', [0.2295, 0.2935, 0.3555, 0.4175].map((z) => [s * 0.0407, 0.1035, z]).concat([[s * 0.0407, 0.128, 0.505]]), [s, 0, 0]);
       // Belly pan flange.
@@ -173,7 +175,7 @@ export function tidebreaker(kit) {
     }
     K(plate(rect(-0.036, 0.23, 0.036, 0.512, 0.004).map(([x, z, r]) => [z, x, r]), 0.005, { plane: 'top', bevel: 0.0016 }), 'blackIron', { at: [0, 0.0795, 0] });
     // Spine: raised strip with vent slots, stencilled.
-    K(plate(rect(0.224, -0.026, 0.51, 0.026, 0.008), 0.0045, { plane: 'top', bevel: 0.0016, holes: Array.from({ length: 7 }, (_, i) => slot(0.253 + i * 0.038, -0.013, 0.253 + i * 0.038, 0.013, 0.007, 3)) }), 'paintedSteel', { at: [0, 0.1595, 0], tone: 0.6 });
+    K(plate(rect(0.224, -0.026, 0.51, 0.026, 0.008), 0.0045, { plane: 'top', bevel: 0.0016, holes: Array.from({ length: 7 }, (_, i) => slot(0.253 + i * 0.038, -0.013, 0.253 + i * 0.038, 0.013, 0.007, 3)) }), 'paintedSteel', { at: [0, 0.1595, 0], tone: 0.6, glow: (x, y, z) => 0.62 * hot(x, y, z) });
     // Hot core just under the slots: from behind they are seen at a low angle, where anything deeper would be hidden by their edges.
     K(plate(rect(0.24, -0.0215, 0.494, 0.0215, 0.001), 0.006, { plane: 'top', bevel: 0.0006, lo: true }), 'verdigrisCopper', { at: [0, 0.1575, 0], glow: (x, y, z) => Math.min(0.9, 0.4 + 0.54 * hot(x, y, z)) });
     kit.fasten(G.slotScrew(0.0034), 'brass', [[-0.02, 0.1617, 0.234], [0.02, 0.1617, 0.234], [-0.02, 0.1617, 0.501], [0.02, 0.1617, 0.501]], [0, 1, 0]);

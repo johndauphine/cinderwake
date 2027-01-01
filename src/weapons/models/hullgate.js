@@ -37,10 +37,13 @@ export function hullgate(kit) {
   kit.contact([0, 0.155, 0.02], 0.045, 0.7);
   kit.contact([-0.04, 0.066, 0], 0.04, 0.6);
 
+  // Down the bore it is brightest in the middle of the far end, and the walls darken all the way out to a black rim.
+  const bore = (x, y, z) => { const r = Math.hypot(Math.abs(x) - GAP, y - BORE); return r > 0.0225 ? 0 : Math.max(0, 0.85 - 5.4 * (z - 0.42)) * (1 - 0.5 * (r / 0.0205) ** 2); };
+
   // Bores.
   for (const s of [-1, 1]) {
     K(turn([[0.145, 0], [0.145, 0.034], [0.168, 0.034], [0.174, 0.0275], [0.49, 0.0262], [0.49, 0.024]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => hot(x, y, z) * 0.95 });
-    K(turn([[0.548, 0.0215], [0.548, 0.0298], [0.552, 0.0325], [0.572, 0.0325], [0.578, 0.0295], [0.578, 0.0232], [0.57, 0.0205], [0.42, 0.0205], [0.42, 0]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: (x, y, z) => (Math.hypot(Math.abs(x) - GAP, y - BORE) < 0.0225 ? 0.35 : 0.02) });
+    K(turn([[0.548, 0.0215], [0.548, 0.0298], [0.552, 0.0325], [0.572, 0.0325], [0.578, 0.0295], [0.578, 0.0232], [0.57, 0.0205], [0.53, 0.0205], [0.49, 0.0205], [0.45, 0.0205], [0.42, 0.0205], [0.42, 0.011], [0.42, 0]], { segs: 32 }), 'blackIron', { at: [s * GAP, BORE, 0], glow: bore });
     for (const z of [0.205, 0.415]) K(turn([[z - 0.007, 0.0265], [z - 0.007, 0.0302], [z + 0.007, 0.0302], [z + 0.007, 0.0265]], { segs: 32 }), 'brass', { at: [s * GAP, BORE, 0] });
   }
 

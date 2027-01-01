@@ -29,7 +29,7 @@ const CYCLES = {
 const STEP = 1 / 60, PLANT = new THREE.Vector3(0.22, 1.05, -0.09), OVER = { face: new THREE.Vector3(0, 0, -0.25), dir: new THREE.Vector3(0, 0, 1), depth: 0.5, top: 1.05 };
 
 export async function lab(ctx, api) {
-  const { anim, rig, pose } = api, params = ctx.params, lens = new THREE.Vector3();
+  const { anim, rig, pose, stow } = api, params = ctx.params, lens = new THREE.Vector3();
   api.control = false; api.cam.enabled = false;
   // She is always judged armed. Opened without the weapons system, the bench brings it in itself.
   if (!ctx.systems.weapons) {
@@ -65,12 +65,13 @@ export async function lab(ctx, api) {
       slab.position.set(0, 0.525, 0); slab.rotation.y = 0; pose.plant = PLANT; pose.over = OVER;
     } else if (wall) { slab.position.set(pose.pos.x - 0.71, 0.525 * slab.scale.y, pose.pos.z); slab.rotation.y = Math.PI / 2; }
     pose.facing = 0; pose.grounded = true; pose.aim = !!c.aim; pose.firing = !!c.firing; pose.run = !!c.run; pose.low = c.low || 0; pose.cover = c.cover || null; pose.coverSide = 1; pose.blind = !!c.blind;
-    pose.aimPitch = c.pitch || 0; pose.aimYaw = c.aimTurn || 0; pose.weapon = ctx.systems.weapons?.current?.object || null;
+    pose.aimPitch = c.pitch || 0; pose.aimYaw = c.aimTurn || 0; pose.weapon = (ctx.systems.weapons?.held || ctx.systems.weapons?.current)?.object || null;
     pose.vent = !!c.venting && t % c.venting < c.open;
     if (c.act && !anim.action && !frozen) { t = 0; anim.play(...c.act); }
     if (c.throwing) { const k = t % c.throwing; if (k <= dt * 1.01) anim.throwHold(); if (k >= 0.45 && k - dt < 0.45) anim.throwRelease(); }
     if (c.hit) { const k = t % c.hit; if (k <= dt * 1.01) anim.hit(0.4, -0.9, 1.1); }
     anim.update(dt, pose);
+    if (pose.weapon && stow.bay.children.length) stow.settle(dt, ctx.systems.weapons.guns, ctx.systems.weapons.held?.id || null, anim.swapping, pose.pos.y, 1, anim.balled);
     for (const s of ['L', 'R']) {
       now.setFromMatrixPosition(rig.bones[`toe${s}`].matrixWorld);
       if (anim.feet[s].down && now.y < 0.07) { slipSum += Math.hypot(now.x - prev[s].x, now.z - prev[s].z) / dt; slipN++; }

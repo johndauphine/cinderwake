@@ -15,7 +15,7 @@ function boxDistance(c, x, z) {
 
 export function buildNav(colliders) {
   const height = new Float32Array(N), clear = new Float32Array(N), blocks = new Uint8Array(N), region = new Int16Array(N).fill(-1);
-  const solids = colliders.filter((c) => !c.ground);
+  const solids = colliders.filter((c) => !c.ground && c.solid !== false);
   const cx = (i) => X0 + (i % NX) * CELL, cz = (i) => Z0 + Math.floor(i / NX) * CELL;
 
   /** Metres of free space around a point for a standing body, capped at 3; also stops at drops. */

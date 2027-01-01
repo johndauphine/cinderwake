@@ -24,11 +24,19 @@ export function shard(e, dt, env) {
   shardGait.hz = clamp(speed / (1.05 + speed * 0.2), 0.9, 2.8); shardGait.swing = 0.42 + gallop * 0.04; shardGait.lift = 0.11 + gallop * 0.12;
   // At speed the blades pull through under the chest instead of pecking ahead of it.
   shardGait.homes[0][1] = shardGait.homes[1][1] = SHARD_HOMES[0][1] - gallop * 0.26;
-  const air = e.rise > 0.03 || (act.name === 'leap' && k > LEAP.go && k < LEAP.go + LEAP.air + 0.06);
-  if (!air) gait(e, dt, shardGait, env.ground, env.step);
+  // The leap in shares of its flight, 0 as it goes and 1 as it lands, and the seconds since.
+  const leap = act.name === 'leap', f01 = leap ? (k - LEAP.go) / LEAP.air : 0, down = leap ? (f01 - 1) * LEAP.air * act.dur : 0;
+  const air = e.rise > 0.03 || (f01 > 0 && down < 0.075);
+  if (air) e.aloft = true;
+  else {
+    if (e.aloft) { e.aloft = false; for (let i = 0; i < 4; i++) { const o = i * FOOT; e.feet[o + 1] = env.ground(e.feet[o], e.feet[o + 2]); e.feet[o + 6] = -1; } }
+    gait(e, dt, shardGait, env.ground, env.step);
+  }
 
   // Leap: drop into a coil with the throat raised and burning, hold it for half a second, then go. Slash: rear up on the hind legs, blade high.
-  const coil = act.name === 'leap' ? pulse(k, 0, 0.07, LEAP.go - 0.02, LEAP.go + 0.03) : 0, fly = act.name === 'leap' ? pulse(k, LEAP.go, LEAP.go + 0.07, LEAP.go + LEAP.air, LEAP.go + LEAP.air + 0.12) : 0;
+  const coil = act.name === 'leap' ? pulse(k, 0, 0.07, LEAP.go - 0.02, LEAP.go + 0.03) : 0;
+  // In flight it throws its head and both blades up, cuts down with them over the last half, and folds on to its feet.
+  const soar = leap ? pulse(f01, 0, 0.22, 0.45, 0.8) : 0, chop = leap ? ease((f01 - 0.5) / 0.3) : 0, crash = leap ? pulse(down, -0.02, 0.06, 0.13, 0.4) : 0;
   const rear = act.name === 'slash' ? pulse(k, 0, 0.42, 0.5, 0.6) : 0, cut = act.name === 'slash' ? pulse(k, 0.5, 0.58, 0.68, 0.95) : 0;
   const stun = act.name === 'stagger' ? pulse(k, 0, 0.12, 0.75, 1) : 0;
   // At a run the blades strike in turn, so it bounds twice a cycle and swings its shoulders from one to the other.
@@ -36,8 +44,8 @@ export function shard(e, dt, env) {
   const roll = spring(e, 1, clamp(-e.turn * 0.12 + e.accS * 0.02, -0.4, 0.4), 2.6, 0.5, dt), coilS = spring(e, 0, coil, 4, 0.6, dt), rearS = spring(e, 13, rear - cut * 0.35, 3.4, 0.55, dt);
   const die = buckle(e), hit = jolted(e);
   const breathe = Math.sin(e.time * 2.1 + e.seed * 6) * 0.008 * (1 - gallop);
-  const pitch = 0.07 + swing * 0.17 - rearS * 0.62 + coilS * 0.14 - fly * 0.12 + fx * 0.6 + hit.pitch * 0.17 + stun * 0.2 + die.sag * 0.42 - die.tip * 0.3;
-  p.root(id.body, e.pos.x + hit.x * 0.09, e.pos.y + e.rise + SH.stand + breathe + Math.cos(e.phase * TAU * 2) * mix(0.012, 0.04, gallop) - coilS * 0.3 + rearS * 0.13 - stun * 0.2 - die.sag * 0.34 - die.tip * 0.28, e.pos.z + hit.z * 0.09, e.yaw + fy, pitch, roll + fz + reach * 0.07 + hit.roll * 0.2 + stun * Math.sin(e.time * 9) * 0.1 - die.tip * (die.x < 0 ? -1 : 1) * 1.15 + die.wobble * 0.2);
+  const pitch = 0.07 + swing * 0.17 - rearS * 0.62 + coilS * 0.14 - soar * 0.34 + chop * (1 - ease(down / 0.3)) * 0.2 + fx * 0.6 + hit.pitch * 0.17 + stun * 0.2 + die.sag * 0.42 - die.tip * 0.3;
+  p.root(id.body, e.pos.x + hit.x * 0.09, e.pos.y + e.rise + SH.stand + breathe + Math.cos(e.phase * TAU * 2) * mix(0.012, 0.04, gallop) - coilS * 0.3 - crash * 0.26 + rearS * 0.13 - stun * 0.2 - die.sag * 0.34 - die.tip * 0.28, e.pos.z + hit.z * 0.09, e.yaw + fy, pitch, roll + fz + reach * 0.07 + hit.roll * 0.2 + stun * Math.sin(e.time * 9) * 0.1 - die.tip * (die.x < 0 ? -1 : 1) * 1.15 + die.wobble * 0.2);
   // The spine is a loose coupling: chest and rump flex against each other through the stride.
   const flex = swing * 0.24 + coilS * 0.3;
   p.rot(id.chest, -flex * 0.6 + rearS * -0.2, clamp(e.lookYaw * 0.3 + e.turn * 0.05, -0.4, 0.4) + reach * 0.16, 0);
@@ -50,8 +58,11 @@ export function shard(e, dt, env) {
   for (let i = 0; i < 4; i++) {
     const o = i * FOOT, fore = i < 2, sign = i % 2 ? -1 : 1, side = sign > 0 ? 'L' : 'R';
     if (air) {
-      // In flight the blades reach and the hind legs trail.
-      const x = sign * (fore ? 0.24 : 0.13), z = fore ? mix(0.3, 0.85, fly) : -0.62, y = fore ? mix(0.25, 0.5, fly) : 0.3, r = 1 - Math.exp(-13 * dt);
+      // The blades go up and come down in front; the hind legs trail, then swing under to take the landing.
+      const plant = ease(down / 0.07), tuck = ease((f01 - 0.4) / 0.5), low = clamp(e.rise / 0.4), r = 1 - Math.exp(-(leap ? 32 : 13) * dt);
+      let x = sign * (fore ? 0.24 : 0.13), z = fore ? 0.3 : -0.62, y = (fore ? 0.25 : 0.3) * low;
+      if (leap && fore) { x = sign * mix(mix(0.5, 0.13, chop), SH.foreX + 0.06, plant); z = mix(mix(0.42, 1.14, chop), SH.foreZ + 0.22, plant); y = mix(mix(1.75, 0.55, chop), 0, plant); }
+      else if (leap) { x = sign * mix(0.13, 0.2, tuck); z = mix(-0.72, SH.hindZ + 0.1, tuck); y = mix(0.3, 0, tuck); }
       f[o] = mix(f[o], e.pos.x + x * c + z * s, r); f[o + 2] = mix(f[o + 2], e.pos.z - x * s + z * c, r); f[o + 1] = mix(f[o + 1], e.pos.y + e.rise + y, r); f[o + 6] = -1;
     }
     let x = f[o], y = f[o + 1], z = f[o + 2];
@@ -63,6 +74,7 @@ export function shard(e, dt, env) {
       const a = mix(0.7, -0.75, ease((k - 0.5) / 0.12)) * sign, w = cut, lx = Math.sin(a) * 0.95, lz = Math.cos(a) * 1.05;
       x = mix(x, e.pos.x + lx * c + lz * s, w); y = mix(y, e.pos.y + 0.62, w); z = mix(z, e.pos.z - lx * s + lz * c, w);
     }
+    e.tread[i * 3] = x; e.tread[i * 3 + 1] = y; e.tread[i * 3 + 2] = z;
     if (fore) {
       const out = sign * 0.42;
       p.limb(id[`fore${side}`], id[`blade${side}`], SH.upper, SH.blade, x, y, z, out * c - 0.8 * s, 0.75, -out * s - 0.8 * c);
@@ -137,6 +149,7 @@ function topple(e, k) {
   return ruin;
 }
 
+const SPAN = (SA.upper + SA.lower) * 0.975; // how far from its hip a foot may be
 const SAINT_HOMES = LEGS.map((a) => [Math.sin(a) * SA.reach, Math.cos(a) * SA.reach * 1.06]);
 const saintGait = { homes: SAINT_HOMES, offsets: [0, 0.34, 0.67, 0.5, 0.84, 0.17], swing: 0.3, lift: 0.62, hz: 0.42, slack: 0.22 };
 
@@ -144,9 +157,16 @@ export function saint(e, dt, env) {
   const p = e.pose, id = saintRig.id, act = e.act, k = act.k;
   facing(e, 3.6, 0.8, 0.6);
   const speed = Math.hypot(e.vel.x, e.vel.z);
-  saintGait.hz = clamp(speed / 1.9 + Math.abs(e.turn) * 0.35, 0.3, 0.85);
+  // At a run the steps grow longer and higher, hardly quicker, and the body sinks to give the legs their reach.
+  const run = e.run = damp(e.run || 0, clamp((speed - 2.4) / 2.8), 3, dt);
+  saintGait.hz = clamp(speed / 1.9 + Math.abs(e.turn) * 0.35, 0.3, 0.85) + 0.22 * run; saintGait.swing = 0.3 + 0.09 * run; saintGait.lift = 0.62 + 0.3 * run;
   const stance = (1 - saintGait.swing) / saintGait.hz;
   saintGait.choose = (i, x, z, T, out) => env.footing.choose(e, i, x, z, e.pos.x + e.vel.x * T, e.pos.z + e.vel.z * T, e.vel.x * stance, e.vel.z * stance, e.yaw + LEGS[i], SA, out);
+  // The body may have turned or slowed since the spot was chosen: the foot comes down where the leg can still stand.
+  saintGait.within = (i, h) => {
+    const a = e.yaw + LEGS[i], hx = e.pos.x + Math.sin(a) * SA.hipR, hz = e.pos.z + Math.cos(a) * SA.hipR, out = Math.hypot(h.atX - hx, h.atZ - hz), room = Math.sqrt(Math.max(0.04, SPAN * SPAN - (SA.stand + e.pos.y - h.y) ** 2)) * 0.92;
+    if (out > room) { h.atX = hx + ((h.atX - hx) * room) / out; h.atZ = hz + ((h.atZ - hz) * room) / out; }
+  };
   const down = act.name === 'fall' ? topple(e, k) : null;
   if (!e.holds) {
     // First pose: stand it on footholds rather than on the plan.
@@ -171,7 +191,7 @@ export function saint(e, dt, env) {
   let mean = 0;
   for (let i = 0; i < 6; i++) mean += e.feet[i * FOOT + 1] / 6;
   e.level = damp(e.level ?? mean, Math.min(mean, e.pos.y + 0.6), 4, dt);
-  const sway = Math.sin(e.phase * TAU), y = e.level + e.rise + (down ? down.y : SA.stand + Math.sin(e.time * 0.8) * 0.035) + jolt * 0.07 + rise * 0.3 - land * 0.42 - spring(e, 23, load, 1.9, 0.6, dt) * 0.46 + fling * 0.16 - stun * 0.85, hit = jolted(e);
+  const sway = Math.sin(e.phase * TAU), y = e.level + e.rise + (down ? down.y : SA.stand - run * 0.28 + Math.sin(e.time * 0.8) * 0.035) + jolt * 0.07 + rise * 0.3 - land * 0.42 - spring(e, 23, load, 1.9, 0.6, dt) * 0.46 + fling * 0.16 - stun * 0.85, hit = jolted(e);
   const lie = down ? down.tip : 0, sx = down ? down.slide * e.push.x : sway * 0.07 * e.pace, sz = down ? down.slide * e.push.z : 0, cb = Math.cos(e.yaw), sb = Math.sin(e.yaw);
   p.root(id.body, e.pos.x + hit.x * 0.05 + sx * cb + sz * sb, y, e.pos.z + hit.z * 0.05 - sx * sb + sz * cb, e.yaw, lean + fx + hit.pitch * 0.025 + lie * e.push.z + (down ? down.leanZ : 0), roll + fz + hit.roll * 0.025 + sway * 0.025 * e.pace - lie * e.push.x - (down ? down.leanX : 0));
 
@@ -198,6 +218,11 @@ export function saint(e, dt, env) {
       if (rise > 0) { const hx = ox * 4.1, hz = oz * 1.9; x = mix(x, e.pos.x + hx * c + hz * s, rise); z = mix(z, e.pos.z - hx * s + hz * c, rise); }
       y2 += up;
     }
+    else if (!down) {
+      // A foot is never drawn short of where it stands: one the body leaves behind steps again, one in the air is drawn in.
+      const hx = e.pos.x + wx * SA.hipR, hz = e.pos.z + wz * SA.hipR, out = Math.hypot(x - hx, z - hz), room = Math.sqrt(Math.max(0.04, SPAN * SPAN - (y + SA.hipY - y2) ** 2));
+      if (f[o + 6] < 0) { if (out > room * 0.95) e.holds[i].again = true; } else if (out > room) { x = hx + ((x - hx) * room) / out; z = hz + ((z - hz) * room) / out; }
+    }
     let px = wx * 0.35, py = 1, pz = wz * 0.35;
     if ((i === 0 || i === 3) && rise > 0) { const side = i ? -1 : 1, k = rise * 1.3; px += side * c * k; pz -= side * s * k; }
     if (down) {
@@ -206,6 +231,7 @@ export function saint(e, dt, env) {
       x += wx * g * 1.5 + (e.push.x * c + e.push.z * s) * drag; z += wz * g * 1.5 + (e.push.z * c - e.push.x * s) * drag;
       px = mix(px, wx * 0.5 + wz * fold, g); py = mix(1, mix(0.5, 0.04, down.over), g); pz = mix(pz, wz * 0.5 - wx * fold, g);
     }
+    e.tread[i * 3] = x; e.tread[i * 3 + 1] = y2; e.tread[i * 3 + 2] = z;
     p.limb(id[`hip${i}`], id[`limb${i}`], SA.upper, SA.lower, x, y2, z, px, py, pz);
     p.strut(id[`ram${i}`], id[`rod${i}`]);
     p.rot(id[`tile${i}`], spring(e, 16 + i, (f[o + 6] >= 0 ? 0.16 : 0) + jolt * 0.12, 1.3, 0.16, dt) * Math.cos(a), 0, -e.springs[(16 + i) * 2] * Math.sin(a));

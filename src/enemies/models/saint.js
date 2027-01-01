@@ -20,9 +20,9 @@ export const rig = new Rig()
   .bone('halo', 'body', [0, 1.78, -0.42], { hp: 999, part: 'hoop' })
   .bone('yoke', 'body', [0, 0.72, 0.42])
   .bone('crucible', 'yoke', [0, 0.02, 0.86])
-  .bone('coreF', 'body', [0, 0, 0], { hp: 900, part: 'core0' })
-  .bone('coreL', 'body', [0, 0, 0], { hp: 900, part: 'core1' })
-  .bone('coreR', 'body', [0, 0, 0], { hp: 900, part: 'core2' })
+  .bone('coreF', 'body', [0, 0, 0], { hp: 650, part: 'core0' })
+  .bone('coreL', 'body', [0, 0, 0], { hp: 400, part: 'core1' })
+  .bone('coreR', 'body', [0, 0, 0], { hp: 400, part: 'core2' })
   .bone('pit0', 'body').bone('pit1', 'body').bone('pit2', 'body')
   .bone('yokeRam', 'body', [0, 0.36, 0.62])
   .bone('yokeRod', 'yoke', [0, -0.03, 0.42]);
@@ -206,7 +206,7 @@ function trough(s, b, big) {
     return o;
   }, { nu: 18, nv: 30, t: 0.05, flip: true, cooled: (u, v) => Math.min(1, smooth(0.45, 1, Math.abs(u * 2 - 1)) + smooth(0.3, 0, v)) * 0.95 });
   // Sides, back and one raised cheek; the plates overlap like planks and stand to different heights.
-  const wallOf = { ...big, t: 0.045, pitch: 0.07 };
+  const wallOf = { ...big, t: 0.045, pitch: 0.07, chip: 0.004, melted: true };
   s.at({ s: [1, 1, 1] }, () => s.use('white').slab([
     [[0.17, -0.3, 0.3], [0.28, -0.28, -0.02], [0.24, -0.3, -0.36]],
     [[0.36, 0.0, 0.42], [0.52, 0.0, 0.0], [0.46, 0.0, -0.4]],

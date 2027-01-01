@@ -66,7 +66,7 @@ export function plantAll(e, homes, ground) {
  * swings to where the body will be, and is fixed to the ground until next time.
  * o: { homes, offsets, swing: fraction of the cycle in the air, lift, hz, slack, scale }
  * Calls onStep(e, i) as each foot lands. choose(i, x, z, time) may name a better spot { x, y, z, over } as a foot lifts and again halfway;
- * setting e.holds[i].again makes a planted foot step at once.
+ * setting e.holds[i].again makes a planted foot step at once. within(i, hold) may draw the spot in while the foot comes down on it.
  */
 export function gait(e, dt, o, ground, onStep) {
   const c = Math.cos(e.yaw), s = Math.sin(e.yaw), f = e.feet, sc = o.scale || 1;
@@ -91,6 +91,7 @@ export function gait(e, dt, o, ground, onStep) {
     const before = f[k + 6];
     f[k + 6] += (dt * o.hz) / o.swing;
     if (hold && before < 0.4 && f[k + 6] >= 0.4) aim(i, rawX, rawZ, 0.6);
+    if (hold && o.within && f[k + 6] >= 0.4) o.within(i, hold);
     const t = Math.min(1, f[k + 6]), h = ease(t), lead = e.vel.x * (1 - t) * (o.swing / o.hz), leadZ = e.vel.z * (1 - t) * (o.swing / o.hz);
     // A chosen spot is steered for relative to the body at first, then as a fixed place, so the foot lands just there.
     const fix = hold ? ease((t - 0.4) / 0.5) : 0, tx = hold ? mix(x + lead, hold.atX, fix) : x + lead, tz = hold ? mix(z + leadZ, hold.atZ, fix) : z + leadZ, ty = hold ? hold.y : ground(tx, tz);

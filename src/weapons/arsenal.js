@@ -35,12 +35,12 @@ export function createArsenal(ctx) {
    * userData { radius, kind: 'bar' | 'handguard' | 'vertical' }. The palm rests at position + Y * radius. All are direct
    * children, so their position and quaternion are in gun space; `ventGrip` slides with its bar as the louvres open.
    * own: true gives the instance its own heat glow; otherwise it shares cold materials with its siblings.
-   * lod: 1 leaves out bolts, ribs and other parts too small to see past a few metres.
+   * lod: 1 leaves out bolts, ribs and other parts too small to see past a few metres. For lod 2 see slim().
    */
   function build(name, { lod = 0, own = true } = {}) {
     const b = bake(name, lod);
     // A flask always holds live slag, so it is never quite dark.
-    let heat = { value: new THREE.Vector4(name === 'flask' ? 0.5 : 0, 0, name === 'flask' ? 3 : 2.1, 0), soak: { value: 0 } }, mats;
+    let heat = { value: new THREE.Vector4(name === 'flask' ? 0.5 : 0, 0, name === 'flask' ? 3 : 2.1, 0), soak: { value: 0 }, lock: { value: 0 }, fade: { value: 1 } }, mats;
     if (own || !b.shared) {
       mats = b.mats.map((m) => finisher.material(m, b.density, heat, PAINT[name]));
       if (!own) b.shared = { mats, heat };
@@ -74,19 +74,40 @@ export function createArsenal(ctx) {
     }
     const parts = {};
     bones.forEach((o) => { parts[o.name] = o; o.userData.rest = o.position.clone(); });
-    root.userData = { weapon: name, parts, heat: heat.value, soak: heat.soak, tris: b.tris, draws: mats.length, mesh, ventGrip: root.getObjectByName('ventGrip') };
+    root.userData = { weapon: name, parts, heat: heat.value, soak: heat.soak, lock: heat.lock, fade: heat.fade, tris: b.tris, draws: mats.length, mesh, ventGrip: root.getObjectByName('ventGrip') };
     return root;
+  }
+
+  /**
+   * The lod 2 geometry of a gun, for when it hangs on her back. Its groups point at the materials of lod 0, so that one
+   * instance can wear either.
+   */
+  const slims = new Map();
+  function slim(name) {
+    if (!slims.has(name)) {
+      const full = bake(name, 0), { geometry, mats } = bake(name, 2);
+      for (const q of geometry.groups) q.materialIndex = full.mats.indexOf(mats[q.materialIndex]);
+      slims.set(name, geometry);
+    }
+    return slims.get(name);
+  }
+  /** Gives a built lod 0 model its light geometry, for when it hangs unused, or its full one again. */
+  function setLight(object, on) {
+    const { mesh, weapon } = object.userData;
+    mesh.geometry = on ? slim(weapon) : bake(weapon, 0).geometry;
+    // On her back it lies inside her own shadow.
+    mesh.castShadow = !on;
   }
 
   /** Geometry and materials for instanced use, such as spent rivet collars. */
   function raw(name) {
-    const b = bake(name, 0), cold = { value: new THREE.Vector4(), soak: { value: 0 } };
+    const b = bake(name, 0), cold = { value: new THREE.Vector4(), soak: { value: 0 }, lock: { value: 0 }, fade: { value: 1 } };
     return { geometry: b.geometry, materials: b.mats.map((m) => finisher.material(m, b.density, cold)) };
   }
 
   return {
-    build, raw,
+    build, raw, slim, setLight,
     stats: () => [...baked].map(([name, b]) => ({ name, tris: b.tris, draws: b.mats.length })),
-    dispose() { baked.forEach((b) => { b.geometry.dispose(); b.density.tex.dispose(); }); finisher.dispose(); },
+    dispose() { baked.forEach((b) => { b.geometry.dispose(); b.density?.tex.dispose(); }); finisher.dispose(); },
   };
 }

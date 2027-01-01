@@ -21,12 +21,13 @@ export async function create(ctx) {
   const covers = buildCovers(colliders, nav), spawns = buildSpawns();
 
   const kit = createKit(ctx, group), fittings = createFittings(kit), props = createProps(kit, fittings);
-  const out = { fires: [], falls: [], lamps: [], hangs: [], sheets: [] };
+  const out = { fires: [], falls: [], lamps: [], hangs: [], sheets: [], numerals: [], glows: [] };
   buildShell(kit, fittings, props, out);
   kit.build();
   ctx.systems.materials.setWaterline(WATER);
-  createSigns(ctx, group);
+  createSigns(ctx, group, out.numerals);
   const fx = createFx(ctx, group, kit, fittings, props, out);
+  const glows = out.glows.map(({ pos, color, power, range }) => { const l = new THREE.PointLight(color, power, range, 2); l.position.copy(pos); group.add(l); return l; });
   const sea = createSea(ctx, group, (await scans).dark_rock);
   group.updateMatrixWorld(true);
 
@@ -35,7 +36,7 @@ export async function create(ctx) {
     fortSpots: FORTS.map((f) => ({ pos: new THREE.Vector3(f.x, heightAt(f.x, f.z), f.z), yaw: f.yaw })),
     playerStart: { pos: new THREE.Vector3(PLAYER_START.x, 0, PLAYER_START.z), yaw: PLAYER_START.yaw },
     /** Continuous effect sources for vfx and audio: { kind: 'steam' | 'spray' | 'ember', pos, dir, radius, rate }. */
-    emitters: fx.emitters, lights: fx.lights, lighthouse: sea.lighthouse, stats: kit.stats,
+    emitters: fx.emitters, lights: [...fx.lights, ...glows], lighthouse: sea.lighthouse, stats: kit.stats,
     /** Height of surviving roof sheeting over a point, or null: keeps rain off sheltered ground. */
     roofAt(x, z) {
       for (const s of out.sheets) if (Math.abs(s.x - x) < 2 && Math.abs(s.z - z) < 0.95) return s.y;

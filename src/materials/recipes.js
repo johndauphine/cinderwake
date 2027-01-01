@@ -171,12 +171,12 @@ export const RECIPES = {
     shade: /* glsl */`${SH} {
       vec3 rc = scanCol0(p, vec2(0.0)), ra = scanArm0(p, vec2(0.0));
       g += scanSlope0(p, vec2(0.0)) * 0.45;
-      vec3 iron = mix(${C('#1d2124')}, ${C('#3c4245')}, sat(0.42 + n1(p, 15.0) * 0.4 + n2(p, 5.0) * 0.3 + edge * 0.6));
+      vec3 iron = mix(${C('#1a1d20')}, ${C('#31363a')}, sat(0.42 + n1(p, 15.0) * 0.4 + n2(p, 5.0) * 0.3 + edge * 0.6));
       s.col = iron * toned(rc, 0.2, 0.05) * (1.0 - 0.45 * cav);
       s.metal = 0.86;
       s.ao *= mix(1.0, ra.r, 0.5);
       // Skin left by the mould: dull where it survives, rubbed smoother in between.
-      s.rough = clamp(0.56 + 0.2 * n1(p, 4.0) + 0.1 * n2(p, 29.0) - edge * 0.12 + ra.g * 0.3, 0.32, 0.92);
+      s.rough = clamp(0.64 + 0.16 * n1(p, 4.0) + 0.1 * n2(p, 29.0) - edge * 0.12 + ra.g * 0.3, 0.32, 0.92);
       s.wear = sat(0.3 + edge * 0.7 + n1(p, 9.0) * 0.2);
       s.mask = sat(0.42 + n2(p, 13.0) * 0.3 + n1(p, 29.0) * 0.26 + m.x * 0.3 + cav * 0.4 + (lum(rc) - 1.0) * 0.5);
     }`,
@@ -213,12 +213,12 @@ export const RECIPES = {
       float weep = sat(n1(p, vec2(23.0, 1.0)) - 0.2) * exp(-fall * 1.4);
       float rusty = sat(streak * 0.95 + side * 0.4 + weep * 0.9 + m.z * 0.5 * sat(0.5 + n2(p, 9.0)) + cav * 0.8);
       g += scanSlope1(p, vec2(0.3)) * mix(0.1, 0.7, rusty);
-      vec3 plateCol = mix(${C('#1f2528')}, ${C('#41494c')}, sat(0.2 + id * 0.6 + n1(p, 4.0) * 0.35 + n2(p, 15.0) * 0.15)) * toned(pc, 0.12, 0.0);
+      vec3 plateCol = mix(${C('#2b353c')}, ${C('#566572')}, sat(0.2 + id * 0.6 + n1(p, 4.0) * 0.35 + n2(p, 15.0) * 0.15)) * toned(pc, 0.12, 0.0);
       vec3 rust = mix(${C('#17110f')}, ${C('#412c21')}, sat(0.4 + n2(p, 13.0) * 0.7)) * toned(rc, 0.7, 0.25);
       s.mask = sat(0.08 + rusty * 0.85 + n1(p, 21.0) * 0.12);
       s.col = mix(plateCol, rust, rusty * 0.6) * (1.0 - 0.35 * cav);
-      s.metal = mix(0.75, 0.08, rusty);
-      s.rough = clamp(mix(0.5 + (id - 0.5) * 0.16 + 0.16 * n1(p, 5.0) + 0.08 * n2(p, 19.0), 0.88, rusty), 0.3, 0.97);
+      s.metal = mix(0.9, 0.08, rusty);
+      s.rough = clamp(mix(0.4 + (id - 0.5) * 0.14 + 0.14 * n1(p, 5.0) + 0.08 * n2(p, 19.0), 0.88, rusty), 0.3, 0.97);
       s.wear = sat(edge * 0.75 + m.y * 0.3 + 0.14 + n1(p, 8.0) * 0.25) * (1.0 - 0.5 * rusty);
       s.keep = rusty;
     }`,
@@ -252,21 +252,21 @@ export const RECIPES = {
   brass: {
     size: 0.8, res: 1024, depth: 0.0011,
     height: /* glsl */`vec4 height(vec2 p) {
-      float brush = n1(p, vec2(2.0, 47.0)) * 0.1 + n2(p, vec2(3.0, 90.0)) * 0.07;
+      float brush = n1(p, 13.0) * 0.05 + n2(p, 29.0) * 0.03; // cast and rubbed by hand: a drawn grain passes for varnished pine
       float ding = smoothstep(0.13, 0.0, wo(p, 1.0).x) * step(0.965, wo(p, 1.0).z);
       float scr = max(scratch(p, 5.0, 3.0, 0.5, 0.2, 0.008), scratch(p, 9.0, 11.0, 0.35, 0.5, 0.012));
       return vec4(0.6 + brush + n1(p, 2.0) * 0.14 - ding * 0.4 - scr * 0.12, ding, scr, 0.0);
     }`,
     shade: /* glsl */`${SH} {
       // Polished by hands on the high parts, brown in every hollow and scratch.
-      float tarn = sat(cav * 1.3 + m.x * 0.5 - edge * 0.4 + n2(p, 21.0) * 0.12);
+      float tarn = sat(cav * 1.3 + m.x * 0.5 - edge * 0.4 + n1(p, 7.0) * 0.3 + n2(p, 21.0) * 0.12);
       s.mask = sat(0.2 + cav * 1.1 + m.x * 0.5 + m.y * 0.3 + n1(p, 23.0) * 0.14);
-      vec3 b = mix(${C('#6d583b')}, ${C('#957c54')}, sat(0.5 + n1(p, 3.0) * 0.35 + n2(p, vec2(3.0, 60.0)) * 0.25));
+      vec3 b = mix(${C('#6f5b3b')}, ${C('#b29a6c')}, sat(0.5 + n1(p, 4.0) * 0.6 + n2(p, 11.0) * 0.3));
       vec3 t = mix(${C('#271c13')}, ${C('#4f3a22')}, sat(0.5 + n2(p, 8.0)));
       s.col = mix(b, t, tarn * 0.8);
       s.col = mix(s.col, ${C('#3f7a70')}, sat(cav * 1.4 + m.x * 0.4 - 0.4) * 0.45);
       s.metal = mix(1.0, 0.72, tarn);
-      s.rough = clamp(mix(0.3 + 0.09 * n1(p, 5.0) + 0.05 * n2(p, vec2(3.0, 60.0)), 0.62, tarn) + m.y * 0.06, 0.13, 0.8);
+      s.rough = clamp(mix(0.2 + 0.08 * n1(p, 5.0) + 0.04 * n2(p, 17.0), 0.52, tarn) + m.y * 0.06, 0.13, 0.8);
       s.wear = sat(0.38 + edge * 0.5 + n1(p, 4.0) * 0.15);
       s.keep = tarn * 0.4;
     }`,
@@ -326,7 +326,7 @@ export const RECIPES = {
       float f = n1(p, 3.0) * 0.6 + n2(p, 13.0) * 0.3 + n1(p, 33.0) * 0.24;
       float blister = smoothstep(0.42, 0.62, f);
       float scr = max(scratch(p, 7.0, 5.0, 0.3, 0.1, 0.004), scratch(p, 13.0, 17.0, 0.2, 1.4, 0.006));
-      float paint = 0.6 + n1(p, vec2(9.0, 3.0)) * 0.05 + n1(p, 37.0) * 0.04 + n2(p, 61.0) * 0.03 + blister * 0.14 - scr * 0.12;
+      float paint = 0.6 + n1(p, 5.0) * 0.05 + n1(p, 37.0) * 0.04 + n2(p, 61.0) * 0.03 + blister * 0.14 - scr * 0.12;
       return vec4(paint, blister, scr, 0.0);
     }`,
     shade: /* glsl */`${SH} {
@@ -345,7 +345,7 @@ export const RECIPES = {
       s.metal = m.y * 0.4;
       s.ao *= ba.r;
       // Chalked where weather reaches, still smooth under the runs.
-      s.rough = clamp(0.3 + 0.2 * chalk + 0.1 * n2(p, 7.0) - run * 0.14 + dirt * 0.12 + halo * 0.2, 0.24, 0.96);
+      s.rough = clamp(0.24 + 0.18 * chalk + 0.1 * n2(p, 7.0) - run * 0.14 + dirt * 0.12 + halo * 0.2, 0.24, 0.96);
       s.wear = sat(0.2 + m.y * 0.62 + n1(p, 9.0) * 0.14);
       s.keep = max(halo, dirt * 0.5);
       s.mask = sat(0.3 + n1(p, 17.0) * 0.26 + n2(p, 43.0) * 0.2 + m.x * 0.25 + cav * 0.3);
@@ -513,7 +513,7 @@ export const RECIPES = {
       float burnt = sat(0.5 + n1(p, vec2(3.0, 1.0)) * 0.6 + n2(p, vec2(13.0, 4.0)) * 0.4);
       // Char breaks across the splits, into long shallow blocks.
       float block = smoothstep(0.0, 0.16, wo(p + 0.004 * vec2(n1(p, 5.0), n2(p, 5.0)), 1.0).y * 0.5 + abs(fract(p.y * 17.0 + n1(p, vec2(19.0, 2.0)) * 1.4) - 0.5) * 0.7);
-      float h = 0.62 + (id - 0.5) * 0.12 + (ring - 0.5) * 0.07 + fibre * 0.14 - split * 0.42 - burnt * (0.08 + (1.0 - block) * 0.1);
+      float h = 0.62 + (id - 0.5) * 0.12 + (ring - 0.5) * 0.07 + fibre * 0.14 - split * 0.42 - burnt * (0.08 + (1.0 - block) * 0.24);
       return vec4(mix(0.05, h, smoothstep(0.0005, 0.0045, d)), burnt, split, ring);
     }`,
     shade: /* glsl */`${SH} {
@@ -523,7 +523,7 @@ export const RECIPES = {
       g += soften(scanSlope0(t, vec2(0.0)).yx, 1.5) * 0.4;
       float fibre = n1(p, vec2(38.0, 1.0)) * 0.6 + n2(p, vec2(71.0, 2.0)) * 0.5;
       // Weathered to silver on top, brown where the surface has split away.
-      vec3 wood = mix(${C('#352d26')}, ${C('#645c51')}, sat(0.42 + fibre * 0.55 + (id - 0.5) * 0.5 - m.z * 0.16)) * toned(k, 0.45, 0.2);
+      vec3 wood = mix(${C('#241f1b')}, ${C('#4d4740')}, sat(0.42 + fibre * 0.55 + (id - 0.5) * 0.5 - m.z * 0.16)) * toned(k, 0.45, 0.2);
       s.col = wood * (1.0 - 0.65 * cav) * (1.0 - 0.7 * m.y);
       s.rough = clamp(0.82 + fibre * 0.12 + 0.05 * n2(p, 17.0), 0.55, 0.98);
       s.wear = sat(edge * 0.45 + 0.08);

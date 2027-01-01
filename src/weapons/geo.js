@@ -7,10 +7,15 @@
  * Weapon space: +Z forward, +Y up, right-hand side at -X, origin in the middle of the firing grip.
  */
 import * as THREE from 'three';
+import { stored } from './baked.js';
 
 const TAU = Math.PI * 2;
 /** Distance over which edge wear fades across the neighbouring face. */
 const FADE = 0.0026;
+/** Half the diagonal of the smallest part worth drawing on a gun that hangs on her back, in metres. */
+const SMALL = 0.012;
+/** True while a lod 2 model is built: the same profiles, but with square edges, few facets and plain tubes. */
+let coarse = false;
 
 /** Plane the 2D profile is drawn in. side: (z, y), front: (x, y), top: (z, x). Depth runs along the third axis. */
 const BASIS = {
@@ -45,6 +50,7 @@ class Buf {
 export const rect = (x0, y0, x1, y1, r) => [[x0, y0, r], [x1, y0, r], [x1, y1, r], [x0, y1, r]];
 
 export function circle(cx, cy, r, n = 24, phase = 0) {
+  if (coarse) n = Math.min(n, 10);
   const pts = [];
   for (let i = 0; i < n; i++) {
     const a = (i / n) * TAU + phase;
@@ -62,11 +68,30 @@ export const ngon = (cx, cy, r, n, phase = 0, round) => {
 
 /** Rounded slot between two points. */
 export function slot(x0, y0, x1, y1, r, n = 4) {
+  if (coarse) n = 2;
   const a = Math.atan2(y1 - y0, x1 - x0), pts = [];
   for (let i = 0; i <= n; i++) { const t = a + Math.PI / 2 + (i / n) * Math.PI; pts.push([x0 + Math.cos(t) * r, y0 + Math.sin(t) * r]); }
   for (let i = 0; i <= n; i++) { const t = a - Math.PI / 2 + (i / n) * Math.PI; pts.push([x1 + Math.cos(t) * r, y1 + Math.sin(t) * r]); }
   pts.smooth = true;
   return pts;
+}
+
+/** Leaves out the corners of an open line that lie within tol of the straight run past them. */
+function straighten(pts, tol) {
+  const a = pts[0], b = pts[pts.length - 1], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
+  let far = 0, at = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const x = pts[i][0] - a[0], y = pts[i][1] - a[1], d = l < 1e-9 ? Math.hypot(x, y) : Math.abs(x * dy - y * dx) / l;
+    if (d > far) { far = d; at = i; }
+  }
+  return far <= tol ? [a, b] : [...straighten(pts.slice(0, at + 1), tol).slice(0, -1), ...straighten(pts.slice(at), tol)];
+}
+const extent = (pts) => { const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]); return Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)); };
+/** A profile without its grooves and teeth, for a coarse model. */
+function plain(pts, closed) {
+  if (!coarse || pts.smooth) return pts;
+  const tol = Math.min(0.005, extent(pts) * 0.07);
+  return closed ? straighten([...pts, pts[0]], tol).slice(0, -1) : straighten(pts, tol);
 }
 
 const area = (pts) => {
@@ -121,7 +146,7 @@ function contour(input, { round, segs, closed = true, hole = false, fade = FADE 
     // A large sweep is a curved face, not an edge, so it should not wear like one.
     const wear = convex ? Math.min(1, 0.003 / Math.max(r, 1e-5)) : 0;
     const cav = convex ? 0 : Math.min(1, 0.003 / Math.max(r, 1e-5));
-    const steps = Math.max(1, Math.ceil((Math.abs(turn) / (Math.PI / 2)) * (r > 0.008 ? segs * 1.5 : r < 0.003 ? 1 : segs) - 0.05));
+    const steps = coarse ? (r > 0.02 ? 2 : 1) : Math.max(1, Math.ceil((Math.abs(turn) / (Math.PI / 2)) * (r > 0.008 ? segs * 1.5 : r < 0.003 ? 1 : segs) - 0.05));
     const a1 = Math.atan2(n1[1], n1[0]);
     // Fade points on the straight run before and after the corner.
     if (fade && d1[2] - t > 5 * fade) push(p1[0] - d1[0] * fade, p1[1] - d1[1] * fade, n1[0], n1[1], 0, 0);
@@ -153,26 +178,29 @@ function measure(out, closed) {
  * edges, because its normals already turn smoothly from face to face; ask for more on the broad round-overs.
  */
 export function plate(profile, depth, o = {}) {
-  const { plane = 'side', holes = [], mark, seat = false } = o;
+  const { plane = 'side', mark, seat = false } = o;
+  profile = plain(profile, true);
+  const holes = (o.holes || []).filter((q) => !coarse || extent(q) > 0.03).map((q) => plain(q, true));
   const xs = profile.map((p) => p[0]), ys = profile.map((p) => p[1]);
-  const lo = o.lo ?? Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 0.052;
+  const lo = coarse || (o.lo ?? Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 0.052);
   const bevelSegs = lo ? 1 : o.bevelSegs ?? 1, segs = lo ? 1 : o.segs ?? 2, fade = lo ? 0 : FADE;
   let b = Math.min(o.bevel ?? 0.0014, depth * 0.45);
   const round = o.round ?? Math.max(b, 0.0012);
   const buf = new Buf(), h = depth / 2;
   const loops = [contour(profile, { round, segs, fade }), ...holes.map((q) => contour(q, { round: Math.min(round, 0.002), segs, hole: true, fade }))];
-  b = safeInset(loops, 0, b);
+  b = coarse ? 0 : safeInset(loops, 0, b);
   const rim = lo ? 0 : safeInset(loops, b, o.rim ?? FADE);
   // A broad round-over is a curved face, not an edge, so only its tightest part may chip.
   const chip = Math.min(1, 0.0032 / Math.max(b, 1e-5));
   const caps = [[], []];
   // Cross-section of the wall, back to front: [inset, z, wallNormal, depthNormal, wear]
   const rows = [];
-  for (let k = 0; k <= bevelSegs; k++) {
+  if (coarse) rows.push([0, -h, 1, 0, 0]);
+  else for (let k = 0; k <= bevelSegs; k++) {
     const a = (k / bevelSegs) * Math.PI / 2;
     rows.push([b * (1 - Math.sin(a)), -h + b * (1 - Math.cos(a)), Math.sin(a), -Math.cos(a), chip]);
   }
-  const front = rows.map((r) => [r[0], -r[1], r[2], -r[3], chip]).reverse();
+  const front = rows.map((r) => [r[0], -r[1], r[2], -r[3], r[4]]).reverse();
   if (seat) rows.splice(0, rows.length, [0, -h, 1, 0, 0.3]);
   if (!lo && depth - 2 * b > 5 * FADE) rows.push(...(seat ? [] : [[0, -h + b + FADE, 1, 0, 0]]), [0, h - b - FADE, 1, 0, 0]);
   rows.push(...front);
@@ -196,7 +224,7 @@ export function plate(profile, depth, o = {}) {
       if (seat && side === 0) return;
       const ring = buf.count;
       if (!rim) {
-        for (let i = 0; i < n; i++) { const [x, y] = loop[i].at(b); buf.v(x, y, s * h, 0, 0, s, x, y, 0.3); }
+        for (let i = 0; i < n; i++) { const [x, y] = loop[i].at(b); buf.v(x, y, s * h, 0, 0, s, x, y, coarse ? 0 : 0.3); }
         caps[side].push(ring);
         return;
       }
@@ -266,10 +294,11 @@ function safeInset(loops, from, want) {
  * which small stacked parts do not need.
  */
 export function turn(profile, o = {}) {
+  profile = plain(profile, false);
   const { round = 0.0012, arc = TAU } = o, rMax = Math.max(...profile.map((p) => p[1]));
   // Facets are judged by their size on screen, so thin parts need fewer. `fine` is for parts held up to the lens.
-  const segs = o.fine ? o.segs : Math.min(o.segs ?? 28, Math.round(12 + rMax * 780));
-  const c = contour(profile, { round, segs: o.fine ? 5 : 2, closed: false, fade: o.fade === false || segs <= 16 ? 0 : FADE });
+  const segs = coarse ? Math.min(o.segs ?? 28, Math.round(6 + rMax * 260)) : o.fine ? o.segs : Math.min(o.segs ?? 28, Math.round(12 + rMax * 780));
+  const c = contour(profile, { round, segs: o.fine ? 5 : 2, closed: false, fade: coarse || o.fade === false || segs <= 16 ? 0 : FADE });
   const buf = new Buf();
   // contour() normals are right-handed to travel; outside faces of a back-to-front walk need the left-hand one.
   c.forEach((p) => { p.nx = -p.nx; p.ny = -p.ny; const w = p.wear; p.wear = p.cav; p.cav = w; });
@@ -285,8 +314,12 @@ export function turn(profile, o = {}) {
   return finish(buf.geometry());
 }
 
+/** Plain cylinder around Z, which stands in for a spring or a knurl when coarse. */
+const rod = (r, len) => turn([[-len / 2, 0], [-len / 2, r], [len / 2, r], [len / 2, 0]], { round: 0 });
+
 /** Diamond-knurled sleeve around Z, cut as real geometry. */
 export function knurl(r, len, { n = 36, rows = 14, depth = 0.0008 } = {}) {
+  if (coarse) return rod(r, len);
   const buf = new Buf(), nu = n * 2, nv = rows * 2;
   const rad = (i, j) => r + (((i + j) & 1) ? -depth : depth * 0.6) * (j === 0 || j === nv ? 0 : 1);
   for (let j = 0; j <= nv; j++) {
@@ -315,11 +348,13 @@ export function tube(points, radius, o = {}) {
   const pts = points.map((p) => new THREE.Vector3(...p));
   const curve = o.linear ? new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.02) : new THREE.CatmullRomCurve3(pts, false, 'centripetal');
   curve.arcLengthDivisions = Math.max(200, (o.rows ?? 0) * 3);
-  const len = curve.getLength(), rows = o.rows ?? Math.max(8, Math.round(len / 0.006)), n = o.segs ?? 12;
+  const len = curve.getLength(), full = o.rows ?? Math.max(8, Math.round(len / 0.006));
+  const rows = coarse ? Math.min(full, 12) : full, n = coarse ? 5 : o.segs ?? 12;
   const frames = curve.computeFrenetFrames(rows, false), buf = new Buf(), p = new THREE.Vector3(), d = new THREE.Vector3();
-  const R = typeof radius === 'function' ? radius : () => radius;
-  let mean = 0;
-  for (let i = 0; i <= rows; i++) mean += R(i / rows, (i / rows) * len) / (rows + 1);
+  let R = typeof radius === 'function' ? radius : () => radius, mean = 0;
+  for (let i = 0; i <= full; i++) mean += R(i / full, (i / full) * len) / (full + 1);
+  // A few rows cannot follow ribs, and would only catch some of them.
+  if (coarse) { const r = mean; R = () => r; }
   for (let i = 0; i <= rows; i++) {
     const t = i / rows, e = 0.5 / rows, r = R(t, t * len);
     const slope = (R(Math.min(1, t + e), Math.min(1, t + e) * len) - R(Math.max(0, t - e), Math.max(0, t - e) * len)) / (len * 2 * e);
@@ -341,6 +376,7 @@ export const ribbed = (r, pitch = 0.0055, depth = 0.12) => (t, s) => r * (1 + de
 export const bead = (r) => (t, s) => r * (0.86 + 0.24 * Math.abs(Math.sin(s * 620)) + 0.08 * Math.sin(s * 173));
 
 export function spring(r, wire, len, turns, segs = 10) {
+  if (coarse) return rod(r, len);
   const pts = [];
   const n = turns * segs;
   for (let i = 0; i <= n; i++) { const a = (i / segs) * TAU; pts.push([Math.cos(a) * r, Math.sin(a) * r, (i / n - 0.5) * len]); }
@@ -382,7 +418,7 @@ function finish(g, m) {
 /* ------------------------------------------------------------------ fasteners (axis +Z, seated at z = 0) */
 
 const cache = new Map();
-const once = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
+const once = (name, make) => { const key = name + coarse; if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
 
 export const rivet = (r) => once(`rv${r}`, () => turn([[0, r], [r * 0.34, r * 0.86, r * 0.5], [r * 0.62, r * 0.4], [r * 0.64, 0]], { segs: 8, round: 0 }));
 /** Sides of a round fastener: large ones sit where the camera gets close, small ones never cover many pixels. */
@@ -435,6 +471,7 @@ const Z = new THREE.Vector3(0, 0, 1);
 export class Kit {
   constructor({ lod = 0 } = {}) {
     this.lod = lod;
+    coarse = lod === 2;
     this.buckets = new Map();
     this.bones = [{ name: 'body', pos: [0, 0, 0], parent: -1 }];
     this.nodes = {};
@@ -478,6 +515,7 @@ export class Kit {
 
   push(g, m, mat, o) {
     g.applyMatrix4(m);
+    if (coarse) { g.computeBoundingBox(); if (g.boundingBox.getSize(_v).length() < SMALL * 2) return; }
     // applyMatrix4 keeps normals correct under a mirror but leaves the winding inside out.
     if (m.determinant() < 0) { const I = g.index.array; for (let i = 0; i < I.length; i += 3) { const t = I[i + 1]; I[i + 1] = I[i + 2]; I[i + 2] = t; } }
     if (m.determinant() < 0) { const M = g.attributes.aMark; for (let i = 0; i < M.count; i++) if (M.getZ(i) > 0) M.setX(i, 1 - M.getX(i)); }
@@ -538,8 +576,9 @@ export class Kit {
     groups.forEach((q) => g.addGroup(...q));
     g.computeBoundingBox();
     g.computeBoundingSphere();
-    const density = voxelDensity(g);
+    const density = coarse ? null : voxelDensity(g);
     cullHidden(g);
+    coarse = false;
     return { geometry: g, mats, bones: this.bones, nodes: this.nodes, density, tris: g.index.count / 3 };
   }
 }
@@ -550,7 +589,31 @@ export class Kit {
  * so opening a louvre cannot reveal a hole.
  */
 function cullHidden(g) {
-  const P = g.attributes.position.array, B = g.attributes.skinIndex.array, I = g.index.array, tris = I.length / 3, verts = P.length / 3;
+  const P = g.attributes.position.array, I = g.index.array, tris = I.length / 3, verts = P.length / 3;
+  const seen = stored(findSeen, [P, g.attributes.skinIndex.array, I], Math.ceil(tris / 8));
+
+  // Rebuild the index and drop the vertices nothing uses any more.
+  const map = new Int32Array(verts).fill(-1), order = [], out = [], groups = g.groups.map((q) => ({ ...q }));
+  g.clearGroups();
+  for (const q of groups) {
+    const start = out.length;
+    for (let t = q.start / 3; t < (q.start + q.count) / 3; t++) {
+      if (!(seen[t >> 3] >> (t & 7) & 1)) continue;
+      for (let c = 0; c < 3; c++) { const v = I[t * 3 + c]; if (map[v] < 0) { map[v] = order.length; order.push(v); } out.push(map[v]); }
+    }
+    g.addGroup(start, out.length - start, q.materialIndex);
+  }
+  for (const [name, attr] of Object.entries(g.attributes)) {
+    const n = attr.itemSize, src = attr.array, dst = new src.constructor(order.length * n);
+    order.forEach((v, i) => { for (let c = 0; c < n; c++) dst[i * n + c] = src[v * n + c]; });
+    g.setAttribute(name, new THREE.BufferAttribute(dst, n));
+  }
+  g.setIndex(new THREE.BufferAttribute(new Uint32Array(out), 1));
+}
+
+/** One bit per triangle: set when an outside view reaches it, or when it moves. Slow, so baked.js keeps the results; use nothing but the arguments. */
+function findSeen(P, B, I) {
+  const tris = I.length / 3, verts = P.length / 3;
   const VIEWS = 56, CELL = 0.002, BIAS = 0.003;
   const keep = new Uint8Array(tris), sx = new Float32Array(verts), sy = new Float32Array(verts), sz = new Float32Array(verts);
   for (let t = 0; t < tris; t++) if (B[I[t * 3] * 4]) keep[t] = 1;
@@ -588,24 +651,9 @@ function cullHidden(g) {
       if (pass && !keep[t] && (sz[i] + sz[j] + sz[l]) / 3 >= depth[Math.floor((ay + by + cy) / 3) * w + Math.floor((ax + bx + cx) / 3)] - BIAS) keep[t] = 1;
     }
   }
-
-  // Rebuild the index and drop the vertices nothing uses any more.
-  const map = new Int32Array(verts).fill(-1), order = [], out = [], groups = g.groups.map((q) => ({ ...q }));
-  g.clearGroups();
-  for (const q of groups) {
-    const start = out.length;
-    for (let t = q.start / 3; t < (q.start + q.count) / 3; t++) {
-      if (!keep[t]) continue;
-      for (let c = 0; c < 3; c++) { const v = I[t * 3 + c]; if (map[v] < 0) { map[v] = order.length; order.push(v); } out.push(map[v]); }
-    }
-    g.addGroup(start, out.length - start, q.materialIndex);
-  }
-  for (const [name, attr] of Object.entries(g.attributes)) {
-    const n = attr.itemSize, src = attr.array, dst = new src.constructor(order.length * n);
-    order.forEach((v, i) => { for (let c = 0; c < n; c++) dst[i * n + c] = src[v * n + c]; });
-    g.setAttribute(name, new THREE.BufferAttribute(dst, n));
-  }
-  g.setIndex(new THREE.BufferAttribute(new Uint32Array(out), 1));
+  const bits = new Uint8Array(Math.ceil(tris / 8));
+  for (let t = 0; t < tris; t++) if (keep[t]) bits[t >> 3] |= 1 << (t & 7);
+  return bits;
 }
 
 /**
@@ -615,18 +663,31 @@ function cullHidden(g) {
  */
 function voxelDensity(g) {
   const cell = 0.004, box = g.boundingBox.clone().expandByScalar(0.02), size = box.getSize(new THREE.Vector3());
-  const nx = Math.ceil(size.x / cell), ny = Math.ceil(size.y / cell), nz = Math.ceil(size.z / cell);
+  const nx = Math.ceil(size.x / cell), ny = Math.ceil(size.y / cell), nz = Math.ceil(size.z / cell), count = nx * ny * nz;
+  const grid = new Float64Array([...box.min, cell, nx, ny, nz]), { position, aFx } = g.attributes;
+  const planes = stored(fillVoxels, [position.array, g.index.array, aFx.array, grid], count * 2);
+  const data = new Uint8Array(count * 2);
+  for (let i = 0; i < count; i++) { data[i * 2] = planes[i]; data[i * 2 + 1] = planes[count + i]; }
+  const tex = new THREE.Data3DTexture(data, nx, ny, nz);
+  tex.format = THREE.RGFormat;
+  tex.minFilter = tex.magFilter = THREE.LinearFilter;
+  tex.unpackAlignment = 1;
+  tex.needsUpdate = true;
+  return { tex, min: box.min, size: new THREE.Vector3(nx, ny, nz).multiplyScalar(cell) };
+}
+
+/** The density of every cell, then the heat of every cell. Slow, so baked.js keeps the results; use nothing but the arguments. */
+function fillVoxels(P, I, F, [minX, minY, minZ, cell, nx, ny, nz]) {
   let a = new Float32Array(nx * ny * nz), b = new Float32Array(a.length), hot = new Float32Array(a.length);
-  const P = g.attributes.position.array, I = g.index.array, F = g.attributes.aFx.array;
   for (let t = 0; t < I.length; t += 3) {
     const i = I[t] * 3, j = I[t + 1] * 3, k = I[t + 2] * 3;
     const l1 = Math.hypot(P[j] - P[i], P[j + 1] - P[i + 1], P[j + 2] - P[i + 2]), l2 = Math.hypot(P[k] - P[i], P[k + 1] - P[i + 1], P[k + 2] - P[i + 2]);
     const s = Math.max(1, Math.ceil(Math.max(l1, l2) / (cell * 0.7)));
     for (let u = 0; u <= s; u++) for (let v = 0; v <= s - u; v++) {
       const p = u / s, q = v / s, r = 1 - p - q;
-      const x = Math.floor((P[i] * r + P[j] * p + P[k] * q - box.min.x) / cell);
-      const y = Math.floor((P[i + 1] * r + P[j + 1] * p + P[k + 1] * q - box.min.y) / cell);
-      const z = Math.floor((P[i + 2] * r + P[j + 2] * p + P[k + 2] * q - box.min.z) / cell);
+      const x = Math.floor((P[i] * r + P[j] * p + P[k] * q - minX) / cell);
+      const y = Math.floor((P[i + 1] * r + P[j + 1] * p + P[k + 1] * q - minY) / cell);
+      const z = Math.floor((P[i + 2] * r + P[j + 2] * p + P[k + 2] * q - minZ) / cell);
       const c = x + nx * (y + ny * z);
       a[c] = 1;
       hot[c] = Math.max(hot[c], F[I[t] * 4 + 2] * r + F[I[t + 1] * 4 + 2] * p + F[I[t + 2] * 4 + 2] * q);
@@ -655,12 +716,7 @@ function voxelDensity(g) {
     }
     [hot, b] = [b, hot];
   }
-  const data = new Uint8Array(a.length * 2);
-  for (let i = 0; i < a.length; i++) { data[i * 2] = Math.min(255, a[i] * 255); data[i * 2 + 1] = Math.min(255, hot[i] * 900); }
-  const tex = new THREE.Data3DTexture(data, nx, ny, nz);
-  tex.format = THREE.RGFormat;
-  tex.minFilter = tex.magFilter = THREE.LinearFilter;
-  tex.unpackAlignment = 1;
-  tex.needsUpdate = true;
-  return { tex, min: box.min, size: new THREE.Vector3(nx, ny, nz).multiplyScalar(cell) };
+  const n = a.length, out = new Uint8Array(n * 2);
+  for (let i = 0; i < n; i++) { out[i] = Math.min(255, a[i] * 255); out[n + i] = Math.min(255, hot[i] * 900); }
+  return out;
 }

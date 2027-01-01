@@ -10,8 +10,8 @@ import { MATS } from './kit.js';
 
 /** Used while the materials system is missing; otherwise its material supplies these. */
 const FALLBACK = {
-  white: { name: 'ceramicWhite', color: 0xd9d6c8, roughness: 0.3, metalness: 0 },
-  celadon: { name: 'ceramicCeladon', color: 0x9fb8a6, roughness: 0.26, metalness: 0 },
+  white: { name: 'ceramicWhite', color: 0xd9d6c8, roughness: 0.3, metalness: 0, glaze: 'vec3(0.7, 0.675, 0.58)' },
+  celadon: { name: 'ceramicCeladon', color: 0x9fb8a6, roughness: 0.26, metalness: 0, glaze: 'vec3(0.25, 0.43, 0.34)' },
   armature: { name: 'darkArmature', color: 0x3a3b3b, roughness: 0.52, metalness: 0.9 },
   iron: { name: 'blackIron', color: 0x2a2c2d, roughness: 0.62, metalness: 0.85 },
   brass: { name: 'brass', color: 0xa8803f, roughness: 0.36, metalness: 1 },
@@ -104,7 +104,7 @@ function markTexture() {
 const VERT_PARS = /* glsl */`
 attribute float aBone; attribute float aRow; attribute vec4 aPaint; attribute vec2 aMark;
 uniform highp sampler2D tBones;
-varying vec3 vKPos; varying vec3 vKNor; varying vec4 vKPaint; varying vec4 vKState; varying vec2 vKMark; varying vec3 vKEye;
+varying vec3 vKPos; varying vec3 vKNor; varying vec4 vKPaint; varying vec4 vKState; varying vec4 vKMark; varying vec3 vKEye;
 mat4 kbMat; vec4 kbState;
 void kbLoad() {
   int c = int(aBone + 0.5) * 4, r = int(aRow + 0.5);
@@ -115,10 +115,9 @@ void kbLoad() {
 `;
 
 const FRAG_PARS = /* glsl */`
-varying vec3 vKPos; varying vec3 vKNor; varying vec4 vKPaint; varying vec4 vKState; varying vec2 vKMark; varying vec3 vKEye;
+varying vec3 vKPos; varying vec3 vKNor; varying vec4 vKPaint; varying vec4 vKState; varying vec4 vKMark; varying vec3 vKEye;
 uniform sampler2D tCrackle; uniform sampler2D tMarks; uniform float uKTime;
 vec4 kTri(vec3 p, vec3 w) { return texture2D(tCrackle, p.zy) * w.x + texture2D(tCrackle, p.xz) * w.y + texture2D(tCrackle, p.xy) * w.z; }
-vec4 kTriLod(vec3 p, vec3 w, float l) { return textureLod(tCrackle, p.zy, l) * w.x + textureLod(tCrackle, p.xz, l) * w.y + textureLod(tCrackle, p.xy, l) * w.z; }
 /** Every part of every enemy cuts its breaks from another place and at another angle. */
 mat3 kTurn(float s) {
   float a = s * 6.2832, b = s * 23.7, ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b);
@@ -154,15 +153,26 @@ vec3 kp = kRot * vKPos + vec3(7.3, 3.1, 5.7) * kSeed;
 float kPix = length(fwidth(vKPos));
 float kNear = 1.0 / (1.0 + kPix * kPix * 90000.0);
 vec4 kLo = kTri(kp * 0.9, kw), kHi = kTri(kp * 3.2, kw);
+#if KILN_KIND == 0
+  // Large cracks follow the piece's own surface, not the blended projections: in a blend a line would fade out half-way across.
+  vec2 kq = mat2(cos(kSeed * 6.2832), sin(kSeed * 6.2832), -sin(kSeed * 6.2832), cos(kSeed * 6.2832)) * vKMark.zw * 0.9 + vec2(kSeed * 7.3, kSeed * 3.1);
+  vec3 kdx = dFdx(vKPos), kdy = dFdy(vKPos); vec2 kqx = dFdx(kq), kqy = dFdy(kq);
+  kLo.r = texture2D(tCrackle, kq).r;
+#endif
 float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPaint.w, 0.6);
 #if KILN_KIND == 0
 {
   float inner = step(0.6, vKPaint.w), grain = kHi.a;
   // Stress gathers in places: round an old knock, along a chipped edge, over some pieces more than others. The rest stays calm.
   float stress = smoothstep(0.5, 0.66, kLo.b + (fract(kSeed * 17.3) - 0.5) * 0.16 + vKPaint.x * 0.12 + vKState.x * 0.25);
-  // No piece left the kiln whole: even unhurt ones carry a few open fissures there.
-  float kDmg = max(vKState.x, 0.3 * (1.0 - inner) * stress);
+  float kDmg = vKState.x;
   vec3 glaze = diffuseColor.rgb;
+  #ifdef MT_MAP
+    // The library's glaze has broken dark strokes baked in that stop half-way across a piece. They are healed here, colour and groove.
+    float scar = smoothstep(0.66, 0.4, dot(glaze, vec3(0.3333)) / dot(KILN_GLAZE, vec3(0.3333)));
+    glaze = mix(glaze, KILN_GLAZE * (0.68 + 0.28 * kHi.b), scar);
+    mtSlope *= 0.4 * (1.0 - scar); mtAO = mix(mtAO, 1.0, scar);
+  #endif
   // Glaze is coloured glass: deep in hollows and behind the rim it goes dark and green, over ridges it runs thin and pale.
   float pool = clamp(smoothstep(0.92, 0.3, kAO) + (kLo.b - 0.5) * 0.8, 0.0, 1.0);
   glaze *= mix(vec3(1.1, 1.08, 1.03), vec3(0.4, 0.55, 0.52), pool * 0.85);
@@ -171,8 +181,10 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   glaze *= 1.0 - 0.55 * smoothstep(0.73, 0.8, kHi.a) * kNear;
   // Crackle at two scales, each line held near a pixel's width and paler the further off: a net where the piece is stressed, a finer one in patches.
   float patchy = smoothstep(0.4, 0.62, kLo.b + (kHi.b - 0.5) * 0.3 + stress * 0.1), away = clamp(kPix * 70.0, 0.0, 1.0);
-  float net = 1.0 - smoothstep(0.004 + 0.008 * stress, 0.014 + 0.016 * stress + kPix * 2.6, kLo.r + (kHi.b - 0.5) * 0.035);
-  net *= (0.1 + 0.9 * stress) * (1.0 - 0.4 * away);
+  // Old cracks run unbroken from edge to edge: a hair where the piece is calm, swelling and darkening only where it is stressed.
+  float strain = max(stress, smoothstep(0.1, 0.5, kDmg)), crack = mix(0.0075, 0.018, strain * strain);
+  float net = 1.0 - smoothstep(crack * 0.35, crack + kPix * 2.4, kLo.r);
+  net *= mix(0.8, 1.0, strain) * clamp(crack / (kPix * 1.6), 0.4, 1.0) * (1.0 - 0.4 * away);
   float web = (1.0 - smoothstep(0.02, 0.05 + kPix * 9.0, kHi.r)) * patchy, craze = (1.0 - smoothstep(0.0, 0.07 + kPix * 9.0, kHi.g)) * patchy * kNear;
   glaze *= (1.0 - 0.62 * net) * (1.0 - web * mix(0.42, 0.14, away)) * (1.0 - 0.3 * craze);
   // Soot and slurry run downwards from lips and joints.
@@ -213,7 +225,8 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   }
   if (kDmg > 0.001) {
     // Where a break is open, how wide, and the flakes of glaze it has thrown off along its edges.
-    float open = clamp((kLo.b * 0.8 + 0.1 - (1.0 - kDmg)) * 3.2 + kDmg * 0.55, 0.0, 1.0);
+    float open = clamp((kLo.b * 0.8 + 0.1 - (1.0 - kDmg)) * 1.9 + kDmg * 0.6, 0.0, 1.0);
+    open *= smoothstep(0.0, 0.45, open);
     float d = kLo.r + (kHi.b - 0.5) * 0.035 + (grain - 0.5) * 0.012, aa = kPix * 2.6;
     float wide = open * mix(0.03, 0.12, kDmg) * (0.55 + 0.9 * kHi.b);
     // A break narrower than a pixel darkens only its share of it.
@@ -230,9 +243,12 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
       // Look into the break: step along the view ray until it meets a side wall or the slag at the bottom.
       vec3 eye = kRot * normalize(vKEye), slide = -(eye - kn * dot(eye, kn)) / max(dot(eye, kn), 0.22);
       float deep = 0.013 + 0.1 * wide, lod = log2(max(kPix * 0.9 * 1024.0, 1.0)), at = 1.0;
+      // The same step in the piece's own coordinates.
+      vec3 along = transpose(kRot) * slide * deep; float xx = dot(kdx, kdx), xy = dot(kdx, kdy), yy = dot(kdy, kdy), ax = dot(along, kdx), ay = dot(along, kdy);
+      vec2 kgo = (kqx * (ax * yy - ay * xy) + kqy * (ay * xx - ax * xy)) / max(xx * yy - xy * xy, 1e-18);
       for (int i = 1; i <= 5; i++) {
         float k = float(i) / 5.0;
-        if (kTriLod((kp + slide * deep * k) * 0.9, kw, lod).r > wide * (1.0 - 0.45 * k)) { at = k; break; }
+        if (textureLod(tCrackle, kq + kgo * k, lod).r > wide * (1.0 - 0.45 * k)) { at = k; break; }
       }
       float floorHit = step(0.999, at), flick = 0.86 + 0.14 * sin(uKTime * 3.1 + kSeed * 40.0 + kLo.b * 9.0);
       col = mix(col, mix(vec3(0.075, 0.055, 0.04), vec3(0.012, 0.009, 0.008), at), gap);
@@ -327,7 +343,7 @@ function skin(shader, tBones) {
     #endif`);
   // Done right before projection so that any object-space work in the base material sees the rest pose.
   v = insert(v, 'project_vertex', `
-    vKPos = position; vKPaint = aPaint; vKState = kbState; vKMark = aMark;
+    vKPos = position; vKPaint = aPaint; vKState = kbState; vKMark = vec4(aMark, uv);
     transformed = (kbMat * vec4(transformed, 1.0)).xyz;
     vKEye = transpose(mat3(kbMat)) * (cameraPosition - transformed);`, true);
   shader.vertexShader = v.replace('void main() {', 'void main() {\n  kbLoad();');
@@ -348,6 +364,7 @@ export function createSurfaces(ctx) {
     m.userData.kiln = true;
     m.defines = { ...(m.defines || {}), KILN_KIND: KIND[slot] };
     if (slot === 'brass') m.defines.KILN_BRASS = 1;
+    if (f.glaze) m.defines.KILN_GLAZE = f.glaze;
     m.emissive?.set(0x000000);
     if (KIND[slot] === 0 && 'clearcoat' in m) { m.clearcoat = 1; m.clearcoatRoughness = 0.035; }
     m.onBeforeCompile = (shader, renderer) => {

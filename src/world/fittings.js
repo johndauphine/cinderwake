@@ -9,8 +9,8 @@ import { heightAt } from './layout.js';
 export const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = v3(0, 1, 0);
 
-export const IRON = [0.92, 0.95, 1], RUST = [1, 0.74, 0.56], SOOT = [0.5, 0.5, 0.52], OCHRE = [1, 0.78, 0.42], TEAL = [0.62, 0.86, 0.86], PALE = [1, 0.98, 0.94], RED = [1, 0.5, 0.38], WORN = [0.7, 0.62, 0.45];
-PAINT.set(OCHRE, '#a87428').set(TEAL, '#4d7f7c').set(RUST, '#7a4230').set(PALE, '#8b918d').set(RED, '#8a3526').set(WORN, '#6b5836');
+export const IRON = [0.92, 0.95, 1], RUST = [1, 0.74, 0.56], SOOT = [0.5, 0.5, 0.52], OCHRE = [1, 0.78, 0.42], TEAL = [0.62, 0.86, 0.86], PALE = [1, 0.98, 0.94], RED = [1, 0.5, 0.38], WORN = [0.7, 0.62, 0.45], BONE = [1, 0.97, 0.88];
+PAINT.set(OCHRE, '#a87428').set(TEAL, '#4d7f7c').set(RUST, '#7a4230').set(PALE, '#8b918d').set(RED, '#8a3526').set(WORN, '#6b5836').set(BONE, '#bdb499');
 
 export function createFittings(kit) {
   const { rng } = kit;
@@ -189,7 +189,8 @@ export function createFittings(kit) {
         const t = Math.sqrt(rng()), a = rng() * 6.283, s = size * (0.35 + rng() ** 2 * 1.1) * (1.2 - t * 0.6);
         const g = rng.pick(s < 0.4 ? pebbles : rocks);
         const at = y + heap * (1 - t) ** 1.2 * rng.range(0.5, 1) + s * 0.25;
-        kit.add(mat, g, M(x + Math.cos(a) * t * r, at, z + Math.sin(a) * t * r, a * 3, rng() * 3, rng() * 3, s), { vary: 0.35, shadow: s > 0.15 && at > -1.3 });
+        const px = x + Math.cos(a) * t * r, pz = z + Math.sin(a) * t * r, m = M(px, at, pz, a * 3, rng() * 3, rng() * 3, s);
+        if (y || heap || f.grounded(px, pz)) kit.add(mat, g, m, { vary: 0.35, shadow: s > 0.15 && at > -1.3 });
       }
     },
     /** Whether the floor lies right under a point of the current frame's ground plane. */

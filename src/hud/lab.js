@@ -3,7 +3,7 @@
  * The backdrop is a busy mid-grey plate, with a bright band and a dark band to test legibility at both ends.
  *
  * Play: idle, aim, hit, weak, kill, hullgate, deepline, flask, hot, banked, vent, locked, unlocking, cold, hurt, critical,
- *       combat, boss, core, build, saint, first, spot, fort, last, press, brief, rack, tipfire, tipvent, tipbank, tipcover, tipflask, tipswap, poor, pad, down, toasts, banner, markers, safe, wonall (victory with every perk), scores
+ *       combat, boss, core, build, saint, first, spot, fort, last, press, brief, rack, tipmove, tipcool, saintedge, arrival, gate, clash, clashgate, stackleft, stackright, aimhurt, lowpurse, tipfire, tipvent, tipbank, tipcover, tipflask, tipswap, poor, pad, down, toasts, banner, markers, safe, wonall (victory with every perk), scores
  * Menus: title, pause, settings, controls, credits, perk, over, won
  */
 import * as THREE from 'three';
@@ -12,7 +12,7 @@ import { rulesFor } from '../horde/composer.js';
 import { gainsOf } from '../horde/forts.js';
 
 export const VIEWS = ['idle', 'aim', 'hit', 'weak', 'kill', 'hullgate', 'deepline', 'flask', 'hot', 'banked', 'vent', 'locked', 'unlocking', 'cold', 'hurt', 'critical',
-  'combat', 'boss', 'core', 'build', 'saint', 'first', 'spot', 'fort', 'last', 'press', 'brief', 'rack', 'tipfire', 'tipvent', 'tipbank', 'tipcover', 'tipflask', 'tipswap', 'poor', 'pad', 'down', 'toasts', 'banner', 'markers', 'safe', 'wonall', 'scores',
+  'combat', 'boss', 'core', 'build', 'saint', 'first', 'spot', 'fort', 'last', 'press', 'brief', 'rack', 'tipmove', 'tipcool', 'saintedge', 'arrival', 'gate', 'clash', 'clashgate', 'stackleft', 'stackright', 'aimhurt', 'lowpurse', 'tipfire', 'tipvent', 'tipbank', 'tipcover', 'tipflask', 'tipswap', 'poor', 'pad', 'down', 'toasts', 'banner', 'markers', 'safe', 'wonall', 'scores',
   'title', 'pause', 'settings', 'controls', 'credits', 'perk', 'over', 'won'];
 
 function backdrop() {
@@ -51,7 +51,7 @@ export async function lab(ctx, hud) {
       wave: 12, cleared: 11, goal: false, record: false, best, accuracy: 0.46, perks,
       stats: { kills: 241, executions: 17, hotKills: 88, earned: 7630, built: 12, downs: 3, time: 1488 },
     },
-    press: { pos: v3(-6, 0, -9) }, marked: () => null, start() {}, toMenu() {}, choosePerk() {}, reroll: () => false, skip() {},
+    press: { pos: v3(-6, 0, -9) }, marked: () => null, start() {}, toMenu() {}, choosePerk() {}, reroll: () => false, skip() {}, arrival: null,
   });
   const horde = base(), player = { pos: v3(0, 0, 0), hp: 100, maxHp: 100, inCover: false };
   const weapons = { current: 'tidebreaker', hud: null }, enemies = { list: [] };
@@ -74,7 +74,7 @@ export async function lab(ctx, hud) {
   /** Leaves one lesson to learn and marks the rest as known. */
   function teach(id) {
     hud.tips.again();
-    for (const k of ['cover', 'vent', 'bank', 'fire', 'flask', 'swap']) if (k !== id) hud.tips.learn(k);
+    for (const k of ['cover', 'vent', 'move', 'bank', 'fire', 'flask', 'swap']) if (k !== id) hud.tips.learn(k);
   }
 
   const SET = {
@@ -98,13 +98,30 @@ export async function lab(ctx, hud) {
       player.hp = 71; heat(0.55);
       repeat(() => { for (const [amount, why] of [[20, 'Potter'], [20, 'Potter'], [3, 'Hot kill'], [-300, 'Rivet Turret']]) ctx.events.emit('alloy', { amount, why }); }, 3);
     },
-    boss() { horde.wave = 10; horde.rules = rulesFor(10); horde.boss = { type: 'saint', hp: 3300, maxHp: 6000, plates: [0, 0.45, 1] }; },
+    boss() { horde.wave = 10; horde.rules = rulesFor(10); horde.boss = { type: 'saint', hp: 3300, maxHp: 6000, plates: [0, 0.45, 1], pos: v3(0, 0, -12) }; },
     core() { SET.boss(); repeat(() => ctx.events.emit('horde:note', { title: 'Break the core plates', tone: 'warn' }), 3); },
     build() { horde.phase = 'build'; horde.next = { boss: false }; },
     saint() { SET.build(); horde.wave = 5; horde.rules = rulesFor(5); horde.next = { boss: true }; },
     first() { SET.build(); horde.wave = 1; horde.untimed = true; horde.rules = rulesFor(1); ctx.events.emit('phase', { phase: 'build', wave: 1 }); },
-    last() { horde.phase = 'build'; horde.prompt = prompt('fort', 'Rivet Turret, level 3', [{ id: 'scrap', label: 'Salvage', text: 'Take it down for half its worth', glyph: 'ingot', cost: -560 }], -1); },
+    last() { horde.phase = 'build'; horde.prompt = prompt('fort', 'Rivet Turret, level 3', [{ id: 'scrap', label: 'Salvage', text: 'Take it down for half its worth', glyph: 'ingot', cost: -560 }]); },
     rack() { weapons.hud.id = 'hullgate'; },
+    tipmove() { teach('move'); SET.first(); },
+    tipcool() { teach('vent'); heat(0.7); },
+    saintedge() { SET.boss(); horde.remaining = 9; horde.boss.pos = v3(-20, 0, 6); enemies.list = [horde.boss, foe('potter', -14, 5), foe('shard', -12, 8), foe('potter', 12, 9)]; },
+    arrival() { SET.boss(); horde.boss.hp = 6000; horde.boss.plates = [1, 1, 1]; horde.arrival = { enemy: { pos: v3(0, 0, -10), yaw: 0 }, gate: { name: 'KILN 1', pos: v3(0, 0, -12) }, k: 0.9 }; },
+    gate() { SET.combat(); for (const [name, x, z] of [['KILN 1', -9, -16], ['SLUICE 3', -24, 4]]) ctx.events.emit('horde:gate', { name, pos: v3(x, 0, z) }); },
+    /** Markers that would lie on the words under the reticle. */
+    clash() { SET.locked(); SET.build(); for (const [kind, label, x] of [['objective', 'Build spot, 6 m', -0.3], ['press', 'The Press: upgrades, 11 m', 0.3]]) hud.marker({ id: kind, kind, label, pos: v3(x, 1.1, -0.3) }); },
+    clashgate() { SET.locked(); horde.boss = { type: 'saint', hp: 6000, maxHp: 6000, plates: [1, 1, 1], pos: v3(0.2, 0, 12) }; enemies.list = [horde.boss, foe('potter', -0.3, 11)]; hud.marker({ id: 'gate', kind: 'gate', label: 'SLUICE 3', pos: v3(0.1, 1.1, -0.3) }); },
+    /** The Saint, a count, a gate and the Press all off screen on one side. */
+    stackleft(side = -1) {
+      SET.saintedge(); horde.boss.pos = v3(side * 20, 0, 3.5);
+      enemies.list = [horde.boss, foe('potter', side * 14, 3.2), foe('shard', side * 12, 3.4), foe('potter', side * 13, 4)];
+      for (const [kind, label, z] of [['gate', 'SLUICE 3', 3.2], ['press', 'The Press: upgrades, 11 m', 3.3]]) hud.marker({ id: kind, kind, label, pos: v3(side * 22, 1, z) });
+    },
+    stackright() { SET.stackleft(1); },
+    aimhurt() { player.hp = 62; player.aiming = true; },
+    lowpurse() { horde.alloy = 40; hud.menus.open('perk'); },
     tipfire() { teach('fire'); enemies.list = [foe('potter', 4, -14)]; },
     tipvent() { teach('vent'); SET.locked(); },
     tipbank() { teach('bank'); hud.tips.learn('vent'); SET.banked(); },
@@ -121,7 +138,7 @@ export async function lab(ctx, hud) {
       ], 0);
     },
     brief() { player.hp = 40; horde.prompt = { ...prompt('fort', '', [{ id: 'repair', label: 'Repair', text: '46% standing', glyph: 'wrench', cost: 140 }], 0, 0.4), brief: true }; },
-    poor() { horde.alloy = 95; horde.canBuild = false; SET.spot(); horde.prompt.options[1].afford = false; horde.prompt.hold = 0; },
+    poor() { horde.alloy = 95; horde.canBuild = false; SET.spot(); for (const o of horde.prompt.options) o.afford = o.cost <= horde.alloy; horde.prompt.hold = 0; },
     pad() { input.usingPad = true; weapons.hud.heat = 0.85; SET.spot(); },
     down() { horde.phase = 'down'; player.hp = 0; },
     toasts() { hud.toast({ title: 'Sluice Barricade lost', tone: 'bad' }); hud.toast({ title: 'Surge', text: 'The sea hits your defences', tone: 'warn' }); hud.toast({ title: 'Backdraft', text: PERKS[0].text }); },
@@ -139,7 +156,7 @@ export async function lab(ctx, hud) {
   };
 
   function view(name) {
-    Object.assign(horde, base()); player.hp = 100; enemies.list = []; every = null; input.usingPad = false; input.inject(null);
+    Object.assign(horde, base()); player.hp = 100; player.aiming = undefined; enemies.list = []; every = null; input.usingPad = false; input.inject(null);
     weapons.hud = { id: 'tidebreaker', heat: 0.22, spread: 0.028, vent: null, banked: 0, locked: false, flasks: 3 };
     teach('');
     hud.tips.begin();

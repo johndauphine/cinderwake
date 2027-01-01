@@ -5,8 +5,9 @@
 import * as THREE from 'three';
 import { bendPath, cBeam, chamferBox, crease, drum, extrude, lathe, noise3, splitShell, subdivide, tube } from './geo.js';
 import { M, along } from './kit.js';
-import { IRON, OCHRE, PALE, RUST, SOOT, TEAL, v3 } from './fittings.js';
+import { IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, v3 } from './fittings.js';
 import { ruinSteps } from './layout.js';
+import { BLOWER, blowerScroll, ropeFill, tankKeel } from './solids.js';
 
 export function createProps(kit, f) {
   const { rng } = kit;
@@ -54,6 +55,94 @@ export function createProps(kit, f) {
     }
   }
 
+  /** Loose pieces run out to the foot of a heap. */
+  const fringe = (l, d, n, mat, make, tint) => {
+    for (let i = 0; i < n; i++) {
+      const a = rng() * 6.283, k = rng.range(0.07, 0.2), q = rng.range(0.94, 1.14);
+      kit.add(mat, make(), M(Math.cos(a) * l * 0.5 * q, k * 0.34, Math.sin(a) * d * 0.5 * q, rng() * 6, rng() * 0.5, 0, k), { tint, vary: 0.35, shadow: k > 0.15 });
+    }
+  };
+  /** What the trams carry. */
+  const ORE = { coke: SOOT, ore: [1, 0.55, 0.4], slag: [0.62, 0.7, 0.72] };
+  const brick = new THREE.BoxGeometry(0.34, 0.11, 0.17);
+  const FIRED = [[1, 0.56, 0.38], [0.86, 0.5, 0.36], [1, 0.68, 0.48], [0.5, 0.4, 0.36]], CRUST = [0.42, 0.44, 0.48];
+  const heaps = {
+    wall({ l, h, d, y = 0 }) {
+      const worn = { chip: 1, cuts: 3, wear: 0.13, seg: 0.23, amp: 0.03 };
+      for (let i = 0; i < 7; i++) {
+        const x = (i / 6 - 0.5) * (l - 0.7), w = rng.range(0.5, 0.85);
+        f.stone(w, rng.range(0.44, 0.6), rng.range(0.55, 0.8), x, 0.25, rng.range(-0.2, 0.2), rng.range(-0.6, 0.6), { ...worn, rz: rng.range(-0.16, 0.16) });
+      }
+      for (let i = 0; i < 5; i++) f.stone(rng.range(0.5, 0.8), 0.47, rng.range(0.45, 0.65), (i / 4 - 0.5) * (l - 0.8), h - 0.28, rng.range(-0.12, 0.12), rng.range(-1, 1), { ...worn, rz: rng.range(-0.16, 0.16) });
+      for (let i = 0; i < 9; i++) kit.add('rubble', f.rock(), M(rng.range(-0.42, 0.42) * l, rng.range(0.42, 0.62), rng.range(-0.16, 0.16) * d, rng() * 6, rng() * 6, 0, rng.range(0.16, 0.26)), { vary: 0.35, shadow: false });
+      fringe(l, d, 24, 'rubble', f.rock);
+      // In the channel the sea has hung it with weed; on the floor a mat of reinforcing bars came down with it.
+      if (y < 0) for (let i = 0; i < 16; i++) {
+        const x = rng.range(-0.45, 0.45) * l, s = i % 2 ? 1 : -1, n = rng.range(0.3, 0.7);
+        kit.add('rope', tube([v3(x, h - 0.06, s * 0.2), v3(x + 0.05, h - 0.2, s * d * 0.38), v3(x - 0.04, h - 0.2 - n, s * d * 0.48)], (q) => 0.035 * (1 - q * 0.6), 5, false), null, { tint: [0.3, 0.46, 0.26], grime: 0 });
+      } else for (let i = 0; i < 7; i++) {
+        const x = (i / 6 - 0.5) * l * 0.62 + rng.range(-0.05, 0.05);
+        kit.add('blackIron', tube(bendPath([v3(x - 0.25, 0.1, d * 0.56), v3(x, h * 0.62, d * 0.5), v3(x + 0.08, h + 0.06, d * 0.08), v3(x + rng.range(0, 0.3), h + rng.range(0.1, 0.42), -d * rng.range(0.1, 0.3))], 0.2, 4), 0.016, 6), null, { tint: RUST });
+      }
+    },
+    /** Part of a furnace lining: slumped curved panels with their courses still together, and loose brick. */
+    brick({ l, h, d }) {
+      const one = (m, tint) => kit.add('rubble', brick, m, { tint: tint || rng.pick(FIRED), vary: 0.4, grime: 0.5 });
+      for (let i = 0; i < 4; i++) f.stone(0.8, 0.62, 0.72, (i / 3 - 0.5) * (l - 0.85), 0.28, rng.range(-0.08, 0.08), rng.range(-0.5, 0.5), { chip: 1, cuts: 3, seg: 0.3, tint: [0.5, 0.36, 0.3], rz: rng.range(-0.2, 0.2) });
+      for (const [x, y, z, ry, rx, rz, cols, rows] of [[-0.78, 0.5, 0.34, 0.12, -0.5, 0.1, 4, 8], [0.62, 0.48, 0.36, -0.22, -0.62, -0.14, 4, 7], [0.05, 0.62, -0.3, 3.2, -0.55, 0.16, 5, 8], [-0.1, h - 0.16, 0.04, 0.5, -1.36, 0.08, 4, 4]]) kit.in(M(x, y, z, ry, rx, rz), () => {
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+          // The torn edge steps in from both ends.
+          const edge = Math.min(c + (r % 2) * 0.5, cols - 1 - c + 0.5 - (r % 2) * 0.5);
+          if (edge < 1 && rng() < 0.3 + 0.4 * (r / rows)) continue;
+          const u = (c - (cols - 1) / 2 + (r % 2 ? 0.25 : -0.25)) * 0.35;
+          one(M(u, (r - (rows - 1) / 2) * 0.118, -u * u * 0.22 + rng.range(-0.012, 0.012), u * 0.44, 0, rng.range(-0.02, 0.02)));
+        }
+      });
+      for (let i = 0; i < 26; i++) { const x = rng.range(-0.46, 0.46) * l, z = rng.range(-0.3, 0.3) * d; one(M(x, h * (0.68 + 0.2 * rng()) - Math.abs(x) * 0.13, z, rng() * 6, rng.range(-0.6, 0.6), rng.range(-0.6, 0.6))); }
+      for (let i = 0; i < 30; i++) { const a = rng() * 6.283, q = rng.range(0.92, 1.2); one(M(Math.cos(a) * l * 0.5 * q, 0.06, Math.sin(a) * d * 0.5 * q, rng() * 6, rng() < 0.3 ? Math.PI / 2 : rng.range(-0.1, 0.1), rng.range(-0.1, 0.1))); }
+      // One fire bar that came down with it.
+      kit.add('blackIron', tube([v3(-l * 0.34, 0.16, d * 0.52), v3(l * 0.2, h + 0.08, -d * 0.08)], 0.045, 8), null, { tint: RUST });
+    },
+    /** The floor of an old spill, levered up and thrown in a pile: thick glassy plates, broken across, lying every way. */
+    slag({ l, h, d }) {
+      const plate = (x, y, z, w, t, b, ry, rx, rz) => f.stone(w, t, b, x, y, z, ry, { mat: 'basaltFloor', chip: 1, cuts: 4, wear: 0.06, seg: 0.24, amp: 0.022, round: 0.03, tint: CRUST, vary: 0.4, streak: 0, rx, rz });
+      for (const [y, n, half, k] of [[0.15, 4, 0.37, 1], [0.41, 3, 0.3, 1], [0.65, 3, 0.27, 0.94], [h - 0.15, 2, 0.17, 0.86]]) for (let i = 0; i < n; i++) {
+        plate((i / (n - 1) - 0.5) * 2 * half * l + rng.range(-0.06, 0.06), y + rng.range(-0.02, 0.02), rng.range(-0.07, 0.07), rng.range(0.9, 1.15) * k, rng.range(0.24, 0.3), rng.range(0.8, 1) * d * k, rng.range(-0.5, 0.5), rng.range(-0.1, 0.1), rng.range(-0.13, 0.13));
+      }
+      // Two stand on edge against the pile.
+      plate(l * 0.2, 0.42, d * 0.46, 0.86, 0.16, 0.8, 0.14, 1.16, 0.1); plate(-l * 0.28, 0.36, -d * 0.46, 0.8, 0.15, 0.72, -0.2, -1.12, -0.12);
+      fringe(l, d, 22, 'basaltFloor', f.rock, CRUST);
+    },
+  };
+
+  /** Cast plates with lifting eyes, kept apart by slats. */
+  function plates(l, h, d) {
+    const n = 5, step = (h - 0.165) / n;
+    for (let i = 0; i < n; i++) {
+      const y = 0.165 + step * (i + 0.5) + 0.02, w = l - rng.range(0.02, 0.16), b = d - rng.range(0.02, 0.1), x = rng.range(-0.03, 0.03);
+      f.box('blackIron', w, step - 0.045, b, x, y, rng.range(-0.02, 0.02), { c: 0.018, tint: i % 2 ? RUST : IRON, vary: 0.4, ry: rng.range(-0.012, 0.012) });
+      if (i) for (const u of [-0.34, 0.34]) f.box('charredWood', 0.09, 0.04, d - 0.04, u * l, y - step / 2, 0, { c: 0.006, grime: 0 });
+      for (const s of [-1, 1]) for (const u of [-0.24, 0.24]) kit.add('blackIron', new THREE.TorusGeometry(0.045, 0.014, 5, 10), M(x + u * l, y, s * (b / 2 + 0.012), rng.range(-0.5, 0.5)), { tint: RUST });
+    }
+    for (const u of [-0.3, 0.3]) f.boltRing(v3(u * l, h - 0.004, 0), v3(0, 1, 0), 0.2, 4, 0.03);
+    f.chain(v3(-l * 0.1, h + 0.02, -d / 2 + 0.06), v3(-l * 0.06, h + 0.02, d / 2 - 0.02), 1); f.chain(v3(-l * 0.06, h, d / 2 + 0.03), v3(-l * 0.02, 0.5, d / 2 + 0.05), 1);
+  }
+  /** Round bar nested between iron stakes, ends drawn out unevenly. */
+  function billets(l, h, d) {
+    const r = Math.min(0.103, (h - 0.165) / 9.95), across = Math.floor((d - 0.12) / (r * 2)), g = lathe([[0, 0], [r - 0.008, 0], [r, 0.01], [r, 0.99], [r - 0.008, 1], [0, 1]], 11);
+    for (let y = 0.165 + r, row = 0; y < h - r * 0.9; y += r * 1.74, row++) for (let i = 0; i < across - (row % 2); i++) {
+      const len = l - rng.range(0.04, 0.3), x = rng.range(-0.5, 0.5) * (l - len);
+      kit.add('blackIron', g, M(x + len / 2, y, (i - (across - (row % 2) - 1) / 2) * r * 2, 0, rng() * 6, Math.PI / 2, 1, len, 1), { tint: rng() < 0.3 ? RUST : IRON, vary: 0.45, grime: 0.5 });
+    }
+    for (const x of [-0.3, 0.3]) {
+      for (const s of [-1, 1]) f.box('blackIron', 0.09, h - 0.02, 0.05, x * l, h / 2, s * (d / 2 - 0.02), { tint: OCHRE, c: 0.01 });
+      kit.add('blackIron', tube(bendPath([v3(x * l, h - 0.1, -d / 2 - 0.02), v3(x * l, h + 0.012, -d / 2 + 0.06), v3(x * l, h + 0.012, d / 2 - 0.06), v3(x * l, h - 0.1, d / 2 + 0.02)], 0.05, 3), 0.013, 5), null, { tint: RUST });
+    }
+  }
+
+  /** Shell, end caps and bands of the three sorts of pressure vessel; `e` is how far the heads bulge. */
+  const COATS = { copper: { mat: 'verdigrisCopper', e: 0.36 }, iron: { mat: 'blackIron', tint: RUST, e: 0.2 }, boiler: { mat: 'paintedSteel', tint: RED, e: 0.07 } };
+
   const build = {
     wall(p) {
       const { l, h, d } = p, rows = [[0.55, 0.275], [0.48, 0.79]];
@@ -74,25 +163,12 @@ export function createProps(kit, f) {
       kit.add('blackIron', tube(bendPath([v3(l * 0.2, 0.1, z), v3(l * 0.21, 0.6, z + 0.015), v3(l * 0.19, h, z - 0.06), v3(l * 0.24, h + 0.12, z - 0.2)], 0.1), 0.014, 6), null, { tint: RUST });
       f.skirt(l, d, 16);
     },
+    /** A chest-high heap. `load` says what fell: dressed stone, the brick lining of a furnace, or cakes of cold slag. */
     rubble(p) {
-      const { l, h, d } = p;
-      const worn = { chip: 1, cuts: 3, wear: 0.13, seg: 0.23, amp: 0.03 };
-      for (let i = 0; i < 7; i++) {
-        const x = (i / 6 - 0.5) * (l - 0.7), w = rng.range(0.5, 0.85);
-        f.stone(w, rng.range(0.44, 0.6), rng.range(0.55, 0.8), x, 0.25, rng.range(-0.2, 0.2), rng.range(-0.6, 0.6), { ...worn, rz: rng.range(-0.16, 0.16) });
-      }
-      for (let i = 0; i < 5; i++) f.stone(rng.range(0.5, 0.8), 0.47, rng.range(0.45, 0.65), (i / 4 - 0.5) * (l - 0.8), h - 0.28, rng.range(-0.12, 0.12), rng.range(-1, 1), { ...worn, rz: rng.range(-0.16, 0.16) });
-      // Smaller pieces fill the core and the crevices on top; the rest has run out to the foot of the heap.
-      for (let i = 0; i < 9; i++) kit.add('rubble', f.rock(), M(rng.range(-0.42, 0.42) * l, rng.range(0.42, 0.62), rng.range(-0.16, 0.16) * d, rng() * 6, rng() * 6, 0, rng.range(0.16, 0.26)), { vary: 0.35, shadow: false });
-      for (let i = 0; i < 24; i++) {
-        const a = rng() * 6.283, k = rng.range(0.07, 0.2), q = rng.range(0.94, 1.14);
-        kit.add('rubble', f.rock(), M(Math.cos(a) * l * 0.5 * q, k * 0.34, Math.sin(a) * d * 0.5 * q, rng() * 6, rng() * 0.5, 0, k), { vary: 0.35, shadow: k > 0.15 });
-      }
-      kit.add('rubble', lathe([[1.16, -0.02], [1, 0.03], [0.8, 0.075], [0, 0.1]], 26, { wobble: 0.3, seed: p.x }), M(0, 0, 0, 0, 0, 0, l * 0.53, 1, d * 0.6), { tint: [0.62, 0.6, 0.58], shadow: false });
-      // Buried angle iron and a snapped pipe.
-      kit.add('blackIron', cBeam(1.7, 0.16, 0.07, 0.014), along(v3(-l * 0.35, 0.3, d * 0.4), v3(l * 0.12, h + 0.05, -d * 0.2)), { tint: RUST });
-      kit.add('verdigrisCopper', tube([v3(l * 0.1, 0.12, d * 0.48), v3(l * 0.46, 0.75, d * 0.1)], 0.07, 12, false), null);
-      f.skirt(l, d, 26);
+      const { l, d } = p;
+      heaps[p.load](p);
+      kit.add('rubble', lathe([[1.16, -0.02], [1, 0.03], [0.8, 0.075], [0, 0.1]], 22, { wobble: 0.3, seed: p.x }), M(0, 0, 0, 0, 0, 0, l * 0.53, 1, d * 0.6), { tint: { wall: [0.62, 0.6, 0.58], brick: [0.62, 0.42, 0.33], slag: [0.34, 0.33, 0.34] }[p.load], shadow: false });
+      f.skirt(l, d, 20);
     },
     mould(p) {
       const { l, h, d } = p, tint = rng.pick([TEAL, RUST, PALE]);
@@ -102,9 +178,12 @@ export function createProps(kit, f) {
       f.chips(0, 0, l * 0.62, 16, p.y || 0 ? 0.004 : 0, 0.028);
     },
     ingots(p) {
-      const { l, h, d } = p, mat = rng.pick(['verdigrisCopper', 'blackIron']);
+      const { l, h, d, load } = p;
       for (const x of [-0.38, 0, 0.38]) f.box('charredWood', 0.14, 0.12, d, x * l, 0.06, 0);
       for (const z of [-0.36, 0, 0.36]) f.box('charredWood', l, 0.045, 0.18, 0, 0.142, z * d);
+      if (load === 'plates') return plates(l, h, d);
+      if (load === 'billets') return billets(l, h, d);
+      const mat = 'verdigrisCopper';
       const rows = 5, rh = (h - 0.165) / rows;
       const bar = (len) => extrude([[-0.105, -rh / 2], [0.105, -rh / 2], [0.112, -rh / 2 + 0.012], [0.084, rh / 2 - 0.012], [0.074, rh / 2 - 0.002], [-0.074, rh / 2 - 0.002], [-0.084, rh / 2 - 0.012], [-0.112, -rh / 2 + 0.012]], len);
       for (let r = 0; r < rows; r++) {
@@ -203,21 +282,20 @@ export function createProps(kit, f) {
       f.chips(0, 0, l * 0.65, 18, 0, 0.03);
     },
     tank(p) {
-      const { l, h, d } = p, r = d / 2 - 0.05, cy = h - r - 0.06;
+      const { l, h, d } = p, r = d / 2 - 0.05, cy = h - r - 0.06, { mat, tint, e } = COATS[p.coat], copper = p.coat === 'copper';
       for (let x = -l / 2; x < l / 2 - 0.1; x += l / 4) f.stone(l / 4 - 0.015, 0.5, d, x + l / 8, 0.25, 0, 0, { chip: 0.6 });
-      const len = l - 0.1, e = 0.36;
+      const len = l - 0.1;
       kit.in(M(0, cy, 0, 0, 0, Math.PI / 2), () => {
         const half = len / 2;
         const head = Array.from({ length: 9 }, (_, i) => [r * Math.sin((i / 8) * Math.PI / 2), half - e + e * Math.cos((i / 8) * Math.PI / 2)]);
         const prof = [...head.map(([x, y]) => [x, -y]), ...head.slice().reverse()];
-        kit.add('verdigrisCopper', lathe(prof, 56), null, { streak: 0.9 });
+        kit.add(mat, lathe(prof, 56), null, { tint, streak: 0.9 });
         // Lapped straps with rivets both sides.
-        for (const y of [-half + e + 0.1, -half * 0.33, half * 0.33, half - e - 0.1]) {
-          kit.add('verdigrisCopper', lathe([[r, y - 0.09], [r + 0.014, y - 0.082], [r + 0.014, y + 0.082], [r, y + 0.09]], 56), null, { tint: [0.85, 0.85, 0.85] });
-          for (const s of [-0.055, 0.055]) f.boltRing(v3(0, y + s, 0), v3(0, 1, 0), r + 0.012, 0, 0.02);
+        for (const y of copper ? [-half + e + 0.1, -half * 0.33, half * 0.33, half - e - 0.1] : [-half + e + 0.1, 0, half - e - 0.1]) {
+          kit.add(copper ? mat : 'blackIron', lathe([[r, y - 0.09], [r + 0.014, y - 0.082], [r + 0.014, y + 0.082], [r, y + 0.09]], 56), null, { tint: [0.85, 0.85, 0.85] });
           for (let i = 0; i < 40; i++) {
             const a = (i / 40) * 6.283, n = v3(Math.cos(a), 0, Math.sin(a));
-            for (const s of [-0.055, 0.055]) f.rivets(n.clone().multiplyScalar(r + 0.013).setY(y + s), v3(), 1, n, 0.018, 'verdigrisCopper');
+            for (const s of [-0.055, 0.055]) f.rivets(n.clone().multiplyScalar(r + 0.013).setY(y + s), v3(), 1, n, 0.018, copper ? mat : 'blackIron');
           }
         }
       });
@@ -227,12 +305,29 @@ export function createProps(kit, f) {
         kit.add('blackIron', extrude(pts, 0.2), M(x, 0.5, 0, Math.PI / 2));
         f.box('blackIron', 0.34, 0.04, d - 0.05, x, 0.52, 0);
       }
+      const keel = tankKeel(p);
+      if (keel) f.box('rivetPlate', keel.half * 2, keel.y1 - keel.y0, 0.03, 0, (keel.y0 + keel.y1) / 2, keel.z, { c: 0.006, still: true });
       // Pipework fills the gap below the belly.
       for (const z of [-0.45, 0, 0.45]) f.pipe([v3(-l / 2 + 0.3, 0.66, z), v3(l / 2 - 0.3, 0.66, z)], 0.075, { joint: 1.4, tint: [0.9, 0.8, 0.7] });
-      f.pipe([v3(l * 0.12, cy, d / 2 - 0.12), v3(l * 0.12, cy, d / 2 + 0.02), v3(l * 0.12, 0.72, d / 2 + 0.02), v3(l * 0.4, 0.72, d / 2 + 0.02)], 0.055, { joint: 1, mat: 'brass' });
-      f.valve(v3(-l * 0.1, cy, r + 0.05), v3(0, 0, 1), 0.7);
-      f.gauge(v3(-l * 0.24, cy + 0.25, r - 0.02), v3(0, 0.3, 1).normalize());
-      kit.add('verdigrisCopper', lathe([[0.34, 0], [0.34, 0.03], [0.24, 0.035], [0.24, 0.06], [0, 0.075]], 22), M(0, h - 0.075, 0));
+      if (p.coat === 'boiler') {
+        // Fire door and sight glass in each flat end, a stay bar across it, and a row of tappings along the side.
+        for (const s of [-1, 1]) kit.in(M(s * (l / 2 - 0.05), 0, 0, (s * Math.PI) / 2), () => {
+          kit.add('blackIron', drum(0.4, 0.07, 26, 0.02), M(0, cy - 0.16, 0.02, 0, Math.PI / 2)); f.boltRing(v3(0, cy - 0.16, 0.055), v3(0, 0, 1), 0.33, 10, 0.022);
+          f.box('blackIron', 0.96, 0.08, 0.05, 0, cy - 0.16, 0.07, { c: 0.012, tint: RUST }); kit.add('brass', drum(0.07, 0.06, 14), M(0, cy + 0.46, 0.02, 0, Math.PI / 2));
+        });
+        for (const x of [-0.3, -0.1, 0.1, 0.3]) kit.add('brass', lathe([[0.07, -0.02], [0.07, 0.02], [0.035, 0.03], [0.035, 0.1], [0.05, 0.11], [0.05, 0.13], [0, 0.135]], 12), M(x * l, cy + 0.2, r - 0.02, 0, Math.PI / 2 - 0.24));
+        f.box('rivetPlate', l * 0.5, 0.26, 0.02, 0, cy - 0.16, r + 0.008, { tint: OCHRE, c: 0.005 });
+      } else if (p.coat === 'iron') {
+        // Ladder up the side, and a gauge where the drop pipe meets the shell.
+        kit.in(M(l * 0.18, 0, 0), () => f.ladder(0, 0.1, cy + 0.5, r - 0.06, v3(0, 0, 1)));
+        f.pipe([v3(-l * 0.26, cy, d / 2 - 0.12), v3(-l * 0.26, cy, d / 2 + 0.02), v3(-l * 0.26, 0.3, d / 2 + 0.02)], 0.075, { joint: 1, mat: 'blackIron' });
+        f.gauge(v3(-l * 0.08, cy + 0.25, r - 0.02), v3(0, 0.3, 1).normalize());
+      } else {
+        f.pipe([v3(l * 0.12, cy, d / 2 - 0.12), v3(l * 0.12, cy, d / 2 + 0.02), v3(l * 0.12, 0.72, d / 2 + 0.02), v3(l * 0.4, 0.72, d / 2 + 0.02)], 0.055, { joint: 1, mat: 'brass' });
+        f.valve(v3(-l * 0.1, cy, r + 0.05), v3(0, 0, 1), 0.7);
+        f.gauge(v3(-l * 0.24, cy + 0.25, r - 0.02), v3(0, 0.3, 1).normalize());
+      }
+      kit.add(mat, lathe([[0.34, 0], [0.34, 0.03], [0.24, 0.035], [0.24, 0.06], [0, 0.075]], 22), M(0, h - 0.075, 0), { tint });
       f.boltRing(v3(0, h - 0.045, 0), v3(0, 1, 0), 0.29, 12, 0.02);
       f.skirt(l, d, 12);
     },
@@ -248,9 +343,10 @@ export function createProps(kit, f) {
       for (let i = 0; i < 4; i++) kit.add('blackIron', tube(bendPath([v3((i - 1.5) * 0.3, h - 0.1, 0.2), v3((i - 1.5) * 0.32, h + 0.35, 0.22), v3((i - 1.3) * 0.42, h + rng.range(0.5, 0.8), rng.range(-0.2, 0.4))], 0.15), 0.016, 6), null, { tint: RUST });
       for (const y of [bh * 1.5, bh * 3.5]) {
         for (const s of [-1, 1]) {
-          f.box('blackIron', l + 0.03, 0.12, 0.022, 0, y, s * (d / 2 + 0.005), { tint: RUST });
-          f.box('blackIron', 0.022, 0.12, d + 0.03, s * (l / 2 + 0.005), y, 0, { tint: RUST });
-          f.rivets(v3(-l / 2 + 0.12, y, s * (d / 2 + 0.016)), v3(l / 2 - 0.12, y, s * (d / 2 + 0.016)), 7, v3(0, 0, s));
+          // Thick enough to stand proud of the most uneven stone.
+          f.box('blackIron', l + 0.1, 0.12, 0.06, 0, y, s * (d / 2 + 0.02), { tint: RUST });
+          f.box('blackIron', 0.06, 0.12, d + 0.1, s * (l / 2 + 0.02), y, 0, { tint: RUST });
+          f.rivets(v3(-l / 2 + 0.12, y, s * (d / 2 + 0.05)), v3(l / 2 - 0.12, y, s * (d / 2 + 0.05)), 7, v3(0, 0, s));
         }
       }
       f.skirt(l, d, 30);
@@ -292,7 +388,7 @@ export function createProps(kit, f) {
       }
       const prof = [], turns = 9, y0 = 0.1, y1 = h - 0.1;
       for (let i = 0; i <= turns * 3; i++) {
-        const t = i / (turns * 3), fill = 0.76 + 0.09 * Math.sin(t * 5 + p.x);
+        const t = i / (turns * 3), fill = ropeFill(p, t);
         prof.push([R * fill + 0.034 * Math.abs(Math.sin(t * turns * Math.PI)), y0 + (y1 - y0) * t]);
       }
       kit.add('blackIron', lathe(prof, 30, { wobble: 0.03, seed: p.x }), null, { tint: SOOT });
@@ -305,7 +401,7 @@ export function createProps(kit, f) {
     },
     /** Slag tram off its rails: a tilted hopper on a wheeled frame, its load spilt down the low side. */
     cart(p) {
-      const { l, h, d } = p, tint = rng.pick([RUST, TEAL, OCHRE]);
+      const { l, h, d } = p, tint = { coke: RUST, ore: OCHRE, slag: TEAL }[p.load];
       kit.in(M(0, 0.02, 0, 0, 0.085, 0.03), () => {
         for (const s of [-1, 1]) {
           f.box('blackIron', l - 0.1, 0.16, 0.08, 0, 0.34, s * 0.36, { c: 0.014 });
@@ -319,6 +415,9 @@ export function createProps(kit, f) {
           kit.add('rivetPlate', extrude([[-0.26, 0.4], [0.26, 0.4], [0.12, 0.98], [-0.12, 0.98]], 0.05), M(s * (l / 2 - 0.16), 0, 0, Math.PI / 2));
         }
         for (const x of [-0.78, 0.78]) kit.add('blackIron', drum(0.045, d - 0.3, 10), M(x, 0.27, 0, 0, Math.PI / 2));
+        // Brackets from the frame out to the lips, halfway along.
+        const web = extrude([[0.3, 0.3], [0.43, 0.3], [d / 2 - 0.05, h - 0.24], [0.24, 0.48]], 0.04);
+        for (const s of [-1, 1]) kit.add('blackIron', web, M(0, 0, 0, (s * Math.PI) / 2), { still: true });
         // Hopper: a V-section trough with rolled lips.
         const w = d / 2 - 0.02, top = h - 0.04, L = l - 0.44;
         const sec = [[-0.2, 0.44], [0.2, 0.44], [w - 0.04, top - 0.16], [w, top - 0.03], [w - 0.015, top], [w - 0.06, top - 0.01], [w - 0.09, top - 0.15], [0.17, 0.5], [-0.17, 0.5], [-w + 0.09, top - 0.15], [-w + 0.06, top - 0.01], [-w + 0.015, top], [-w, top - 0.03], [-w + 0.04, top - 0.16]];
@@ -330,13 +429,21 @@ export function createProps(kit, f) {
             f.rivets(v3(x + 0.09, 0.56, s * 0.3), v3(x + 0.09, top - 0.24, s * (w - 0.07)), 4, v3(0, -0.4, s).normalize(), 0.018);
           }
         }
-        for (let i = 0; i < 17; i++) kit.add(i % 9 === 4 ? 'moltenSlag' : 'rubble', f.rock(), M(rng.range(-0.45, 0.45) * L, top - 0.12 + rng.range(-0.03, 0.05), rng.range(-0.32, 0.32) * d, rng() * 6, rng() * 3, 0, rng.range(0.12, 0.25)), { tint: i % 9 === 4 ? undefined : SOOT, grime: 0, vary: 0.4 });
+        // The load: a heaped bed that meets the walls all round, with its coarser lumps bedded in it.
+        const X = L / 2 - 0.025, Z = w - 0.085, mound = (x, z) => 0.15 * (1 - Math.abs(x / X) ** 3) * (1 - Math.abs(z / Z) ** 2.5) + 0.05 * (noise3(x * 4 + p.x, 1, z * 4) - 0.5);
+        const bed = new THREE.PlaneGeometry(X * 2, Z * 2, 16, 7).rotateX(-Math.PI / 2), q = bed.attributes.position;
+        for (let i = 0; i < q.count; i++) q.setY(i, mound(q.getX(i), q.getZ(i)));
+        kit.add('rubble', crease(bed, 0.4), M(0, top - 0.16, 0), { tint: ORE[p.load], grime: 0, shadow: false });
+        for (let i = 0; i < 40; i++) {
+          const k = rng.range(0.07, 0.17), x = rng.range(-1, 1) * (X - k * 1.35), z = rng.range(-1, 1) * (Z - k * 1.2), hot = p.load === 'slag' && i % 9 === 4;
+          kit.add(hot ? 'moltenSlag' : 'rubble', f.rock(), M(x, top - 0.16 + mound(x, z) + k * 0.16, z, rng() * 6, rng() * 3, 0, k), { tint: hot ? undefined : ORE[p.load], grime: 0, vary: 0.45, shadow: false });
+        }
       });
       f.chain(v3(l / 2 - 0.02, 0.36, 0.08), v3(l / 2 + 0.16, 0.05, 0.2), 0.9);
-      // Spilt load seats the wheels.
+      // What ran over the low side lies clear of the wheels, in a drift between the axle boxes and a scatter beyond.
       for (let i = 0; i < 24; i++) {
-        const z = d / 2 + 0.28 - rng() ** 0.7 * 0.75, k = rng.range(0.08, 0.2);
-        kit.add('basaltFloor', f.rock(), M(rng.range(-0.48, 0.48) * l, Math.max(0, 0.24 - Math.abs(z - 0.45) * 0.5) * rng(), z, rng() * 6, rng() * 3, 0, k), { tint: SOOT, vary: 0.4, shadow: k > 0.12 });
+        const mid = i < 13, k = rng.range(0.06, mid ? 0.16 : 0.12), x = mid ? rng.range(-0.34, 0.34) : rng.range(-0.48, 0.48) * l, z = mid ? rng.range(0.42, 0.8) : d / 2 + 0.06 + k * 1.3 + rng() * 0.34;
+        kit.add('rubble', f.rock(), M(x, mid ? Math.max(0, 0.16 - Math.abs(z - 0.56) * 0.6) * rng() + k * 0.3 : k * 0.3, z, rng() * 6, rng() * 3, 0, k), { tint: ORE[p.load], vary: 0.4, shadow: k > 0.12 });
       }
       f.chips(0, 0.3, l * 0.6, 22, 0, 0.032);
     },
@@ -388,16 +495,13 @@ export function createProps(kit, f) {
     },
     /** Blast fan: a snail-shell casing on a cast bed, with its inlet bell, motor and upturned outlet. */
     blower(p) {
-      const { l, h, d } = p, w = d * 0.52, cy = 1.33, cx = -0.12, R0 = 0.8, grow = 0.27, pts = [], n = 44;
+      const { l, h, d } = p, w = d * 0.52, { cx, cy } = BLOWER, pts = blowerScroll(p);
       f.box('blackIron', l, 0.2, d, 0, 0.1, 0, { c: 0.025 });
       for (const x of [-0.82, 0.62]) for (const s of [-1, 1]) {
         kit.add('blackIron', extrude([[-0.2, 0.2], [0.2, 0.2], [0.12, 0.72], [-0.12, 0.72]], 0.07), M(x, 0, s * w * 0.42));
         f.boltRing(v3(x, 0.2, s * (d / 2 - 0.13)), v3(0, 1, 0), 0.1, 4, 0.024);
       }
-      // Spiral grows from the cut-off under the outlet all the way round to the throat.
-      for (let i = 0; i <= n; i++) { const t = i / n, a = 0.12 - t * Math.PI * 1.88, r = R0 + grow * t; pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); }
-      pts.push([cx + 0.62, h - 0.1], [l / 2 - 0.04, h - 0.1], [l / 2 - 0.04, cy + 0.42]);
-      pts.reverse();
+
       const tint = PALE;
       kit.add('paintedSteel', f.creased(extrude(pts, w), 0.5), null, { tint, streak: 1.2 });
       // Stiffening rims either side, with rivets following the scroll.
@@ -506,8 +610,10 @@ export function createProps(kit, f) {
       });
     }
     kit.add('basaltFloor', drum(R - 0.3, 0.9, 24, 0.02), M(0, 0.5, 0), { tint: SOOT });
+    // The hearth the bowl was fired on, in the shade of the ring beam.
+    kit.add('basaltFloor', drum(c.hearth, 0.28, 24, 0.02), M(0, 1.16, 0), { tint: SOOT, still: true });
     // Everything above the plinth turns so the crack (modelled at -Z) opens towards the defended side.
-    kit.push(M(0, 0, 0, -2.86));
+    kit.push(M(0, 0, 0, c.turn));
     // Iron cradle: ring beam, six legs, tie rods.
     kit.add('blackIron', lathe([[2.75, 1.3], [3.15, 1.3], [3.17, 1.32], [3.17, 1.62], [3.15, 1.64], [2.75, 1.64]], 48));
     for (let i = 0; i < n; i++) { const a = (i / n) * 6.283, d = v3(Math.cos(a), 0, Math.sin(a)); f.rivets(d.clone().multiplyScalar(3.17).setY(1.47), v3(), 1, d, 0.04); }
@@ -518,17 +624,16 @@ export function createProps(kit, f) {
       if (i !== 2) {
         kit.add('blackIron', extrude([[2.55, 1.64], [3.02, 1.64], [3, 2.6], [2.9, 3.5], [2.66, 3.5], [2.62, 2.5]], 0.07), M(0, 0, 0, -Math.PI / 2));
         for (const [y0, y1, z0, z1] of [[1.64, 2.6, 3.03, 3.01], [2.6, 3.5, 3.01, 2.91]]) {
-          kit.add('blackIron', chamferBox(0.3, 0.035, Math.hypot(y1 - y0, z1 - z0), 0.008), along(v3(0, y0, z0), v3(0, y1, z1)));
+          kit.add('blackIron', chamferBox(0.3, 0.035, Math.hypot(y1 - y0, z1 - z0), 0.008), along(v3(0, y0, z0), v3(0, y1, z1), Math.PI / 2));
           f.rivets(v3(0.1, y0 + 0.12, z0 + 0.018), v3(0.1, y1 - 0.12, z1 + 0.018), 4, v3(0, 0, 1), 0.026); f.rivets(v3(-0.1, y0 + 0.12, z0 + 0.018), v3(-0.1, y1 - 0.12, z1 + 0.018), 4, v3(0, 0, 1), 0.026);
         }
       }
       f.boltRing(v3(0, 1.11, 2.96), v3(0, 1, 0), 0.3, 4, 0.035);
     });
-    kit.in(M(0, 1.35, 0, 0, -0.1, 0.05), () => {
+    kit.in(M(0, c.lift, 0, c.tilt[1], c.tilt[0], c.tilt[2]), () => {
       // Cast shell with real wall thickness; the crack is a missing wedge and both its lips show the full section.
       const arc = Math.PI * 2 - 0.3, lip = -Math.PI / 2;
-      const outer = [[0, -0.05], [1.3, 0], [2, 0.3], [2.42, 0.85], [2.62, 1.6], [2.72, 2.6], [2.8, 3.5], [2.95, 3.56], [2.97, 3.78], [2.92, 3.84]];
-      kit.add('blackIron', splitShell(outer, [[0, 0.22], [1.15, 0.28], [1.74, 0.52], [2.1, 0.98], [2.3, 1.66], [2.4, 2.6], [2.48, 3.58], [2.6, 3.84]], arc), M(0, 0, 0, 1.42), { tint: [0.9, 0.86, 0.84], streak: 1 });
+      kit.add('blackIron', splitShell(c.shell, [[0, 0.22], [1.15, 0.28], [1.74, 0.52], [2.1, 0.98], [2.3, 1.66], [2.4, 2.6], [2.48, 3.58], [2.6, 3.84]], arc), M(0, 0, 0, 1.42), { tint: [0.9, 0.86, 0.84], streak: 1 });
       // The melt stands back from the lips, lower where it ran out.
       const melt = lathe([[2.44, 2.36], [2.1, 2.42], [1.2, 2.35], [0, 2.42]], 56, { wobble: 0.04 }), mp = melt.attributes.position;
       for (let i = 0; i < mp.count; i++) {
@@ -538,12 +643,29 @@ export function createProps(kit, f) {
       kit.add('moltenSlag', crease(melt, 0.9), null, { grime: 0, streak: 0, vary: 0, shadow: false });
       for (let i = 0; i < 46; i++) { const a = rng() * 6.283, q = Math.sqrt(rng()) * 2; if (q < 1.6 || Math.abs(a - 4.712) > 0.7) kit.add('rubble', f.rock(), M(Math.cos(a) * q, 2.4, Math.sin(a) * q, a, 0, 0, rng.range(0.2, 0.46), 0.09, rng.range(0.18, 0.4)), { tint: SOOT, shadow: false }); }
       // The bands parted with the shell, a little short of the crack.
-      for (const [y, r] of [[1.15, 2.56], [2.35, 2.74], [3.25, 2.82]]) {
+      for (const [y, r] of c.bands) {
         kit.add('rivetPlate', lathe([[r - 0.08, y - 0.13], [r + 0.03, y - 0.12], [r + 0.03, y + 0.12], [r - 0.08, y + 0.13]], 64, { arc: arc - 0.24 }), M(0, 0, 0, 1.3), { tint: RUST });
         for (let i = 0; i < 44; i++) { const a = -1.3 + ((i + 0.5) / 44) * (arc - 0.24), d = v3(Math.cos(a), 0, Math.sin(a)); f.rivets(d.clone().multiplyScalar(r + 0.028).setY(y), v3(), 1, d, 0.036); }
       }
-      // Hot core behind the crack, a hand's depth inside the wall, from the floor of the bowl up to the melt.
-      kit.add('moltenCore', crease(lathe(subdivide([[0.3, 0.3], [1.1, 0.36], [1.56, 0.66], [1.86, 1.12], [2, 1.7], [2.03, 2.26]], 0.16), 30, { arc: 1.7, wobble: 0.14, seed: 2 }), 1.2), M(0, 0, 0, Math.PI / 2 + 0.85), { grime: 0, streak: 0, vary: 0, shadow: false });
+      // Hot core behind the crack. It lies against the wall to both sides and falls back into a cleft where the melt ran out.
+      const core = (arc, seg, deep) => {
+        const g = lathe(subdivide([[0.3, 0.3], [1.1, 0.36], [1.56, 0.66], [1.86, 1.12], [2, 1.7], [2.03, 2.26]], 0.16), seg, { arc, wobble: 0.14, seed: 2 }), q = g.attributes.position;
+        for (let i = 0; i < q.count; i++) {
+          const x = q.getX(i), y = q.getY(i), z = q.getZ(i), r = Math.hypot(x, z), off = Math.atan2(z, x) - arc / 2 - 0.07 * Math.sin(y * 4.2);
+          const k = Math.max(0, 1 - Math.abs(off) / 0.24) ** 0.7 * Math.min(1, y * 0.9) * Math.min(1, (2.5 - y) * 2), R = r - deep * k * (0.6 + 0.8 * noise3(y * 3.1, off * 5, 4));
+          q.setXYZ(i, (x * R) / r, y, (z * R) / r);
+        }
+        return [crease(g, 0.9), M(0, 0, 0, (Math.PI + arc) / 2)];
+      };
+      const still = { grime: 0, streak: 0, vary: 0, shadow: false };
+      kit.add('moltenCore', ...core(1.7, 44, 0.85), still);
+      // The melt still burns at the bottom of the cleft, seen only from in front of it.
+      kit.add('slagHeart', ...core(0.17, 5, 0.8), still);
+      // Drips that froze on their way out, hanging from the ledges of the cleft.
+      for (const [off, y, len, r, hot] of [[-0.085, 2.1, 0.5, 0.045, 0], [0.03, 2.18, 0.34, 0.034, 1], [0.1, 1.72, 0.42, 0.04, 0], [-0.04, 1.5, 0.3, 0.03, 1], [0.06, 1.16, 0.26, 0.036, 0], [-0.1, 1.28, 0.36, 0.032, 0]]) {
+        const a = lip + off, R = 2.02 + 0.5 * Math.min(1, y / 2.2) * 0.3, at = (t) => v3(Math.cos(a) * (R + 0.05 * t), y - len * t, Math.sin(a) * (R + 0.05 * t));
+        kit.add(hot ? 'slagHeart' : 'slagCrust', tube([0, 0.15, 0.5, 0.82, 0.93, 1].map(at), (t) => r * (t < 0.1 ? 1.9 : t < 0.7 ? 0.62 : t < 0.95 ? 0.95 : 0.3), 7), null, { tint: hot ? undefined : [0.2, 0.18, 0.17], ...still });
+      }
       for (const s of [-1, 1]) {
         kit.add('blackIron', drum(0.42, 0.7, 26, 0.04), M(s * 3.02, 2.35, 0.2, 0, 0, Math.PI / 2));
         f.boltRing(v3(s * 3.36, 2.35, 0.2), v3(s, 0, 0), 0.3, 8, 0.045);
@@ -568,7 +690,8 @@ export function createProps(kit, f) {
     sheet(fall.length - 1, 14, (t, v) => {
       const [r, y] = fall[Math.round(t * (fall.length - 1))], u = v * 2 - 1, d = 0.1 * (1 - u * u) * (0.5 + 0.9 * noise3(t * 7, u * 3, 1));
       const a = mouth + (u * 0.26 * (0.65 + 0.7 * noise3(t * 6, 3, u < 0 ? 2 : 7))) / r;
-      return [Math.cos(a) * (r + d * 0.8), y + d * 0.6, Math.sin(a) * (r + d * 0.8)];
+      const R = r + d * 0.8 - 0.3 * Math.abs(u) ** 6; // both edges turn in under the shell
+      return [Math.cos(a) * R, y + d * 0.6, Math.sin(a) * R];
     });
     sheet(12, 48, (t, v) => {
       const a = v * Math.PI * 2, c = Math.cos(a), q = Math.sin(a), reach = 0.62 + 0.75 * noise3(c * 2.2 + 4, q * 2.2, 5), x = c * 0.72 * reach * t, out = q * 0.4 * reach * t;
