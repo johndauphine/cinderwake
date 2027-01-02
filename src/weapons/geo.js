@@ -540,6 +540,9 @@ export class Kit {
     // Offsetting the texture per part stops neighbouring pieces from sharing one continuous pattern.
     const U = g.attributes.uv;
     for (let i = 0; i < U.count; i++) U.setXY(i, U.getX(i) + tone * 3.7, U.getY(i) + tone * 1.9);
+    // BufferGeometry.clone shares userData. A later use of a cached screw
+    // on the grip must not reassign the pivot screw to the stationary body.
+    g.userData = { ...g.userData };
     g.userData.bone = this.bones.findIndex((b) => b.name === (o.bone || 'body'));
     g.userData.squeezed = !!o.squeezed;
     g.userData.deep = !!o.deep;

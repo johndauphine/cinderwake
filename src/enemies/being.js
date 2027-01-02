@@ -111,6 +111,10 @@ export class Being {
     if (this.dead) this.deadT += dt;
     const charge = (this.dead ? 0 : Math.max(0, this.puff) * 1.8) + this.flare;
     for (let i = 0; i < p.n; i++) p.heat[i] = Math.min(1.6, (this.rest[i] + charge * Math.min(1, this.rest[i] * 1.2) + this.primed * this.fuse[i]) * cool);
+    if (this.spec.flies) {
+      const id = this.spec.rig.id;
+      p.heat[id.ringA] = p.heat[id.ringB] = (0.37 + 0.91 * this.veil) * cool;
+    }
     for (const s of this.plates) if (s.state === 1) { s.loose += dt; p.heat[s.i] *= Math.exp(-1.6 * s.loose); }
   }
 

@@ -317,6 +317,23 @@ export async function create(ctx) {
     get aimTarget() { return ballistics.aim.target; },
     get flasks() { return flasks.count; },
     get cooking() { return flasks.held; },
+    /** Rehearse the other detail level too, without equipping anything or moving a socket. */
+    drawAlternates(draw) {
+      const saved = [];
+      try {
+        for (const { id, object } of guns.values()) {
+          const { mesh } = object.userData;
+          saved.push([mesh, mesh.geometry, mesh.castShadow]);
+          arsenal.setLight(object, mesh.geometry !== arsenal.slim(id));
+        }
+        draw();
+      } finally {
+        for (const [mesh, geometry, shadow] of saved) {
+          mesh.geometry = geometry;
+          mesh.castShadow = shadow;
+        }
+      }
+    },
     guns, build: arsenal.build, stats: arsenal.stats, poseHeat, poseVent, poseWedge,
     fire, vent, equip,
     swap: () => equip(last),

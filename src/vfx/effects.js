@@ -522,7 +522,7 @@ export function createEffects({ water, camera, jets, ribbons, surges, slag, pour
     // A crown of wet grit goes up with it.
     if (low) for (let i = 0; i < 5; i++) { frame(r(-0.7, 0.7), 1, r(-0.7, 0.7)); dustJet(x, f, z, r(2.4, 3.6) * k, r(1.3, 1.8) * k, SLATE, 0.85, r(0.8, 1.15)); }
     // Licks along the floor hide the straight line where the fireball meets it.
-    for (let i = some(9), a0 = rng() * 6.28; i--;) { const a = a0 + i * 0.7; cx = Math.cos(a); cy = r(0.15, 0.5); cz = Math.sin(a); const L = stand(S.flame, x + cx * r(0.8, 2.2) * k, f - 0.035, z + cz * r(0.8, 2.2) * k, r(1.2, 2.0) * k, 1.1, r(0.45, 0.8), 0.3, SOOT, -1.2, r(0.02, 0.12)); L.heat = 1.90; L.cool = 1.25; L.gain = 1.06; L.fin = 0.10; L.soft = 0.46 * k; core.emit(); }
+    for (let i = some(9), a0 = rng() * 6.28; i--;) { const a = a0 + i * 0.7; cx = Math.cos(a); cy = r(0.15, 0.5); cz = Math.sin(a); const L = stand(S.flame, x + cx * r(0.8, 2.2) * k, f - 0.035, z + cz * r(0.8, 2.2) * k, r(1.2, 2.0) * k, 1.1, r(0.45, 0.8), 0.3, SOOT, -1.2, r(0.02, 0.12)); L.heat = 1.90; L.cool = 1.25; L.gain = 1.06; L.fin = 0.10; L.soft = 0.46 * k; L.floor = f; core.emit(); }
     frame(0, 1, 0);
     for (let i = some(10); i--;) {
       cone(1);
@@ -732,13 +732,14 @@ export function createEffects({ water, camera, jets, ribbons, surges, slag, pour
     const px = -d.z, pz = d.x, k = Math.sqrt(R / 4) * r(0.85, 1.15), run = 1.2, way = rng() < 0.5 ? -1 : 1, high = r(-0.35, 0.35);
     // Most waves are spent low; one in seven comes over at full height.
     const force = rng() < 0.15 ? 1.08 : r(0.80, 0.93);
+    water.breaker(p, d, R, force, way, high);
     /** Where along the gap the crest is at share h of its run, when, and how high it throws there. Half the run strikes at once. */
     const crest = (h) => { const w = (h * 2 - 1) * way; return { w: w * R * 0.92, t: Math.max(h - 0.5, 0) * run + r(0, 0.12), tall: k * Math.max(1 - 0.75 * (w * 0.9 - high) ** 2, 0.25) }; };
     // First a low, ragged curtain along the edge: torn lumps thrown up side by side, none of them much higher than the next.
     for (let n = some(38), i = 0; i < n; i++) {
       const c = crest((i + rng()) / n), up = r(7.6, 9.3) * Math.max(force, 0.92), lean = r(-0.35, 0.35), out = r(-0.05, 0.22), tint = r(0.55, 1.0), P = at(core.begin(), p.x + px * c.w, p.y, p.z + pz * c.w);
       P.vx = (px * lean + d.x * out) * up; P.vy = up; P.vz = (pz * lean + d.z * out) * up; P.grav = 9.8; P.drag = 0.1; P.turb = 0.1; P.stretch = r(1.2, 2.2); roll(P);
-      P.s1 = r(1.3, 2.3) * k; P.s0 = P.s1 * 0.45; P.grow = 2.5; P.life = up / 9.8 * r(1.5, 1.9); P.op = r(0.16, 0.32); P.fin = 0.02; P.fout = 1.4; P.erode = 0.14; P.soft = 0.3; P.spin = r(-0.6, 0.6);
+      P.s1 = r(1.3, 2.3) * k; P.s0 = P.s1 * 0.45; P.grow = 2.5; P.life = up / 9.8 * r(1.5, 1.9); P.op = r(0.115, 0.23); P.fin = 0.02; P.fout = 1.4; P.erode = 0.14; P.soft = 0.3; P.spin = r(-0.6, 0.6);
       P.delay = c.t; P.r = FOAM[0] * tint; P.g = FOAM[1] * tint; P.b = FOAM[2] * tint;
       const { vx, vy, vz, delay } = P; core.emit();
       for (let m = 0; m < 3; m++) spray(p.x + px * c.w, p.y, p.z + pz * c.w, vx + r(-1.2, 1.2), vy * r(0.95, 1.15), vz + r(-0.8, 0.8), delay, 0.012, 0.026);
@@ -935,18 +936,20 @@ export function createEffects({ water, camera, jets, ribbons, surges, slag, pour
         }
         // Fast, narrow parcels join the root to a slower rolling outer layer. Only the latter rises.
         const inner = i % 4 < 2;
-        cone(inner ? 0.052 : 0.19);
+        cone(inner ? 0.052 : 0.137);
         // Vapour entrains air at the outside of each stream and rolls upward as it slows.
-        const curl = 0.5 + 0.5 * Math.sin(i * 0.51 + s);
+        // Neighbouring exhaust parcels roll together. The shear layer at each
+        // port peels off on its own pressure cycle as the central jet slows.
+        const curl = 0.5 + 0.5 * Math.sin(core.now * (21.5 + 2 * s) + 1.6 * s);
         if (!inner) {
-          const lift = 0.05 + 0.19 * curl, side = s * (0.18 - 0.25 * curl);
+          const lift = 0.024 + 0.29 * curl, side = s * (0.24 - 0.39 * curl);
           cx += ax * lift + bx * side; cy += ay * lift + by * side; cz += az * lift + bz * side;
         }
         const P = roll(go(at(core.begin(), x, y, z), inner ? reach * 6.5 : reach * r(3.6, 6.0)));
         P.life = inner ? 0.18 : r(0.32, 0.52);
-        P.stretch = inner ? 3.75 : 2.3; P.s0 = inner ? 0.068 : 0.105;
+        P.stretch = inner ? 4.0 : 1.5 + 0.72 * curl; P.s0 = inner ? 0.068 : 0.105;
         P.s1 = inner ? 0.35 : r(0.65, 0.97); P.grow = inner ? 1.1 : 1.8;
-        P.drag = inner ? 3.7 : 5.15; P.grav = inner ? -0.2 : -4.4;
+        P.drag = inner ? 3.7 : 4.15 + 1.56 * curl; P.grav = inner ? -0.2 : -3.75 - 2.25 * curl;
         P.turb = inner ? 0.034 : 0.19; P.delay = -rng() * 0.012;
         P.floor = floorAt(x, z) + 0.10;
         P.op = thick * (inner ? 0.56 * surge : 0.28 * surge); P.fin = inner ? 0.09 : 0.08;
@@ -962,7 +965,7 @@ export function createEffects({ water, camera, jets, ribbons, surges, slag, pour
           // Small pressure changes send waves of vapour out through the cooler edges.
           cone(0.16);
           const mist = roll(go(at(core.begin(), x, y, z), reach * (3.2 + surge)));
-          mist.vy += 0.51; mist.s0 = 0.097; mist.s1 = 0.66; mist.stretch = 2.8;
+          mist.vy += 0.68 + 0.44 * curl; mist.s0 = 0.097; mist.s1 = 0.66; mist.stretch = 2.8;
           mist.life = 0.46; mist.op = 0.25 * thick; mist.grow = 2.2; mist.drag = 5.25;
           mist.grav = -3.7; mist.spin = -s * 1.45; mist.erode = 0.21; mist.fin = 0.11; mist.fout = 1.1;
           mist.r = 0.7; mist.g = 0.78; mist.b = 0.82; mist.soft = 0.095; core.emit();

@@ -6,10 +6,10 @@
  * ring that nothing else on it resembles; all three must break, exposing the molten column, before the body takes full damage.
  */
 import { Rig } from '../pose.js';
-import { Vector3 } from 'three';
-import { pendant } from '../molds.js';
+import { caulk, splinter } from '../kiln.js';
+import { pendant, clevis } from '../molds.js';
 import { clamp, curve, mix, smooth } from '../kit.js';
-import { HALF, forward, rod, ram, hinge, cable, lug } from './parts.js';
+import { HALF, forward, rod, ram, hinge, cable, lug, cast } from './parts.js';
 
 /** hipR, hipY: the limb bearings, level with the ground whatever the body's own LEAN. */
 export const DIM = { stand: 2.65, upper: 1.55, lower: 3.4, hipR: 1.1, hipY: 0, reach: 3.3 };
@@ -23,6 +23,10 @@ export const LIP = [0, 0.14 * BODY, 0.66 * BODY];
 export const WINDOW = [0.75 * BODY, 0.375 * BODY];
 /** Limb bearings from +Z, left side then right side, front to back. */
 export const LEGS = [0.92, 1.56, 2.72, -0.92, -1.56, -2.72];
+// Each mounting sits on a broad face, clear of the joints and the broken
+// gaps in the skirt. Place the axle just beyond the flare of the wall.
+export const APRON = [1.29, 2.04, 3.02, -0.36, -1.28, -2.22];
+const pivots = APRON.map((a) => [1.61 * Math.sin(a), -0.70, 1.61 * Math.cos(a)]);
 
 /** A point given level with the ground, in the space of the leaning body. */
 const level = (x, y, z) => [x, y * Math.cos(LEAN) + z * Math.sin(LEAN), z * Math.cos(LEAN) - y * Math.sin(LEAN)];
@@ -52,9 +56,9 @@ LEGS.forEach((a, i) => {
     .bone(`axle${i}`, `shoe${i}`, [0, 0.37, 0])
     .bone(`tile${i}`, 'body', big(Math.sin(a + 0.5) * 0.9, -0.5, Math.cos(a + 0.5) * 0.9));
 });
-// Only the detailed apron swings on the pin. The two lighter models keep
-// the existing tile bones for shadows, hit volumes and wreck physics.
-LEGS.forEach((_, i) => rig.bone(`pendant${i}`, `tile${i}`));
+// Each detailed panel rotates on a fixed pin. Leave the original tile
+// bones on the two lighter models for shadows, hit volumes and wrecks.
+pivots.forEach((p, i) => rig.bone(`pendant${i}`, 'body', p));
 
 /** Radius of the wall at each height, and slabs laid against it: columns are bearings, rows are heights. */
 const WALL = [[-0.75, 1.0], [-0.3, 0.9], [0.06, 0.8], [0.42, 0.71], [0.78, 0.66], [1.06, 0.57], [1.3, 0.38]];
@@ -66,7 +70,9 @@ export function sculpt(s) {
   const b = (n, mat) => s.on(rig.id[n], mat), thick = { t: 0.05, pitch: 0.09, chip: 0.014 };
   s.at({ s: BODY }, () => { column(s, b, thick); for (const x of [1, -1]) horn(s, b, x, thick); trough(s, b, thick); });
   s.at({ s: CROWN }, () => { hood(s, b, thick); halo(s, b); });
-  LEGS.forEach((a, i) => limb(s, b, i, thick));
+  const toe = s.fine && cast(caulk(), (p, n) => 0.72 * smooth(0.32, 0.46, p.z) + 0.21 * Math.abs(n.x));
+  LEGS.forEach((a, i) => limb(s, b, i, thick, toe));
+  if (s.fine) hangApron(s);
 }
 
 function column(s, b, big) {
@@ -128,19 +134,31 @@ function column(s, b, big) {
     s.use('brass'); for (const [x, y, z] of [[0, 0.76, 0.86], [0, 0.02, 0.97], [0.27, 0.4, 0.8], [-0.27, 0.4, 0.8]]) s.at({ p: [x, y, z], r: [HALF - 0.1, 0, 0] }, () => { s.lathe([[0, -0.16], [0.022, -0.16], [0.022, 0], [0.044, 0], [0.044, 0.018], [0, 0.018]], { segs: 14 }); s.at({ p: [0, 0.018, 0] }, () => s.bolt(0.022)); });
   }));
 
-  // The broken window exposes a recessed melt. Its irregular ceramic teeth, cooler edge
-  // and iron crossbars give it a different silhouette from the intact brass bullseye.
+  // Fracture faces stay rough beside the surviving glaze. The same casting
+  // shears off to different lengths on the six damaged mounting points.
+  const tooth = s.fine && cast(splinter(), (p, n) => 0.74 * smooth(0.072, 0.13, -p.y) + 0.26 * Math.abs(n.x),
+    (p, n) => n.z < -0.4 ? 1 : 0);
   for (let i = 0; i < 3; i++) b(`pit${i}`, 'iron').at({ r: [0, i * THIRD, 0] }, () => {
     s.at({ p: [0, 0.375, 0], r: [HALF, 0, 0] }, () => {
       s.lathe([[0.18, 0.555], [0.30, 0.61], [0.37, 0.72], [0.34, 0.725], [0.27, 0.64], [0.16, 0.58]], { segs: 20, flat: true });
+      // The occlusion bake sees the intact shield. Mark the live bath under it
+      // so a shattered port lights itself despite the old shadow.
+      s.ware = 6;
       s.use('molten').lathe([[0.31, 0.655, 1], [0.26, 0.675, 0.6], [0.19, 0.69, 0.16], [0.10, 0.7, 0], [0, 0.697, 0]], { segs: 32, flat: true });
+      s.ware = 0;
     });
     for (const [a, l] of [[0.5, 0.16], [1.5, 0.09], [2.3, 0.2], [3.6, 0.11], [4.7, 0.17], [5.6, 0.08]]) {
-      // Leave the low-detail hull unchanged. Close up the fired lip has a dark root and a sheared, projecting tip.
-      const at = (r, t) => [Math.cos(a + t) * r, 0.375 + Math.sin(a + t) * r, 0.77 - r * 0.06 + (s.fine ? (0.35 - r) * (0.38 + 0.23 * Math.sin(a * 6)) + 0.09 * t : 0)];
-      const root = [at(0.35, 0.26), at(0.36, 0), at(0.35, -0.26)], tip = [at(0.34 - l * 0.6, 0.13), at(0.34 - l, 0), at(0.34 - l * 0.5, -0.16)];
-      if (s.fine) { root.reverse(); tip.reverse(); }
-      s.use(a < 1 || a > 4 ? 'celadon' : 'white').slab([root, tip], { t: s.fine ? 0.048 : 0.03, pitch: 0.09, chip: 0.008, ware: 4, snap: s.fine ? { t: 0.03 } : {} });
+      const at = (r, t) => [Math.cos(a + t) * r, 0.375 + Math.sin(a + t) * r, 0.77 - r * 0.06];
+      s.use(a < 1 || a > 4 ? 'celadon' : 'white');
+      if (tooth) {
+        s.ware = 4;
+        s.at({ p: at(0.348, 0), r: [0, 0, a - HALF + Math.cos(a * 7) * 0.1],
+          s: [Math.cos(5 * a) > 0 ? -1.07 : 1, l / 0.134, 1.22 + 0.32 * Math.sin(a * 6)] }, () => s.emit(...tooth));
+        s.ware = 0;
+      } else {
+        const root = [at(0.35, 0.26), at(0.36, 0), at(0.35, -0.26)], tip = [at(0.34 - l * 0.6, 0.13), at(0.34 - l, 0), at(0.34 - l * 0.5, -0.16)];
+        s.slab([root, tip], { t: 0.03, pitch: 0.09, chip: 0.008, ware: 4 });
+      }
     }
   });
 }
@@ -280,25 +298,32 @@ function trough(s, b, big) {
   b('yokeRod'); rod(s, 0.026, 0.34);
 }
 
-/** Cast with the hinge at the origin. Wear is heaviest on the lower end
- * where the plates strike one another. UVs are in metres of fired clay. */
-function apron(s, i, mat) {
-  const g = pendant(), { position, normal, uv } = g.attributes;
-  const pos = [], nor = [], wear = [], inside = [], mark = [];
-  for (let j = 0; j < position.count; j++) {
-    const p = new Vector3().fromBufferAttribute(position, j), n = new Vector3().fromBufferAttribute(normal, j);
-    pos.push(p); nor.push(n);
-    wear.push(0.58 * smooth(0.52, 0.94, Math.abs(n.x)) + 0.52 * smooth(0.67, 1.01, -p.y));
-    inside.push(n.z < -0.4 ? 1 : 0);
-    mark.push(0.5 + p.x / 0.13, 0.5 + (p.y + 0.39) / 0.13);
-  }
-  s.on(rig.id[`pendant${i}`], mat).emit(pos, nor, uv.array, wear, inside, g.index.array, mark);
-  // Brass bearing cheeks bookend the knuckle.
-  for (const x of [-1, 1]) s.use('brass').at({ p: [0.14 * x, 0, 0], r: [0, 0, HALF] }, () => s.hoop(0.028, 0.049, -0.022, 0.022, { segs: 10, flat: true }));
+function hangApron(s) {
+  const slab = cast(pendant(), (p, n) => 0.58 * smooth(0.52, 0.94, Math.abs(n.x)) + 0.52 * smooth(0.64, 0.93, -p.y),
+    (p, n) => n.z < -0.4 ? 1 : 0);
+  slab.push(slab[0].flatMap((p) => [0.5 + p.x / 0.13, 0.5 + (p.y + 0.39) / 0.13]));
+  const cheek = cast(clevis(), (p) => smooth(0.02, 0.052, p.z));
+  pivots.forEach((p, i) => {
+    // A pair of iron jaws stays fixed on the skirt. The brass ends of the
+    // axle show even when the hanging tile is seen edge-on.
+    s.on(rig.id.body, 'iron').at({ p, r: [0, APRON[i], 0] }, () => {
+      s.at({ r: [0, 0, HALF] }, () => {
+        s.drum(0.043, -0.19, 0.19, { segs: 14 });
+        s.use('brass').hoop(0.041, 0.056, -0.101, 0.101, { segs: 12 });
+      });
+      for (const side of [-1, 1]) {
+        s.use('iron').at({ p: [0.15 * side, 0, 0] }, () => s.emit(...cheek));
+        s.use('brass').at({ p: [0.181 * side, 0, 0], r: [0, 0, HALF] }, () => s.hoop(0.036, 0.059, -0.012, 0.012, { segs: 10, flat: true }));
+      }
+    });
+    s.ware = 1;
+    s.on(rig.id[`pendant${i}`], i % 2 ? 'celadon' : 'white').at({ s: [i < 3 ? 1.1 : -1.1, 1 - 0.07 * (i % 3), 1] }, () => s.emit(...slab));
+    s.ware = 0;
+  });
 }
 
 /** One limb: a broad guard folded over the thigh and a cuisse under it, a bared knee, and a shin that stands on a clubbed foot. */
-function limb(s, b, i, big) {
+function limb(s, b, i, big, toe) {
   const odd = i % 2, x = i < 3 ? 1 : -1, part = { ...big, t: 0.03, pitch: 0.095, chip: 0.01 };
   b(`hip${i}`, 'iron'); hinge(s, 0.29, 0.27);
   s.use('armature').loft([{ p: [0, -0.02, 0], w: 0.21, h: 0.24, e: 4 }, { p: [0, -0.5, 0.02], w: 0.18, h: 0.225, e: 4 }, { p: [0, -1.1, 0.01], w: 0.14, h: 0.17, e: 4 }, { p: [0, -DIM.upper + 0.02, 0], w: 0.16, h: 0.17, e: 3.6 }], { segs: 18, steps: 3 });
@@ -357,7 +382,7 @@ function limb(s, b, i, big) {
     b(`shoe${i}`, 'iron').loft([{ p: [0, 0.48, 0], w: 0.13, h: 0.14, e: 4 }, { p: [0, 0.27, 0], w: 0.18, h: 0.19, e: 4 }, { p: [0, 0.075, 0], w: 0.24, h: 0.24, e: 4 }], { segs: 16, steps: 3 });
     for (const a of [0, 2.2, -2.2]) {
       const reach = 0.41 + 0.043 * Math.sin(i * 5 + a * 2);
-      s.at({ r: [0, a + x * 0.08 * odd, 0] }, () => s.loft([{ p: [0, 0.35, 0.12], w: 0.084, h: 0.07, e: 4 }, { p: [0, 0.18, reach * 0.76], w: 0.069, h: 0.084, e: 4 }, { p: [0, 0.028, reach], w: 0.055, h: 0.04, e: 4 }], { segs: 7, steps: 2 }));
+      s.at({ r: [0, a + x * 0.08 * odd, 0], s: [1, 1, reach / 0.41] }, () => s.emit(...toe));
     }
   } else {
     s.use('molten').at({ p: [0, sole, bow(-2.85)] }, () => s.lathe([[0.1, -2.72, 1], [0.165, -2.64, 0.5], [0.15, -2.56, 0.7], [0.08, -2.46, 1]], { segs: 12 }));
@@ -368,10 +393,10 @@ function limb(s, b, i, big) {
   b(`ram${i}`); ram(s, 0.085, 0.58);
   b(`rod${i}`); rod(s, 0.045, 0.8);
 
-  // A loose slab hangs between the limbs on its own pin, so it can sway.
+  if (s.fine) return;
+  // The simple slab for the distant silhouette and hit volume.
   s.on(rig.id[`tile${i}`]).at({ r: [0, LEGS[i] + 0.5, 0], s: [1.45, 0.95, 1.3] }, () => {
-    if (s.fine) s.at({ s: [x, 1 - 0.07 * (i % 3), 1] }, () => apron(s, i, odd ? 'celadon' : 'white'));
-    else s.use(odd ? 'celadon' : 'white').slab([
+    s.use(odd ? 'celadon' : 'white').slab([
       [[-0.12, -0.78, 0.05], [0.02, -0.9, 0.1], [0.14, -0.66, 0.04]],
       [[-0.21, -0.38, 0.08], [0.0, -0.38, 0.14], [0.21, -0.36, 0.07]],
       [[-0.23, 0.05, 0.0], [0.0, 0.07, 0.05], [0.23, 0.05, 0.0]]], { ...part, ware: 1, snap: { b: 0.1 }, mark: { u: 0.5, v: 0.5, size: 0.14 } });

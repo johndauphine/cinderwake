@@ -17,8 +17,11 @@ export function createShaders(renderer, scene) {
     if (!kinds) seen.set(material, kinds = new Set());
     const target = renderer.getRenderTarget();
     const key = `${Object.keys(geometry.attributes)}|${Object.keys(geometry.morphAttributes)}|${material.side}|${!!object.isSkinnedMesh}|${!!object.isInstancedMesh}|${!!object.instanceColor}|${object.receiveShadow}|${target ? target.texture.id : 0}`;
-    if (kinds.has(key)) return false;
-    if (note) kinds.add(key);
+    // Held and stowed meshes use the same program but different vertex and index buffers.
+    // Draw both, even though one compile request suffices.
+    const variant = seen === drawn && object.isSkinnedMesh ? `${key}|${geometry.id}` : key;
+    if (kinds.has(variant)) return false;
+    if (note) kinds.add(variant);
     return true;
   }
 

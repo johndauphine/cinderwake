@@ -28,8 +28,17 @@ MEAN_LIMIT, CELLS_LIMIT, CELL_DIFF = 3.0, 0.005, 14
 
 HOLD = """await (async () => {
   const c = __cw, s = c.systems, shot = (await import('/src/hud/index.js')).TITLE_SHOTS[0];
+  c.loop.paused = true;
   s.vfx.rain(0); s.render.setGrade({ grain: 0 }); s.hud.root.style.display = 'none';
   s.hud.lateUpdate = () => { const k = c.camera; k.position.set(...shot.a); k.lookAt(...shot.look); if (k.fov !== shot.fov) { k.fov = shot.fov; k.updateProjectionMatrix(); } };
+  // Hold one pose and converge temporal effects on a fixed simulation tick.
+  // The live title normally advances at whatever frame rate the machine delivers.
+  c.loop.step(Math.max(1, Math.round((4 - c.time.t) * 60) - 30));
+  s.render.cut?.();
+  for (let i = 0; i < 30; i++) {
+    await new Promise(requestAnimationFrame);
+    c.loop.step(1);
+  }
 })()"""
 # Both pictures on a grid of 86 x 36 cells: the mean difference, and the share of cells that differ clearly. Out of 255.
 COMPARE = """await (async () => {
@@ -119,8 +128,8 @@ def main():
     capture.Page = TitlePage
     steps = os.path.join(capture.tempfile.mkdtemp(prefix='cw_title_'), 'steps.json')
     with open(steps, 'w', encoding='utf-8') as f:
-        json.dump([{'js': HOLD, 'wait': 9000, 'out': 'title'}], f)
-    job = argparse.Namespace(url='/index.html', out=None, steps=steps, size=f'{W}x{H}', port=a.port, ready='window.__READY && !document.getElementById("early")',
+        json.dump([{'js': HOLD, 'wait': 180, 'out': 'title'}], f)
+    job = argparse.Namespace(url='/index.html?fixed', out=None, steps=steps, size=f'{W}x{H}', port=a.port, ready='window.__READY && !document.getElementById("early")',
                              timeout=170, logs=False, gpu='fast', cold=False)
     try:
         with capture.Lock() as lock:

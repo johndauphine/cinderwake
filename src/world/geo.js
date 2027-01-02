@@ -325,12 +325,13 @@ export function subdivide(line, step) {
  * Cast vessel split open: outer and inner wall over an arc, with the full thickness showing in two torn lips.
  * Both profiles run bottom to top as [r, y]. Edges wander by height and bulge mid-wall, so each lip has broken bevels.
  */
-export function splitShell(outer, inner, arc, { seg = 50, seed = 4, wobble = 0.035, reach = 0.3, amp = 0.2 } = {}) {
+export function splitShell(outer, inner, arc, { seg = 50, seed = 4, wobble = 0.035, reach = 0.3, amp = 0.2, fracture = null } = {}) {
   const o = subdivide(outer, 0.19), n = subdivide(inner, 0.19), line = [...o, ...n.slice().reverse()], pos = [], idx = [];
   const drift = (y, s) => (noise3(y * 1.6 + s, s, 1) + 0.38 * noise3(y * 5.1, s, 3) + 0.31 * noise3(y * 17, s, 5) - 0.845) * amp;
   const at = (r, y, a, push = 0) => {
     const c = Math.cos(a), s = Math.sin(a), k = r * (1 + (noise3(c * 1.7 + seed, y * 1.3, s * 1.7) - 0.5) * wobble);
-    const b = a + Math.max(0, 1 - a / reach) * drift(y, seed) + Math.max(0, 1 - (arc - a) / reach) * drift(y, seed + 9) + push;
+    const b = a + Math.max(0, 1 - a / reach) * (fracture ? fracture(y, 1) : drift(y, seed))
+      - Math.max(0, 1 - (arc - a) / reach) * (fracture ? fracture(y, -1) : -drift(y, seed + 9)) + push;
     const chip = Math.max(0, 1 - Math.min(a, arc - a) * 18);
     const radius = k * (1 - chip * 0.045 * noise3(y * 15, r * 7.3, a));
     pos.push(Math.cos(b) * radius, y + chip * (noise3(y * 9.4, a, r * 5) - 0.5) * 0.074, Math.sin(b) * radius);

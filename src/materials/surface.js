@@ -123,6 +123,9 @@ ${NORMALS}
 ${TANK}
 varying vec3 vMtP; varying vec3 vMtN; varying vec3 vMtW; varying vec3 vMtWN;
 uniform sampler2D mtA, mtB, mtM, mtNoise, mtDetail;
+#if MT_MAP == 2
+  uniform float mtHose;
+#endif
 uniform vec4 mtTile;   // 1 / tile size, tile size, courses per tile, course phase
 uniform vec3 mtTint;
 uniform vec4 mtWearC;  // rgb under the surface layer, a wear amount
@@ -476,23 +479,26 @@ void mtSurface( inout vec4 diffuseColor ) {
       + nook * 0.24 + below * 0.3 - rim * mtPatC.z;
     float pale = 0.6;
     #ifdef MT_ROWS
-      // A replacement length has its own age. Rain washes the bottom of a
-      // leaking collar, cutting narrow dark tracks through the powdery coat.
+      // Condensation creeps around collars and follows the underside.
+      // Discharge pits build up pale salts while other joints stay dry.
+      float wash = 0.0, bloom = 0.0, lower = 0.0;
       if ( abs( vMtPipe.y ) > 0.01 ) {
-        float span = floor( vMtPipe.x ), seed = floor( vMtP.y - vMtW.y + 0.01 ) * 4.83;
-        float age = mtHash( span + seed );
+        float seed = floor( vMtP.y - vMtW.y + 0.01 ) * 4.83;
+        float age = mtHash( floor( vMtPipe.x ) + seed );
+        float leak = mtHash( floor( vMtPipe.x + 0.5 ) + seed * 7.29 + 0.34 );
         float flange = abs( fract( vMtPipe.x + 0.5 ) - 0.5 ) * abs( vMtPipe.y );
-        float lower = 1.0 - smoothstep( -0.89, 0.56, sky );
-        float leak = 1.0 - smoothstep( 0.045, 0.24 + 0.15 * lower, flange + mi.g * 0.1 + drip * 0.14 );
-        float smudge = smoothstep( 0.02, 0.28, drip + run * 0.46 + fine.r * 0.18 );
-        float trail = smudge * ( vMtPipe.y > 0.0 ? lower : 1.0 ) * (0.16 + 0.84 * leak);
-        f = 0.72 + 0.12 * (age - 0.5) + (f - 0.6) * 0.18 - 0.1 * lower
-          + 0.14 * mi.g + 0.06 * crumb.r - 0.23 * leak - trail * 0.44;
-        col = mix( col, vec3(0.089, 0.031, 0.012) * (0.75 + mi.r), leak * 0.73 );
-        col *= 1.0 - trail * vec3( 0.54, 0.66, 0.71 );
-        mtRough = mix( mtRough, 0.28, trail );
-        pale = 0.17 + age * 0.6;
-        s.m.g *= 0.54;
+        float underside = vMtPipe.y > 0.0 ? 1.0 - smoothstep( -0.96, 0.38, sky ) : 0.22;
+        float collar = 1.0 - smoothstep( 0.048, 0.21 + 0.28 * leak, flange + 0.13 * drip + 0.11 * fine.g );
+        float streak = smoothstep( -0.04, 0.23, drip + 0.51 * run + 0.19 * fine.r + 0.12 * crumb.r );
+        lower = underside * (0.59 + 0.32 * streak);
+        wash = clamp( lower * 0.63 + collar * (0.21 + 0.67 * streak), 0.0, 1.0 );
+        bloom = collar * smoothstep( -0.11, 0.2, run + 0.49 * fine.g + 0.16 * crumb.r )
+              * (0.41 + 0.54 * leak) * (1.0 - wash * 0.76);
+        f = 0.674 + 0.16 * (age - 0.5) + (f - 0.6) * 0.22 + 0.28 * mi.g + 0.17 * fine.r
+          + 0.1 * crumb.r + 0.18 * bloom - 0.08 * lower - 0.16 * wash;
+        col = mix( col, vec3(0.034, 0.021, 0.014) * (0.81 + mi.r), collar * 0.76 );
+        pale = 0.18 + age * 0.44;
+        s.m.g *= 0.43;
       }
     #endif
     #ifdef MT_TANK
@@ -518,16 +524,27 @@ void mtSurface( inout vec4 diffuseColor ) {
     mtLift += pat * ( 0.35 + 0.35 * mid + 0.6 * old + mtTooth * 0.5 ) * mtPatC.x * near;
     mtMetal *= 1.0 - max( pat, stain * 0.5 ); mtRough = mix( mix( mtRough, 0.68, stain * 0.6 ), mtPatB.z + grain * 0.12 - ( 1.0 - mid ) * 0.12, pat );
     s.m.g *= 1.0 - 0.55 * pat;
+    #ifdef MT_ROWS
+      if ( abs( vMtPipe.y ) > 0.01 ) {
+        col *= 1.0 - wash * vec3(0.61, 0.54, 0.49) - lower * vec3(0.21, 0.17, 0.15);
+        col = mix( col, vec3(0.10, 0.215, 0.16) * (0.89 + fine.g), bloom );
+        mtRough = mix( mtRough, 0.18 + 0.12 * fine.r, wash );
+        mtLift += 0.0012 * near * (bloom - 0.37 * wash);
+      }
+    #endif
     #ifdef MT_EDGE
       // Heavy scale flakes from iron edges. The new recess catches water and cuts the specular line.
       float oxide = smoothstep( 0.0008, 0.0015, mtPatC.x ) * near;
       float lip = oxide * smoothstep( 0.06, 0.62, max( bevel, rim * 0.61 ) );
       float flake = fine.g + 0.57 * crumb.r + mi.r * 0.19 + mtTooth * 0.2 + grain * 0.1;
       float edge = max( 0.021, fwidth( flake ) * 0.58 );
-      float nick = lip * smoothstep( 0.19 - edge, 0.19 + edge, flake );
+      // Exposed corners have little metal behind the scale. The flake can
+      // run straight through a hot glint at the corner into the adjacent face.
+      float breach = flake + 0.085 * stain + 0.09 * bevel + 0.17 * crumb.g;
+      float nick = lip * smoothstep( 0.098 - edge, 0.098 + edge, breach );
       // A rolled-up burr catches the sky. Oxide gathers just under its lip,
       // with a scar of clean steel showing through at the deepest point.
-      float burr = lip * ( 1.0 - smoothstep( 0.004, 0.017 + edge * 0.8, abs( flake - 0.19 ) ) );
+      float burr = lip * ( 1.0 - smoothstep( 0.004, 0.017 + edge * 0.8, abs( breach - 0.098 ) ) );
       float steel = nick * smoothstep( 0.34, 0.53, flake + 0.12 * crumb.b );
       float trail = oxide * ( 1.0 - abs( normalize( MT_WORLD_N ).y ) ) * smoothstep( 0.09, 0.32, drip + run * 0.65 ) * max( below, stain );
       col = mix( col, mix( pc, vec3( 0.013, 0.009, 0.007 ), 0.77 ), nick );
@@ -537,8 +554,46 @@ void mtSurface( inout vec4 diffuseColor ) {
       mtLift += 0.0011 * burr - nick * (0.0033 + 0.002 * crumb.g + 0.0026 * steel) - trail * 0.00035;
       mtRough = mix( mix( mtRough, 0.92, nick ), 0.28 + 0.1 * fine.b, exposed );
       mtMetal = mix( mtMetal * (1.0 - max( nick, 0.35 * trail )), 0.93, exposed );
-      float keepEdge = 1.0 - max( nick, burr );
+      float keepEdge = 1.0 - max( nick, burr * 0.85 );
       s.m.g *= keepEdge; bevel *= keepEdge; rim *= keepEdge;
+
+      // Oxide grows out in scales. The heavy islands lift clear of the
+      // substrate, then split along a dark undercut and leave a wet pit.
+      // Reuse the colour mask so the relief follows the actual corrosion.
+      vec2 sc = ( cp + vec2( crumb.g, crumb.r ) * 0.006 ) * 6.2;
+      vec2 dx = dFdx( sc ), dy = dFdy( sc );
+      float detail = oxide * (1.0 - smoothstep( 0.018, 0.049, max( length( dx ), length( dy ) ) ));
+      if ( detail > 0.0 ) {
+        vec4 pore = textureGrad( mtNoise, sc, dx, dy );
+        // Separate the crumbling scale, charcoal magnetite and polished
+        // faces. The same grains cut into colour, height and roughness.
+        vec4 tooth = textureGrad( mtNoise, sc * 3.4 + 0.17, dx * 3.4, dy * 3.4 );
+        float porous = pore.r * 0.9 + pore.g * 0.38 + 0.37 * tooth.r + 0.54 * grain;
+        float crusted = smoothstep( 0.28, 0.68, f + 0.52 * porous + 0.18 * crumb.g );
+        float mask = max( nick, max( crusted, 0.39 * stain + 0.51 * pat ) ) * detail;
+        float split = crumb.r * 0.69 + crumb.g * 0.32 + fine.r * 0.25 + porous * 0.65;
+        float high = smoothstep( -0.15, 0.19, split );
+        float pit = smoothstep( 0.12, 0.33, pore.g + 0.64 * tooth.g - 0.43 * porous );
+        float grit = smoothstep( 0.06, 0.31, porous + 0.41 * tooth.g );
+        float polish = smoothstep( 0.02, 0.33, tooth.r + 0.35 * crumb.g + 0.33 * pore.r );
+        float glint = max( burr, polish * max( 0.88 * steel, 1.0 - crusted ) ) * (1.0 - pit);
+        float lane = smoothstep( 0.015, 0.2, run + 0.55 * drip - 0.21 * porous );
+        float water = (1.0 - high * 0.76) * max( lane, pit * 0.91 );
+        // Avoid a drawn contour along a complete flake. At the perforations
+        // a fragment of rough mill scale meets the slick bottom of a pit.
+        mtSlope *= 1.0 + mask * (0.67 * high - 0.79 * water);
+        mtLift += mask * (0.0011 * high + 0.00064 * grit - 0.00165 * pit + 0.00091 * tooth.r);
+        vec3 dry = mix( vec3(0.021, 0.011, 0.007), vec3(0.106, 0.039, 0.015), high * (0.45 + 0.52 * grit) );
+        dry *= clamp( 0.96 + 0.93 * tooth.r + 1.31 * grain + 0.24 * crumb.r, 0.22, 1.68 );
+        vec3 layer = mix( dry, vec3(0.011, 0.008, 0.007), max( pit, water * 0.77 ) );
+        col = mix( col, mix( layer, mtWearC.rgb * (0.66 + 0.46 * grit), glint ), mask );
+        mtRough = mix( mtRough, mix( 0.87 + 0.34 * tooth.r, 0.19 + 0.16 * porous, max( glint, water ) ), mask );
+        mtMetal = mix( mtMetal, 0.064 + 0.89 * glint, mask );
+        mtAO *= 1.0 - pit * mask * 0.32;
+        s.m.g *= 1.0 - mask;
+        bevel *= 1.0 - mask;
+        rim *= 1.0 - mask;
+      }
     #endif
   }
   #endif
@@ -626,6 +681,55 @@ void mtSurface( inout vec4 diffuseColor ) {
       float lane = texture2D( mtNoise, vec2( across * 3.1, vMtP.y * 0.21 + mtTime * 0.085 ) ).r;
       runny = smoothstep( 0.06, 0.32, lane + streak * 0.45 - ( h - 0.6 ) * 0.5 ) * film * near * smoothstep( 0.35, 0.8, side ) * ( 1.0 - 0.6 * mtMisc.z );
     }
+    #if defined( MT_EDGE ) && defined( MT_PATINA )
+      // On exposed plate a film joins up in the low spots. Dry mill
+      // scale and high spots interrupt the reflection even in the rain.
+      float metalSkin = max( smoothstep(0.0008, 0.0015, mtPatC.x), mtPatC.w );
+      float pool = smoothstep(0.92, 0.997, up);
+      float hold = mix(0.44 * streak + 0.41 * thread + 0.37 * fine.r + 0.32 * mi.a, lo.a + 0.42 * mi.r + 0.16 * fine.r, pool);
+      float low = 0.19 * (0.52 - h) - 0.045 * grain - 0.037 * mtTooth;
+      float slick = smoothstep(0.016, 0.135, hold + low) * smoothstep(0.05, 0.53, wet);
+      slick *= smoothstep(-0.67, 0.0, wn.y) * metalSkin * (1.0 - 0.57 * mtRough) * mix(0.29, 0.83, pool);
+      film = max(film * (1.0 - metalSkin * 0.47), slick);
+      mtRough = mix(mtRough, 0.114, slick);
+      mtSlope *= 1.0 - slick * 0.77;
+      col *= 1.0 - 0.26 * slick;
+      if (close > 0.0 && wet > 0.0 && metalSkin > 0.0) {
+        // Pinned drops keep their centres in surface space. Their contact
+        // angle steepens towards the bottom on a vertical face.
+        vec2 st = vec2(vMtP.x - vMtP.z, vMtP.y + 0.63 * (vMtP.x + vMtP.z)) * 64.0;
+        vec2 cell = floor(st);
+        float seed = mtHash(cell.x + 7.153 * cell.y);
+        vec2 d = fract(st) - 0.18 - 0.64 * fract(seed * vec2(8.31, 19.1));
+        float bead = 1.0 - smoothstep(0.0001, 0.006 + 0.014 * seed, dot(d, d));
+        bead *= smoothstep(0.72, 0.81, seed) * close * wet * (1.0 - slick);
+        mtLift += bead * 0.0017;
+        mtRough = mix(mtRough, 0.071, min(1.0, bead * 2.2));
+      }
+    #endif
+    #ifdef MT_BEDS
+      // Below the south main, salts have tracked down from the wall
+      // sockets, supports and valve. Recessed joints hold the rain.
+      if (vMtW.z > 23.34 && vMtW.y < 6.62 && abs(vMtW.x) > 4.6) {
+        float x = abs(vMtW.x), depth = 6.5 - vMtW.y;
+        float line = (x - 5.9) / 3.7043;
+        float discharge = mtHash( floor(line + 0.5) + 0.74 * sign(vMtW.x) );
+        float root = min( abs(vMtW.x - 8.2), abs(vMtW.x + 7.4) );
+        float collar = abs( fract(line + 0.5) - 0.5 ) * 3.7043;
+        float radius = min( collar, root * 0.8 + 0.03 );
+        vec2 tracks = vec2( x + 0.037 * mi.a + 0.031 * (h - 0.42), vMtW.y );
+        vec4 deposit = texture2D( mtNoise, tracks * vec2(1.37, 0.129) );
+        float edge = radius + 0.17 * deposit.r + 0.24 * mi.r + 0.13 * streak;
+        float width = 0.32 + 0.25 * discharge + 0.1 * deposit.g;
+        float extent = smoothstep(0.1, 0.53, depth) * (1.0 - smoothstep(1.6, 6.29, depth - 2.9 * deposit.g - 1.2 * discharge));
+        float bleed = (1.0 - smoothstep(0.05, width, edge)) * extent * (0.54 + 0.46 * discharge);
+        float salts = smoothstep(0.02, 0.30, deposit.g + 0.52 * streak + 0.09 * h);
+        col *= 1.0 - 0.57 * bleed;
+        col = mix(col, vec3(0.079, 0.154, 0.117) * (0.74 + deposit.r + 0.63 * grain), salts * bleed * 0.69);
+        film = max(film, bleed);
+        mtRough = mix(mtRough, 0.37, bleed * (0.84 - 0.57 * salts));
+      }
+    #endif
     float puddle = 0.0, wade = 0.0; // standing water, and how far it covers the relief of the stone: none at the shore, all where it is deep
     #ifdef MT_PUDDLE
       // A broad basin sets the water table. Real slab heights, recessed mortar and riven relief cut into it.
@@ -635,6 +739,14 @@ void mtSurface( inout vec4 diffuseColor ) {
       vec2 slant = vec2( bx * wy.z - by * wx.z, by * wx.x - bx * wy.x ) / ( abs( area ) < 1e-9 ? 1e-9 : area );
       float drop = clamp( -0.006 - vMtW.y, -0.019, 0.036 ) * ( 1.0 - smoothstep( 0.065, 0.1, abs( vMtW.y ) ) );
       float shore = bowl / clamp( length( slant ), 0.08, 0.6 ) + drop * 9.5 + ( 0.7 - h ) * 0.56 + ( s.m.b - 0.5 ) * 0.12;
+      // Backwash wets the paving on both sides of the west drain.
+      if (vMtW.x < -25.5 && vMtW.y < 0.18 && abs(vMtW.z + 10.6) < 3.7) {
+        vec2 delta = vec2(vMtW.z + 10.6, vMtW.x + 30.55);
+        float edge = length(vec2(max(0.0, abs(delta.x) - 1.23), delta.y * 0.59));
+        float surge = sin(3.2 * mtTime - 5.0 * edge + mi.g * 2.0);
+        float spray = 1.01 - edge + 0.39 * mi.g + 0.23 * mi.r + 0.069 * surge;
+        shore = max(shore, spray + (0.64 - h) * 0.35);
+      }
       float px1 = min( fwidth( shore ), 0.2 );
       puddle = smoothstep( -0.095, 0.115 + px1, shore ) * lies;
       float deepness = smoothstep( 0.0, 0.45, shore ) * lies, damp = smoothstep( -0.8 - mi.r * 0.4, 0.03, shore + mi.b * 0.16 + ( 0.62 - h ) * 0.3 ) * lies;
@@ -669,6 +781,36 @@ void mtSurface( inout vec4 diffuseColor ) {
       mtSlope.xz += r * mix( 0.05 * film, 0.28, wade ) * mtRain * near;
     }
   }
+  #endif
+
+  #if MT_MAP == 2
+    if ( mtHose > 0.5 ) {
+      // The jacket is wound over wire. A cracked ochre tracer follows its
+      // length and the cloth backing shows where it has skidded on stone.
+      vec2 q = vMtP.xy;
+      vec4 worn = texture2D( mtNoise, q * vec2( 7.6, 1.34 ) );
+      float split = smoothstep( 0.16, 0.33, worn.r + 0.53 * worn.g + grain * 0.48 );
+      float angle = q.y * 47.0 + q.x * 5.0;
+      float filterWidth = 1.0 - smoothstep( 0.17, 0.59, fwidth( angle ) );
+      float rib = filterWidth * (1.0 - smoothstep( 0.02, 0.23, abs( fract( angle ) - 0.5 ) ));
+      float dye = abs( fract( q.x * 10.0 + 0.13 * sin( q.y * 3.1 ) ) - 0.5 );
+      float band = (1.0 - smoothstep( 0.026, 0.047, dye )) * smoothstep(-0.09, 0.22, worn.g + grain * 0.8);
+      vec3 skin = col * vec3(0.26, 0.66, 1.14) * (0.95 + 0.7 * worn.r);
+      skin = mix( skin, vec3(0.085, 0.057, 0.019), band * 0.72 );
+      col = mix( skin, vec3(0.048, 0.052, 0.054) * (0.74 + grain * 1.8), split );
+      col *= 1.0 - rib * 0.66;
+      mtLift += near * (0.001 * rib - 0.0016 * split);
+      mtRough = 0.8 + grain * 0.4 + 0.1 * split + 0.12 * worn.g;
+      // Pinned beads break the long bronze sun reflection over the crown.
+      vec2 st = q * 72.0, cell = floor( st );
+      float seed = mtHash( cell.x + 5.13 * cell.y );
+      vec2 off = fract( st ) - 0.25 - 0.5 * fract( seed * vec2( 6.4, 11.7 ) );
+      float bead = (1.0 - smoothstep( 0.012, 0.068, dot( off, off ) )) * smoothstep( 0.45, 0.79, seed );
+      bead *= filterWidth * smoothstep( 0.0, 0.45, normalize( MT_WORLD_N ).y );
+      mtLift += 0.0014 * bead;
+      mtRough = mix( mtRough, 0.09, bead );
+      mtMetal = 0.0;
+    }
   #endif
 
   #ifdef MT_GLASS

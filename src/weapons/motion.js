@@ -87,17 +87,34 @@ export function createMotion() {
       if (parts.trigger) parts.trigger.rotation.x = 0.32 * trigger;
       if (weapon === 'tidebreaker') {
         // Out fast on gas, back slower on the spring, which bunches up as the hammer comes.
-        const h = st.shot, k = smooth(0, 0.017, h) * (1 - smooth(0.022, 0.082, h));
+        const h = st.shot, k = smooth(0, 0.017, h) * (1 - smooth(0.039, 0.092, h));
+        // The retention springs flex in sequence as the gas front passes.
+        // This small motion never moves the vent handle or changes cooling.
+        if (h < 0.13 && !venting && st.open < 0.01) {
+          for (let i = 0; i < 4; i++) {
+            const age = h - 0.009 * i;
+            const angle = (0.105 + 0.135 * heat) * smooth(0, 0.022, age) * (1 - smooth(0.035, 0.093, age));
+            parts[`louvreL${i}`].rotation.z += angle;
+            parts[`louvreR${i}`].rotation.z -= angle;
+          }
+        }
+        // The carrier releases the pawl first. Its heel seats on the return stroke.
+        if (parts.pawl) parts.pawl.rotation.x = 0.82 * smooth(0, 0.021, h) * (1 - smooth(0.041, 0.082, h))
+          + 0.067 * smooth(0.082, 0.09, h) * (1 - smooth(0.09, 0.1, h));
         // The slide hits its stop before the stock loads her shoulder. The lighter
         // spring leads the butt, and the muzzle dips slightly as the bolt seats.
-        const push = smooth(0.011, 0.046, h), tip = smooth(0.017, 0.053, h);
-        const lift = tip * (1 - smooth(0.053, 0.098, h));
-        const settle = smooth(0.078, 0.104, h) * (1 - smooth(0.104, 0.168, h));
-        kick.back = push * (quick.back + 0.038 * (1 - smooth(0.046, 0.094, h))) - 0.004 * settle;
+        const push = smooth(0.014, 0.05, h), tip = smooth(0.019, 0.055, h);
+        const lift = tip * (1 - smooth(0.059, 0.11, h));
+        const settle = smooth(0.088, 0.123, h) * (1 - smooth(0.123, 0.196, h));
+        kick.back = push * (quick.back + 0.041 * (1 - smooth(0.053, 0.111, h))) - 0.006 * settle;
         kick.rise = tip * quick.rise + st.climb + 0.083 * lift - 0.013 * settle;
         kick.roll = tip * quick.roll + 0.028 * lift - 0.005 * settle;
         parts.hammer.position.z = parts.hammer.userData.rest.z - 0.046 * k;
-        parts.recoilSpring.scale.z = 1 - 0.34 * smooth(0.003, 0.025, h) * (1 - smooth(0.03, 0.089, h));
+        // The carrier drives the front spring seat 46 mm along the rod.
+        // The rear seat stays anchored. The disc stack rings as it reseats.
+        const recoil = smooth(0.004, 0.03, h) * (1 - smooth(0.043, 0.091, h));
+        const rebound = smooth(0.084, 0.093, h) * (1 - smooth(0.093, 0.104, h));
+        parts.recoilSpring.scale.z = 1 - 0.285 * recoil + 0.018 * rebound;
         // The butt plate stays nearer to the shoulder than the gun does, and its coils take up the difference.
         const give = Math.min(0.018, Math.max(0, kick.back) * 0.38);
         parts.buttPlate.position.z = parts.buttPlate.userData.rest.z + give;

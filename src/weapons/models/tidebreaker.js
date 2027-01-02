@@ -9,7 +9,7 @@
  */
 import * as G from '../geo.js';
 import { LOOK, MARK } from '../finish.js';
-import { shoe } from '../tooling.js';
+import { shoe, toggle } from '../tooling.js';
 
 const BORE = 0.118, RAM = 0.036;
 
@@ -18,6 +18,7 @@ export function tidebreaker(kit) {
   const K = (...a) => kit.add(...a);
 
   kit.bone('hammer', [0, BORE, 0.06]);
+  if (!kit.lod) kit.bone('pawl', [-0.045, 0.167, 0.134], 'hammer');
   kit.bone('drum', [0.062, 0.082, 0.115]);
   kit.bone('trigger', [0, 0.058, 0.048]);
   kit.bone('needle', [-0.012, 0.174, -0.06]);
@@ -92,6 +93,25 @@ export function tidebreaker(kit) {
       0.021, { bevel: 0.002, lo: true }) : G.tooling(shoe), 'blackIron', slide);
     for (const z of [0.083, 0.0935]) K(plate(rect(z, 0.143, z + 0.0048, 0.1621, 0.001), 0.0224,
       { bevel: 0.001, lo: true }), 'brass', { at: slide.at, bone: 'hammer', wear: 0.92 });
+    if (!kit.lod) {
+      // The bronze pawl kicks up as the slide comes back. Its heel returns
+      // to the stop with the new collar. Two ears on the shoe take the pivot.
+      K(G.tooling(toggle), 'brass', { at: slide.at, bone: 'pawl', look: LOOK.pawl });
+      for (const s of [-1, 1]) {
+        K(plate([[0.123, 0.159], [0.142, 0.156], [0.14, 0.169], [0.137, 0.173], [0.13, 0.173], [0.126, 0.168]],
+          0.0032, { bevel: 0.0011 }), 'blackIron', { at: [-0.045 + s * 0.0096, 0, 0], bone: 'hammer', wear: 0.83 });
+      }
+      K(turn([[-0.0116, 0.0037], [0.0116, 0.0037]], { segs: 18 }), 'blackIron',
+        { at: [-0.045, 0.167, 0.134], dir: [1, 0, 0], bone: 'hammer' });
+      kit.fasten(G.slotScrew(0.0042), 'brass', [[-0.0566, 0.167, 0.134]], [-1, 0, 0], { bone: 'hammer', spin: 0.65 });
+      K(plate([[0.063, 0.163], [0.072, 0.16], [0.084, 0.16], [0.082, 0.164], [0.063, 0.167]], 0.012,
+        { bevel: 0.0012 }), 'blackIron', { at: slide.at, bone: 'hammer', tone: 0.1 });
+      // Dark ground behind the pawl, also the stationary witness for its travel.
+      K(plate([[-0.008, 0.152], [0.156, 0.146], [0.17, 0.16], [0.15, 0.17], [0.011, 0.17]],
+        0.009, { bevel: 0.002 }), 'blackIron', { at: [-0.028, 0, 0], tone: 0.12 });
+      K(turn([[0.009, 0], [0.009, 0.0038], [0.159, 0.0038], [0.159, 0]], { segs: 12 }), 'brass',
+        { at: [-0.03, 0.165, 0], tone: 0.92, wear: 0.47 });
+    }
     for (const y of [-0.013, 0.013]) {
       K(turn([[0.04, 0], [0.04, 0.003], [0.14, 0.003], [0.14, 0]], { segs: 12, round: 0.0004 }), 'blackIron', { at: [-0.0125, BORE + y, 0] });
       K(G.spring(0.0046, 0.001, 0.036, 6, 5), 'brass', { at: [-0.0125, BORE + y, 0.112], micro: true });
@@ -316,8 +336,10 @@ export function tidebreaker(kit) {
     for (const z of [0.07, 0.17]) K(plate([[-0.0085, -0.004, 0.002], [0.0085, -0.004, 0.002], [0.0068, 0.0066, 0.005], [-0.0068, 0.0066, 0.005]], 0.008, { plane: 'front', bevel: 0.0014 }), 'blackIron', { at: [0.0165, 0.179, z], micro: true });
     K(G.fitting(0.0048), 'brass', { at: [0.0165, 0.179, 0.192], dir: [0, 0, -1] });
     for (const s of [-1, 1]) {
-      const y0 = s < 0 ? 0.046 : 0.03;
-      K(tube([[s * 0.022, RAM, 0.138], [s * 0.043, RAM - 0.004, 0.142], [s * 0.05, y0 - 0.002, 0.18], [s * 0.05, y0 + 0.004, 0.26], [s * 0.049, y0 - 0.002, 0.35], [s * 0.045, RAM, 0.4], [s * 0.028, RAM, 0.413]], s < 0 ? G.ribbed(0.0062, 0.0125, 0.16) : 0.0058, { rows: s < 0 ? 66 : 16, segs: 5 }), 'rubber', { tone: s < 0 ? 0.6 : 0.35 });
+      // Keep the lines against the shroud above the support hand. Drop back
+      // to the ram only beyond the last finger, at the two end fittings.
+      const y0 = s < 0 ? 0.075 : 0.072;
+      K(tube([[s * 0.022, RAM, 0.138], [s * 0.043, RAM - 0.004, 0.142], [s * 0.05, y0 - 0.002, 0.18], [s * 0.05, y0 + 0.004, 0.26], [s * 0.049, y0 - 0.002, 0.365], [s * 0.045, RAM, 0.4], [s * 0.028, RAM, 0.413]], s < 0 ? G.ribbed(0.0062, 0.0125, 0.16) : 0.0058, { rows: s < 0 ? 66 : 16, segs: 5 }), 'rubber', { tone: s < 0 ? 0.6 : 0.35 });
       K(G.fitting(0.0062), 'brass', { at: [s * 0.0225, RAM, 0.138], dir: [s, 0, 0.05] });
       K(G.fitting(0.0062), 'brass', { at: [s * 0.029, RAM, 0.413], dir: [s, 0, -0.15] });
     }

@@ -246,7 +246,18 @@ function tumble(clip, rest) {
     h.set(d[i], d[i + 1], d[i + 2], d[i + 3]);
     const spine = h.clone().multiply(bend(24)), chest = spine.clone().multiply(bend(30));
     put(o, 'spine', spine, k * 0.85); put(o, 'chest', chest, k * 0.85); put(o, 'head', chest.clone().multiply(bend(42)), k * 0.9);
-    for (const [side, thigh, shin] of [['L', -98, 24], ['R', -112, 6]]) {
+    // Dive over the left hatch. Roll the upper body onto the runners
+    // while the hips carry on along the original line of travel.
+    const shoulder = s(0.185, 0.32) * (1 - s(0.335, 0.435));
+    const bank = new Q(), forward = new V(0, 0, 1);
+    for (const b of ['spine', 'chest', 'head', 'clavicleL', 'clavicleR']) {
+      const angle = b === 'spine' ? -0.29 : b === 'head' ? -0.46 : -0.68;
+      const at = o + quatAt(B[b]);
+      q.fromArray(d, at).premultiply(bank.setFromAxisAngle(forward, angle * shoulder)).toArray(d, at);
+    }
+    // The outside knee stays tucked as the lead boot comes round to plant.
+    const split = s(0.24, 0.36) * (1 - s(0.435, 0.515));
+    for (const [side, thigh, shin] of [['L', -98 + 5 * split, 24 + 16 * split], ['R', -112 - 6 * split, 6 - 17 * split]]) {
       put(o, `upperLeg${side}`, h.clone().multiply(bend(thigh)), k * 0.88); put(o, `lowerLeg${side}`, h.clone().multiply(bend(shin)), k * 0.88);
       put(o, `foot${side}`, h.clone().multiply(bend(shin + 12)), k * 0.88); put(o, `toe${side}`, h.clone().multiply(bend(shin + 12)), k * 0.88);
     }

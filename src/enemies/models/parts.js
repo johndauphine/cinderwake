@@ -1,5 +1,19 @@
 /** Shapes shared by the five Kilnborn, so they read as one foundry's work. */
 
+import { Vector3 } from 'three';
+
+/** Prepare one rigid casting for repeat use in Sculpt.emit, preserving split normals. */
+export function cast(g, wear, inside = null) {
+  const { position, normal, uv } = g.attributes;
+  const pos = [], nor = [], edge = [], back = [];
+  for (let i = 0; i < position.count; i++) {
+    const p = new Vector3().fromBufferAttribute(position, i), n = new Vector3().fromBufferAttribute(normal, i);
+    pos.push(p); nor.push(n); edge.push(wear(p, n));
+    if (inside) back.push(inside(p, n));
+  }
+  return [pos, nor, uv.array, edge, inside ? back : null, g.index.array];
+}
+
 export const HALF = Math.PI / 2;
 
 /** Run fn with local +Y pointing along +Z (for things turned about the forward axis). */

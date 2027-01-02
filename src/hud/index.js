@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { CSS } from './style.js';
 import { el, setText, setTransform, setOpacity, setClass, play, escapeHtml } from './dom.js';
-import { glyph, stamp } from './glyphs.js';
+import { glyph, stamp, PLATE } from './glyphs.js';
 import { OVER_BLACK } from '../horde/index.js';
 import { createReader } from './state.js';
 import { createSettings } from './settings.js';
@@ -22,19 +22,6 @@ import { createBindings } from './bindings.js';
 const WEAPON = { tidebreaker: 'Tidebreaker', hullgate: 'Hullgate', deepline: 'Deepline', flask: 'Ember flask' };
 /** Order of the weapon keys, if the weapons system does not give one. */
 const SLOTS = ['tidebreaker', 'hullgate', 'deepline'];
-// Paired porcelain cheeks with an exposed molten seam. The seam drains as the plate cracks.
-const PLATE = `<svg viewBox="0 0 36 38">
-  <path fill="#160f0c" stroke="#050909" stroke-width="2" d="M3 7L12 2H24L33 7L35 19L27 31L18 36L9 31L1 19Z"/>
-  <g class="f_"><path fill="#f7591d" d="M9 10L18 4L27 10L28 21L18 34L8 21Z"/>
-    <path fill="#ffe397" d="M18 8L23 17L18 28L13 17Z"/><path fill="#fffbe2" d="M17 12L20 17L18 22L16 17Z"/></g>
-  <g class="shell">
-    <path fill="#8faba9" d="M3 7L12 2H24L33 7L35 19L27 31L18 36L9 31L1 19ZM18 6L11 13L12 22L18 32L24 22L25 13Z" fill-rule="evenodd"/>
-    <path fill="#e6e4cd" d="M3 7L12 2H24L33 7L25 13L18 6L11 13L2 17ZM2 20L11 15L11 23L16 32L8 27ZM34 20L25 15L25 23L20 32L28 27Z"/>
-    <path fill="none" stroke="#fff8e5" stroke-width="1.7" d="M3 12L4 8L12 3H24L31 7"/>
-    <path class="crack" d="M7 5L11 9L7 12L12 17M33 21L28 21L29 25L23 24"/>
-  </g>
-  <path class="x" d="M6 7L16 17L13 20L26 32M31 7L25 15L26 17L9 32"/>
-</svg>`;
 const posOf = (e) => e?.pos || e?.position || e?.root?.position || e?.group?.position || null;
 const gone = (e) => !!(e.dead || e.dying || e.alive === false || (e.hp !== undefined && e.hp <= 0));
 
@@ -371,7 +358,7 @@ export async function create(ctx) {
     const vent = pad ? 'RB' : binds.name('vent');
     setClass(layer, 'aim', st.aiming);
     dial.update(st, vent);
-    heatArc.update(st, vent, st.phase === 'clear');
+    heatArc.update(st, st.phase === 'clear');
     pressure.update(st, dt);
     plate.update(st, ruleT > 0 ? '' : h?.rules?.name);
     const announcing = banner._a?.playState === 'running';
@@ -441,7 +428,8 @@ export async function create(ctx) {
   }
 
   /** The three guns and the flasks with their keys: shown on a swap, at the start and with the swap tip, then faded out. */
-  let rackSig = '';
+  // The list changes when bindings or device change. Swapping only moves the highlight.
+  let rackSig = '', rackRows = [];
   function drawRack(st, dt, pad) {
     // With a flask in hand on a gamepad the list stays up, so it is plain what the trigger will do.
     const ready = !!ctx.systems.input?.flask;
@@ -450,12 +438,20 @@ export async function create(ctx) {
     setOpacity(rack, show);
     setOpacity(arms, show > 0 ? 0 : 1);
     if (rackT <= 0) return;
-    const sig = `${st.weapon}|${st.flasks}|${pad}|${ready}`;
-    if (sig === rackSig) return;
-    rackSig = sig;
-    const row = (id, key, on, name) => `<div class="${on ? 'on' : ''}">${key ? cap(key, pad) : '<i></i>'}${glyph(id)}<b>${name}</b></div>`;
-    rack.innerHTML = (ctx.systems.weapons?.ORDER || SLOTS).map((id, i) => row(id, pad ? ['\u25ba', '\u25c4', '\u25bc'][i] : binds.name(`weapon${i + 1}`), id === st.weapon && !ready, WEAPON[id] || id)).join('')
-      + (st.flasks === null ? '' : row('flask', pad ? '\u25b2' : binds.name('throw'), ready, `Ember flasks, ${st.flasks}`));
+    const hasFlasks = st.flasks !== null, sig = `${pad}|${hasFlasks}`;
+    if (sig !== rackSig) {
+      rackSig = sig;
+      const order = ctx.systems.weapons?.ORDER || SLOTS;
+      const row = (id, key, name) => `<div>${key ? cap(key, pad) : '<i></i>'}${glyph(id)}<b>${name}</b></div>`;
+      rack.innerHTML = order.map((id, i) => row(id, pad ? ['\u25ba', '\u25c4', '\u25bc'][i] : binds.name(`weapon${i + 1}`), WEAPON[id] || id)).join('')
+        + (hasFlasks ? row('flask', pad ? '\u25b2' : binds.name('throw'), '') : '');
+      rackRows = order.map((id, i) => ({ id, node: rack.children[i] }));
+    }
+    for (const { id, node } of rackRows) setClass(node, 'on', id === st.weapon && !ready);
+    if (hasFlasks) {
+      setClass(rack.lastChild, 'on', ready);
+      setText(rack.lastChild.lastChild, `Ember flasks, ${st.flasks}`);
+    }
   }
 
   function drawScores(h) {
@@ -599,7 +595,7 @@ export async function create(ctx) {
         preview.heat = i * 0.35; preview.banked = i === 2 ? 0.6 : 0;
         preview.phase = i ? 'combat' : 'build';
         plate.update(preview, 'Low Tide'); clock.update(preview, true);
-        dial.update(preview, 'R'); heatArc.update(preview, 'R', false);
+        dial.update(preview, 'R'); heatArc.update(preview, false);
         reticle.update(preview, 0.1, perRad, em / 16, 0, true);
         rackT = i === 1 ? 0 : 1;
         drawRack(preview, 0, false);
@@ -622,7 +618,7 @@ export async function create(ctx) {
       for (const tone of ['', 'bad', 'warn']) toast({ title: 'Surge', text: 'The sea hits your defences', tone });
       const gun = { heat: 0.9, locked: false, banked: 0.5, vent: null };
       for (const [st, kind] of [[gun, 'hit'], [{ ...gun, vent: {} }, 'weak'], [{ ...gun, locked: true }, 'kill']]) {
-        dial.update(st, 'R'); heatArc.update(st, 'R', false);
+        dial.update(st, 'R'); heatArc.update(st, false);
         // The suit dial in danger, just hurt and well; the hint as a warning, a line and a sentence; the offer as a list and a line.
         pressure.update({ hp: kind === 'hit' ? 0.2 : 0.7 }, 0.1);
         tip.className = `tip ${kind === 'hit' ? 'line warn' : kind === 'weak' ? 'line' : ''}`; prompt.classList.toggle('brief', kind === 'weak');

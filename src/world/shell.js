@@ -7,7 +7,8 @@ import {
   BED, BREACH, BRIDGE, BUTTRESS, CHANNEL, COLUMNS, CRUCIBLE, DECK, GAP, GATES, HALF_X, HALF_Z, PROPS, RAMPS, RISERS, STAGES, STAGE_H, TERRACE, WALL, heightAt, onWall, railSegments,
 } from './layout.js';
 import { breath } from '../core/breath.js';
-import { roofCurl, roofSplit } from './foundry.js';
+import { coupling, roofCurl, roofSplit } from './foundry.js';
+import { valveCase, valveWheel } from './sluice.js';
 
 /** Depth of the firing chamber behind each kiln throat. */
 const HEARTH = 2.5;
@@ -202,8 +203,11 @@ export async function buildShell(kit, f, props, out) {
           if (b - a < 0.22) continue;
           const crown = y + course * 1.75 > limit, band = Math.abs(y - y00 - (base ? 10 : 8) * course) < 0.1, plinth = r === (base ? 2 : 0) || r === (base ? 1 : -1);
           const loose = crown && torn(mid), depth = loose ? rng.range(0.6, 1) : 0.95, push = (plinth ? 0.1 : 0) + (band && !crown ? 0.14 : 0) + rng.range(-0.045, 0.035) + (rng() < 0.05 ? -0.03 : 0);
-          f.stone(b - a - 0.014, course - 0.014, depth, sg * (a + b) / 2, y + course / 2, -depth / 2 + push, loose ? rng.range(-0.08, 0.08) : 0, {
-            shadow: crown || (torn(mid) && y + course * 2.75 > limit), seg: y > 5 ? 1.1 : y > 3.2 ? 0.75 : 0.42, chip: loose ? 1 : 0.42, joint: !crown, open: torn(mid), slant: loose && limit > 2.2 && rng() < 0.22, amp: 0.032, rz: loose ? rng.range(-0.05, 0.05) : 0, streak: 1.1, vary: 0.3, tint: rng() < 0.12 ? [0.82, 0.88, 0.84] : [0.97, 0.98, 1],
+          // The stones on the broken sea wall roll out towards the breach.
+          const shift = loose && key === 'N' && y > 1.5 ? (noise3(mid * 2.5, y * 2.1, 9) - 0.42) * 0.79 : 0;
+          f.stone(b - a - 0.014, course - 0.014, depth, sg * (a + b) / 2, y + course / 2 - 0.34 * Math.abs(shift), -depth / 2 + push + 0.32 * shift, loose ? rng.range(-0.08, 0.08) : 0, {
+            shadow: crown || (torn(mid) && y + course * 2.75 > limit), seg: y > 5 ? 1.1 : y > 3.2 ? 0.75 : 0.42, chip: loose ? 1 : 0.42, joint: !crown, open: torn(mid), slant: loose && limit > 2.2 && rng() < 0.22, amp: 0.032,
+            rx: shift, rz: loose ? rng.range(-0.05, 0.05) + Math.sign(mid) * 1.3 * Math.abs(shift) : 0, streak: 1.1, vary: 0.3, tint: rng() < 0.12 ? [0.82, 0.88, 0.84] : [0.97, 0.98, 1],
           });
           for (let i = Math.ceil(a * 4 - 0.5); i + 0.5 < b * 4; i++) laid.set(i, Math.max(laid.get(i) ?? -9, y + (loose ? 0.1 : course)));
           // Packing stones in the upright joints, where a player in cover sees them.
@@ -763,9 +767,22 @@ export async function buildShell(kit, f, props, out) {
     for (const s of [-1, 1]) f.pipe([v3(s * X, 6.5, 23.2), v3(s * 5.9, 6.5, 23.2), v3(s * 5.9, 6.5, Z)], 0.32, { wall: S, gap: 0.65, joint: 4 });
     for (const { x, y, z, top, r } of riser('S')) {
       f.pipe([v3(x, 6.5, 23.2), v3(x, 6.5, 22.75), v3(x, top, 22.85), v3(x, top, z), v3(x, y + 0.05, z)], r, { joint: 1.8 });
-      f.valve(v3(x, 1.5, z), N, 0.9);
+      if (x !== 8.2) {
+        f.valve(v3(x, 1.5, z), N, 0.9);
+        continue;
+      }
+      // The high-pressure drop has a stop valve before the elbow.
+      // Its rear socket ties it to the masonry. Six studs clamp the bonnet.
+      kit.in(M(x, 3.97, 22.83), () => {
+        kit.add('verdigrisCopper', valveCase(), null, { tint: [0.66, 0.77, 0.74] });
+        kit.add('blackIron', valveWheel(), null, { tint: [1, 0.44, 0.24] });
+        for (let i = 0; i < 6; i++) {
+          const a = i * Math.PI / 3;
+          kit.add('blackIron', drum(0.026, 0.024, 6), M(0.167 * Math.cos(a), 0.167 * Math.sin(a), -0.412, 0, Math.PI / 2));
+        }
+      });
     }
-    f.gauge(v3(-7.4, 4.4, 22.7), N, 0.15); f.gauge(v3(8.2, 4.4, 22.7), N, 0.15);
+    f.gauge(v3(-7.4, 4.4, 22.59), N, 0.15); f.gauge(v3(8.2, 5.42, 22.57), N, 0.17);
     // North wall stubs torn off at the breach.
     f.pipe([v3(-31, 6.3, -23.5), v3(-19, 6.3 + 1.6, -23.5), v3(-15.4, 7.9, -23.5), v3(-14.6, 7.1, -23.9)], 0.2, { wall: N, gap: 0.45, tint: [0.9, 0.9, 0.85] });
     // Overhead main crossing the hall on hangers.
@@ -814,16 +831,45 @@ export async function buildShell(kit, f, props, out) {
   /** Small working clutter, all below shin height and without colliders. */
   function dressing() {
     // Air hoses snake between the moulds.
+    const ferrule = coupling();
     for (const [pts, r, tint] of [
-      [[[2.2, 14.8], [0.6, 13.4], [1.6, 11.8], [-0.8, 10.4], [-2.6, 10.9]], 0.032, IRON], [[[6.2, 13.6], [7.4, 12.2], [6.9, 10.2], [8.4, 8.9]], 0.032, IRON],
+      [[[2.2, 14.8], [0.6, 13.4], [1.6, 11.8], [-0.8, 10.4], [-2.49, 10.77]], 0.032, IRON], [[[6.2, 13.6], [7.4, 12.2], [6.9, 10.2], [8.4, 8.9]], 0.032, IRON],
       [[[-8.6, 7.3], [-7.2, 6.6], [-7.8, 4.9], [-6.2, 3.6]], 0.026, RUST], [[[-17.4, 1.2], [-15.9, -0.6], [-17.6, -2.6], [-16.8, -4.4]], 0.03, SOOT],
       [[[17.6, 7], [18.9, 5.2], [17.7, 3.4]], 0.03, SOOT], [[[3, -8.4], [1.2, -9.4], [2.4, -11.4], [0.6, -12.6]], 0.03, SOOT],
     ]) {
-      const path = new THREE.CatmullRomCurve3(pts.map(([x, z]) => v3(x, r * 0.9, z))).getPoints(pts.length * 9);
-      kit.add('rubber', tube(path, r, 9), null, { tint, grime: 0, streak: 0 });
+      // The heavy outer jacket splays under its own weight and kinks on
+      // tight bends. Only the last handspan is held round by the fitting.
+      const path = new THREE.CatmullRomCurve3(pts.map(([x, z]) => v3(x, 0, z))).getPoints(pts.length * 9);
       const e = path[path.length - 1], d = v3().subVectors(e, path[path.length - 3]).normalize();
-      // Turned coupling: ferrule, hex grip and a rolled mouth.
-      kit.add('brass', lathe([[r, -0.03], [r * 1.3, -0.024], [r * 1.34, 0.02], [r * 1.12, 0.026], [r * 1.12, 0.034], [r * 1.5, 0.04], [r * 1.54, 0.048], [r * 1.54, 0.078], [r * 1.5, 0.086], [r * 1.14, 0.092], [r * 1.05, 0.14], [r * 1.16, 0.146], [r * 1.2, 0.154], [r * 1.14, 0.162], [r * 0.9, 0.162], [r * 0.8, 0.12], [0, 0.11]], 28), facing(e, d), { grime: 0 });
+      const cuff = e.clone().setY(1.55 * r), seg = 10, jacket = tube(path, r, seg);
+      const { position, normal, uv } = jacket.attributes;
+      for (let j = 0; j < position.count; j++) {
+        const cap = j >= path.length * (seg + 1);
+        const centre = cap ? path[j < path.length * (seg + 1) + seg + 2 ? 0 : path.length - 1] : path[Math.floor(j / (seg + 1))];
+        const round = 1 - THREE.MathUtils.smoothstep(centre.distanceTo(e), 0.09, 0.39);
+        const height = 0.64 + 0.91 * round, press = (1 - round) * (0.27 + 0.21 * noise3(centre.x * 3, 1, centre.z * 3));
+        const width = 1 + press * 0.61;
+        const y = Math.max(-0.007, height * r - position.getY(j) * (1 - press));
+        position.setXYZ(j, centre.x + (centre.x - position.getX(j)) * width, y, centre.z + (centre.z - position.getZ(j)) * width);
+        if (!cap) {
+          // The UV seam is under the hose. One winding is 20 cm in the material.
+          uv.setX(j, j % (seg + 1) / seg * 0.2);
+          const n = v3(-normal.getX(j) / width, -normal.getY(j) / (1 - press), -normal.getZ(j) / width).normalize();
+          normal.setXYZ(j, n.x, n.y, n.z);
+        }
+      }
+      kit.add('rubber', jacket, null, { tint, grime: 0, streak: 0 });
+      const scale = r / 0.032;
+      kit.add('brass', ferrule, facing(cuff, d, scale), {
+        grime: 0.34, wash(p, rgb) {
+          const t = ((p.x - cuff.x) * d.x + (p.z - cuff.z) * d.z) / scale;
+          const dirt = 0.18 + 0.43 * noise3(p.x * 52, p.y * 41, p.z * 57);
+          const dark = t < -0.027 || (t > -0.015 && t < 0.012) || (t > 0.049 && t < 0.066) || (t > 0.14 && t < 0.16);
+          rgb[0] *= dark ? dirt * 0.45 : 0.68 + dirt * 0.51;
+          rgb[1] *= dark ? dirt : 0.87;
+          rgb[2] *= dark ? dirt : 0.8;
+        },
+      });
     }
     // Chain heaps, tongs, buckets, planks and dropped bar stock.
     for (const [x, z] of [[-6.4, 13.6], [12.9, 13.4], [-12, -8.4], [4.2, -8.6], [-22.4, -3.6]]) for (let i = 0; i < 26; i++) {

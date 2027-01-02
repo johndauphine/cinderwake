@@ -84,7 +84,7 @@ function put(out, layer, n, x, y, ch, v) {
 
 /* Marks sheet: 4 x 4 cells. Letterforms are stroked on a small grid so they read as invented yard stamps. */
 /** Special surface treatments share the unused cell number of unmarked parts. */
-export const LOOK = { grainUp: -1, lens: -2, ember: -3, rope: -4, slide: -5, rail: -6, jib: -7, crown: -8, yarn: -9, sheave: -10 };
+export const LOOK = { grainUp: -1, lens: -2, ember: -3, rope: -4, slide: -5, rail: -6, jib: -7, crown: -8, yarn: -9, sheave: -10, pawl: -11, grind: -12, breech: -13 };
 export const MARK = { crest: 0, serialT: 1, chevron: 2, dial: 3, crestH: 4, serialH: 5, crestL: 6, serialL: 7, glyphs: 8, bar: 9, vent: 10, band: 11, flask: 12, seal: 13, tally: 14, note: 15 };
 
 function drawMarks(rng) {
@@ -209,7 +209,7 @@ const FRAG_HEAD = /* glsl */`
 precision highp sampler2DArray; precision highp sampler3D;
 varying vec4 vWpFx; varying vec4 vWpMark; varying vec3 vWpPos; varying vec3 vWpNrm; varying vec2 vWpUv;
 uniform sampler2DArray wpSheet; uniform sampler3D wpDensity;
-uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpTarnish, wpA, wpB, wpHeat, wpHue; uniform vec3 wpC; uniform float wpSoak, wpLock, wpRain, wpDrink, uFade;
+uniform vec3 wpMin, wpSize, wpInk; uniform vec4 wpBare, wpTarnish, wpA, wpB, wpHeat, wpHue; uniform vec3 wpC; uniform float wpSoak, wpLock, wpRain, wpDrink, wpCarbine, uFade;
 float wpAo = 1.0; vec3 wpGlow = vec3(0.0), wpBounce = vec3(0.0);
 
 /* Furnace range only: dull red, then #ff5a14, then #ffc36b. */
@@ -217,6 +217,14 @@ vec3 wpBlackBody(float t) {
   vec3 c = mix(vec3(0.42, 0.012, 0.0), vec3(1.0, 0.102, 0.007), smoothstep(0.08, 0.55, t));
   c = mix(c, vec3(1.0, 0.546, 0.147), smoothstep(0.5, 1.0, t));
   return c * t * t * (0.32 + 0.68 * t * t);
+}
+/* A drop from the sill leaves a widening stain at its source, a narrow
+   tail and a small rounded pool where surface tension stops it. */
+float wpOil(vec2 p, float start, float fall, float width, float bend) {
+  float t = clamp((0.096 - p.y) / fall, 0.0, 1.0);
+  vec2 q = vec2(p.x - start - bend * t * (1.42 - 0.42 * t), p.y - 0.096 + fall * t);
+  float r = width * (0.21 + 0.79 * (1.0 - t) * (1.0 - t) + 0.23 * smoothstep(0.8, 1.0, t));
+  return 1.0 - smoothstep(r * 0.28, r + 0.0003, length(q));
 }
 /* How far a point behind the surface slides per metre of depth, in the units of coordinate c. */
 vec2 wpTilt(vec2 c, vec3 N) {
@@ -292,6 +300,7 @@ const FRAG_BODY = /* glsl */`
   rough = mix(rough, 0.52, skin);
   rough = mix(rough, wpBare.a + (n3.r - 0.5) * 0.28, bare);
   /* Rust in the library also dulls the metal, so that is held back by the same amount as its colour. */
+  float polish = 0.0;
   float metal = mix(mix(metalnessFactor, 0.9 * wpB.z, wpHue.a * wpHue.a), wpB.z, bare) * (1.0 - primer) * (1.0 - 0.45 * skin);
 
 #ifdef WP_WOOD
@@ -323,7 +332,12 @@ const FRAG_BODY = /* glsl */`
     wood *= mix(1.0, 0.34, clamp(smoothstep(0.35, 1.0, scorch) * 0.6 + cav, 0.0, 1.0));
     col = mix(wood, wpBare.rgb * mix(1.1, 0.7, late), bare);
     col *= (1.0 + 0.24 * rub - 0.18 * endCut) * (1.0 - 0.44 * groove);
-    rough = 0.46 + 0.2 * late + 0.16 * pore - 0.1 * bare - 0.19 * rub + 0.28 * groove;
+    // Wax darkens walnut and stays on the raised lozenges where the hand
+    // buffs them. End grain and the valleys remain porous in the rain.
+    float land = (1.0 - groove) * (1.0 - pore) * (1.0 - endCut);
+    polish = land * max(rub, 0.92 * bare) * (0.76 + 0.24 * n2.g);
+    col *= mix(vec3(0.83,0.72,0.66), vec3(1.17,0.92,0.69), 1.0 - late);
+    rough = mix(0.57 + 0.23 * late + 0.19 * pore, 0.13 + 0.12 * late, polish);
     float hgt = -(late * 0.00004 + pore * 0.00006 + groove * 0.00052);
     vec3 p1 = dFdx(-vViewPosition), p2 = dFdy(-vViewPosition), r1 = cross(p2, normal), r2 = cross(normal, p1);
     float det = dot(p1, r1);
@@ -338,12 +352,16 @@ const FRAG_BODY = /* glsl */`
     // Each raised strand has fine fibres wound the other way. On the long
     // straight run, fake just the valleys between strands, with a softer pitch.
     float lay = vWpUv.y * 785.4 - vWpUv.x * 937.5;
-    float yarn = sin((vWpUv.x - vWpUv.y * 0.27) * 5730.0);
+    // The three round yarns have UVs in metres. Shade the pockets where
+    // they touch. Fade the individual fibres before they turn into stripes.
+    float warp = (vWpUv.x - vWpUv.y * 0.27) * 5882.35;
     float seen = 1.0 - smoothstep(0.9, 2.8, fwidth(lay));
-    float valley = strand ? 0.0 : (1.0 - smoothstep(-1.0, -0.16, sin(lay))) * seen;
-    twist = strand ? 0.0 : cos(lay) * seen * 0.68;
-    col = mix(vec3(0.235, 0.17, 0.105), vec3(0.45, 0.37, 0.25), n2.r) * (1.0 - 0.58 * valley + 0.085 * yarn * seen);
-    rough = 0.78; metal = 0.0; wpAo *= 1.0 - 0.31 * valley;
+    float fibre = sin(warp) * (1.0 - smoothstep(0.7, 2.9, fwidth(warp)));
+    float crown = strand ? cos(vWpUv.x * 588.235) : sin(lay);
+    float valley = (1.0 - smoothstep(-0.84, 0.76, crown)) * (strand ? 1.0 : seen);
+    twist = strand ? 0.17 * fibre : cos(lay) * seen * 0.45;
+    col = mix(vec3(0.16, 0.11, 0.067), vec3(0.52, 0.41, 0.26), n2.r) * (1.0 - 0.61 * valley + 0.16 * fibre);
+    rough = 0.53 + 0.19 * valley + 0.13 * n3.g; metal = 0.0; wpAo *= 1.0 - 0.36 * valley;
   }
   if (abs(vWpMark.z + 10.0) < 0.5) {
     // The sheave is burnished on the cheeks and black with grease along the bed.
@@ -361,6 +379,20 @@ const FRAG_BODY = /* glsl */`
   rough = mix(rough, 0.7, grime * 0.55);
   metal *= 1.0 - grime * 0.6;
 
+  // The hard leading seat is polished where it slides. The valleys of
+  // the disc springs carry black grease even on a clean weapon.
+  float seatPolish = 0.0;
+  if (wpCarbine > 0.5 && vWpPos.z < -0.134 && vWpPos.z > -0.314 && wpB.x < 0.5 && wpB.z > 0.5
+      && abs(vWpPos.y - 0.106) < 0.020) {
+    float radius = length(vWpPos.xy - vec2(0.0, 0.106));
+    float seat = 1.0 - smoothstep(0.00425, 0.005, abs(vWpPos.z + 0.1425));
+    float flank = smoothstep(0.010, 0.018, radius);
+    float grease = (1.0 - flank) * (0.45 + 0.38 * n1.r);
+    seatPolish = mix(0.15, 0.72, seat) * flank * (0.48 + 0.52 * n2.r);
+    col = mix(col * (1.0 - 0.68 * grease), vec3(0.57, 0.42, 0.24), seatPolish);
+    rough = mix(rough, 0.16 + 0.1 * n3.g, max(grease, seatPolish));
+    metal = mix(metal, 0.87, seatPolish);
+  }
   // A gloved thumb has swept an arc of paint off the selector quadrant.
   if (abs(vWpMark.z - 2.0) < 0.5) {
     vec2 p = vWpPos.zy - vec2(0.004, 0.083);
@@ -380,22 +412,69 @@ const FRAG_BODY = /* glsl */`
     vec2 q = vWpPos.zy;
     vec2 hub = q.x < 0.11 ? (q.y > 0.115 ? vec2(0.026, 0.144) : vec2(0.03, 0.076))
                            : vec2(0.184, q.y > 0.112 ? 0.134 : 0.092);
-    float ring = length(q - hub) + (ragged - 0.5) * 0.0026;
-    float wrench = (1.0 - smoothstep(0.00013, 0.00075, abs(ring - 0.0075))) * smoothstep(0.39, 0.54, n2.g);
-    float seat = 1.0 - smoothstep(0.0043, 0.0064, ring);
-    float streaks = texture(wpSheet, vec3((q.x - 0.15 * q.y) * 30.0, q.y * 3.0, 0.0)).g;
-    float stain = smoothstep(0.059, 0.106, q.y + 0.04 * (streaks - 0.5)) * (1.0 - smoothstep(0.095, 0.099, q.y));
-    stain *= 1.0 - smoothstep(0.029, 0.055, abs(q.x - 0.09) + (n1.r - 0.5) * 0.015);
-    col = mix(col, vec3(0.021, 0.018, 0.014), 0.72 * seat + 0.8 * stain);
-    col = mix(col, vec3(0.47, 0.41, 0.29), wrench * 0.9);
-    rough = mix(rough, 0.19, max(stain, wrench));
+    vec2 offset = q - hub;
+    bool forward = q.x > 0.11, top = q.y > 0.115;
+    vec2 side = forward ? (top ? vec2(0.39,0.92) : vec2(-0.69,-0.72))
+                        : (top ? vec2(-0.97,0.25) : vec2(-0.55,-0.83));
+    float ring = length(offset) + (ragged - 0.5) * 0.0028;
+    float reach = dot(offset, side) / max(0.0001, ring);
+    float scoring = smoothstep(forward ? 0.32 : -0.22, 0.95, reach + (n2.g - 0.5) * 2.4);
+    float wrench = scoring * (1.0 - smoothstep(0.00022, top ? 0.0016 : 0.00093, abs(ring - (top ? 0.0067 : 0.0056))));
+    float seat = 1.0 - smoothstep(0.0043, 0.0068, ring);
+    float oxide = smoothstep(0.3,0.62,ragged) * (1.0 - smoothstep(0.005, 0.011, length(offset * vec2(1.2,0.86))));
+    vec2 drain = q + vec2(n1.g - 0.5, n2.g - 0.5) * vec2(0.0027,0.00095);
+    float stain = wpOil(drain,0.049,0.027,0.0058,-0.0041) + wpOil(drain,0.054,0.012,0.0021,-0.0021)
+                + wpOil(drain,0.101,0.011,0.0032,0.0013) + wpOil(drain,0.129,0.023,0.0046,-0.0058);
+    float seep = (1.0 - smoothstep(0.033,0.054,abs(q.x - 0.09))) * smoothstep(0.087,0.098,q.y + 0.014 * (n1.r - 0.5));
+    stain = min(1.0, 0.74 * stain + 0.82 * seep) * (1.0 - smoothstep(0.096,0.098,q.y));
+    col = mix(col, vec3(0.145,0.061,0.022), oxide * (forward ? 0.74 : 0.43));
+    col = mix(col, vec3(0.017,0.018,0.014), 0.75 * seat + stain);
+    col = mix(col, vec3(0.46,0.41,0.29), wrench * 0.94);
+    rough = mix(rough, 0.16, max(stain, wrench));
     metal = mix(metal, 0.83, wrench);
     wpAo *= 1.0 - 0.5 * seat;
   }
 
   /* Worn parallel ways, a dark oil reservoir and light catching the turned edges. */
   bool slide = abs(vWpMark.z + 5.0) < 0.5;
-  float tool = 0.0;
+  bool pawl = abs(vWpMark.z + 11.0) < 0.5, knife = abs(vWpMark.z + 12.0) < 0.5;
+  float tool = 0.0, bright = 0.0, moving = 0.0;
+  if (knife) {
+    // A dark spine, fine diagonal grind and a freshly honed secondary edge.
+    float contact = smoothstep(0.02, 0.24, vWpFx.x), land = smoothstep(0.67, 0.86, vWpFx.x);
+    float cut = (vWpPos.z + abs(vWpPos.x) * 0.51) * 5210.0 + n1.g * 4.7 + n3.r * 2.5;
+    tool = sin(cut + n2.r) * (1.0 - smoothstep(0.8, 3.0, fwidth(cut)));
+    col = mix(vec3(0.047,0.058,0.067), vec3(0.32,0.37,0.43), contact);
+    col = mix(col, vec3(0.74,0.73,0.67), land) * (0.79 + 0.43 * n3.g + 0.091 * tool);
+    bright = 0.46 * contact + 0.54 * land;
+    rough = 0.42 - 0.28 * bright + 0.032 * tool;
+    metal = 0.94;
+  }
+  // The hydraulic splitter wears a matte patch behind its polished nose.
+  if (wpCarbine > 0.5 && vWpPos.z > 0.506 && vWpPos.y < 0.058 && abs(vWpPos.x) < 0.032) {
+    float contact = smoothstep(0.531, 0.542, vWpPos.z + 0.003 * (ragged - 0.5));
+    float taper = smoothstep(0.515, 0.534, vWpPos.z);
+    col = mix(col, mix(vec3(0.084,0.084,0.08), vec3(0.58,0.55,0.48), contact), taper);
+    rough = mix(rough, 0.56 - contact * 0.38 + 0.09 * n3.r, taper);
+    bright = 0.54 * contact * (0.42 + 0.58 * n2.r);
+  }
+  bool breech = abs(vWpMark.z + 13.0) < 0.5;
+  if (slide || pawl || breech) {
+    moving = smoothstep(0.002, 0.046, vWpMark.x);
+    bright = 0.36 + 0.64 * (1.0 - abs(vWpNrm.x));
+    if (breech) bright *= 0.18 + 0.48 * moving;
+  }
+  if (pawl) {
+    // The raised thumb pad has dark knurl lines running across its heel.
+    float heel = (1.0 - smoothstep(0.076, 0.082, vWpPos.z)) * smoothstep(0.169, 0.174, vWpPos.y);
+    float cut = (vWpPos.z - vWpPos.y * 0.24) * 1698.0;
+    tool = sin(cut) * (1.0 - smoothstep(0.94, 3.0, fwidth(cut))) * heel;
+    float rubbed = max(heel, bright);
+    col = mix(vec3(0.30,0.125,0.029), vec3(0.91,0.54,0.17), rubbed) * (0.64 + 0.7 * n2.r + tool * 0.29);
+    col *= 1.0 - 0.47 * smoothstep(0.18,0.58,tool);
+    rough = 0.43 - 0.24 * rubbed;
+    metal = 0.89;
+  }
   if (slide) {
     float across = vWpPos.y + vWpPos.x, z = vWpPos.z;
     float oil = texture(wpSheet, vec3(z * 2.2, across * 31.0, 0.0)).r;
@@ -406,7 +485,8 @@ const FRAG_BODY = /* glsl */`
     float mill = across * 6610.0;
     tool = sin(mill + 0.54 * n2.r) * (1.0 - smoothstep(0.85, 3.1, fwidth(mill)));
     col = mix(vec3(0.11, 0.13, 0.15), vec3(0.4, 0.46, 0.48), 0.32 + 0.62 * oil + 0.44 * wipe);
-    col *= 1.0 + 0.09 * tool;
+    col *= 1.0 + 0.17 * tool;
+    bright = max(bright, 0.86 * wipe) * (1.0 - bed);
     col = mix(col, vec3(0.052, 0.033, 0.019), bed * 0.94);
     rough = 0.32 - 0.1 * oil - 0.11 * wipe + tool * 0.045;
     metal = 0.93 - bed * 0.29;
@@ -457,7 +537,7 @@ const FRAG_BODY = /* glsl */`
   }
 
   /* Rain. Hard finishes hold a broken film and standing drops; timber and rope drink it and only darken. */
-  float drink = rope ? 1.0 : wpDrink;
+  float drink = rope ? 1.0 : wpDrink * (1.0 - polish);
   float upward = inverseTransformDirection(normal, viewMatrix).y;
   float reach = wpRain * smoothstep(-0.5, 0.45, upward) * (1.0 - 0.7 * occ);
   if (abs(vWpMark.z + 8.0) < 0.5) reach *= smoothstep(0.57, 0.578, vWpPos.z);
@@ -466,9 +546,24 @@ const FRAG_BODY = /* glsl */`
   float film = reach * smoothstep(0.3, 0.62, n1.r * 0.65 + n2.g * 0.35 + 0.16 * upward);
   col *= mix(1.0, 0.55, reach * drink);
   rough = mix(rough, 0.42, reach * drink * 0.8);
-  float steel = slide ? 1.0 : wpB.z * bare;
+  float steel = max(bright, wpB.z * bare);
   rough = mix(rough, min(rough, mix(0.44, 0.24, wpB.z)), film * 0.75 * (1.0 - drink));
   rough = mix(rough, min(rough, 0.19), steel);
+  // Fresh oil creeps along the grooves the carrier wipes into the enamel.
+  // Its exposed edges break into a thinner, less reflective film.
+  float oilFilm = 0.0;
+  if (wpCarbine > 0.5 && abs(vWpPos.x) > 0.026 && wpB.z > 0.5) {
+    vec2 p = vWpPos.zy;
+    float dist = abs(p.y - 0.151 + (n1.g - 0.5) * 0.005);
+    float slideway = (1.0 - smoothstep(0.056, 0.092, abs(p.x - 0.092)))
+                   * (1.0 - smoothstep(0.006, 0.026, dist));
+    float track = abs(p.y - 0.155 + 0.0008 * (n3.g - 0.5));
+    float scrape = (1.0 - smoothstep(0.00016, 0.0016, track)) * smoothstep(0.24, 0.55, n2.r);
+    oilFilm = slideway * smoothstep(0.18, 0.63, n1.g * 0.6 + n2.r * 0.4) * (1.0 - lettering);
+    rough = mix(rough, 0.155 + 0.12 * n3.r, oilFilm);
+    col = mix(col * (1.0 - 0.57 * oilFilm), vec3(0.42,0.4,0.34), scrape * slideway);
+    metal = mix(metal, 0.87, scrape * slideway);
+  }
   /* Gravity draws the film into narrow runs across the sides. */
   vec2 dripUv = vec2(vWpPos.z + vWpPos.x + n1.g * 0.002, vWpPos.y * 0.08);
   float run = smoothstep(0.6, 0.87, texture(wpSheet, vec3(dripUv * 5.5, 0.0)).g) * (1.0 - abs(upward)) * reach * (1.0 - drink);
@@ -498,6 +593,20 @@ const FRAG_BODY = /* glsl */`
   float fill = 0.55 + 0.45 * dot(wn, vec3(-0.78, -0.46, 0.42));
   wpBounce = col * (0.08 + 0.22 * fill) * (1.0 - 0.76 * metal)
     + vec3(0.62, 0.81, 1.0) * (0.004 + 0.018 * edge + 0.046 * rimLight) * (0.32 + fill) * (0.65 + 0.7 * metal);
+  // Narrow skylight in the turned planes. A moving facet crosses the
+  // reflected opening before the rest of the gun recoils.
+  vec3 reflected = inverseTransformDirection(reflect(-V, normal), viewMatrix);
+  float skylight = 1.0 - smoothstep(0.0, 0.23, abs(reflected.y + reflected.z * 0.19 - 0.21));
+  float highlight = (0.15 + 0.72 * skylight + 0.37 * rimLight) * bright;
+  wpBounce += (pawl ? vec3(0.81,0.52,0.23) : vec3(0.52,0.73,0.94)) * highlight * (0.83 + 0.17 * tool);
+  wpBounce += vec3(0.96, 0.72, 0.41) * seatPolish * (0.24 + 0.58 * skylight);
+  float wetSkin = max(oilFilm, max(film * 0.68, run)) * (1.0 - drink) * (1.0 - occ);
+  wpBounce += vec3(0.47,0.66,0.88) * wetSkin * (0.085 * rimLight + 0.16 * skylight * skylight);
+  // Tight reflections skim the chips in the enamel and the polished flats
+  // of the checkering. The untouched walnut stays dark between the teeth.
+  float lip = (0.16 * bare + edge * 0.30) * wpB.z * (1.0 - bright);
+  wpBounce += vec3(0.72,0.82,0.94) * lip * (0.86 * skylight + 0.39 * rimLight);
+  wpBounce += vec3(0.87,0.74,0.53) * polish * (0.02 + 0.14 * rimLight + 0.26 * skylight);
   float glint = 1.0 - smoothstep(0.08, 0.5, length(bead.xy - vec2(-0.25, 0.42)));
   wpBounce += vec3(0.73, 0.86, 1.0) * (bead.z * (0.26 * glint + 0.044 * max(-bead.y, 0.0)) + run * 0.018);
 
@@ -533,6 +642,10 @@ const FRAG_BODY = /* glsl */`
   t = clamp(t, 0.0, 1.3) * smoothstep(0.02, 0.2, core);
   t /= 1.0 + 0.36 * t * t;
   wpGlow = wpBlackBody(t) * wpHeat.z * (1.0 + 0.9 * heart + 0.7 * flare) * (0.45 + 0.6 * ndv) + vec3(1.0, 0.36, 0.07) * vWpFx.w;
+  if (slide || pawl || breech) {
+    // The cocking stroke uncovers the furnace-lit side of the cam.
+    wpGlow += vec3(1.0, 0.55, 0.19) * moving * bright * (0.45 + 1.13 * max(0.0, -vWpNrm.z)) * (breech ? 0.32 : 1.0);
+  }
   /* Light thrown by hot metal onto its neighbours. */
   float near = density.g, fire = wpHeat.x;
   if (abs(vWpMark.z + 6.0) < 0.5) {
@@ -543,6 +656,26 @@ const FRAG_BODY = /* glsl */`
     wpGlow *= 1.0 - tip * 0.57;
   }
   wpGlow += (col * 1.6 + 0.012) * vec3(1.0, 0.27, 0.05) * near * fire * fire * 2.4;
+  if (wpCarbine > 0.5 && vWpPos.z > 0.215 && vWpPos.z < 0.51 && vWpPos.y > 0.095) {
+    // Spring shutters mask the throat. The two recessed lips per shutter
+    // remain hot after release, while the slot nearest the breech fires first.
+    float z = vWpPos.z, y = vWpPos.y;
+    float bay = abs(z - (0.262 + 0.062 * clamp(floor((z - 0.231) / 0.062), 0.0, 3.0)));
+    float cut = min(abs(y - 0.121), abs(y - 0.1305));
+    float slot = length(vec2(max(0.0, bay - 0.0168), cut));
+    float light = smoothstep(0.12, 1.05, fire * 0.78 + wpSoak * 0.36 + (0.37 - z) * 0.96);
+    float backlit = (1.0 - smoothstep(0.0004, 0.0023, slot)) * smoothstep(0.0412, 0.0429, abs(vWpPos.x));
+    float spill = (1.0 - smoothstep(0.0006, 0.009, slot)) * smoothstep(0.037, 0.04, abs(vWpPos.x));
+    float hinge = (1.0 - smoothstep(0.001, 0.007, abs(y - 0.142)))
+                * smoothstep(0.034, 0.04, abs(vWpPos.x)) * (1.0 - smoothstep(0.015, 0.028, bay));
+    float hotEdge = abs(z - (0.253 + 0.038 * clamp(floor((z - 0.234) / 0.038), 0.0, 6.0)));
+    float crown = (1.0 - smoothstep(0.0065, 0.014, hotEdge)) * smoothstep(0.148, 0.158, y)
+                * (1.0 - smoothstep(0.012, 0.026, abs(vWpPos.x))) * (1.0 - smoothstep(0.487, 0.502, z));
+    float pulse = max(0.0, -wpHeat.w);
+    vec3 amber = vec3(1.0, 0.058 + 0.224 * light * light, 0.026);
+    wpGlow += amber * (light + pulse * 0.48) * (1.13 * backlit + 0.145 * spill + hinge * (0.09 + 0.29 * pulse)
+            + (0.41 + 0.54 * light) * crown) * (0.42 + 0.64 * n2.r + 0.57 * n1.g);
+  }
   /* The first pressure wave lights the hammer, rails and casing before the barrel heats up. */
   wpGlow += (col + 0.08 + edge * 0.22) * vec3(1.0, 0.33, 0.065) * max(0.0, -wpHeat.w)
     * smoothstep(0.0, 0.09, vWpPos.y) * (0.3 + 0.7 * max(0.0, vWpNrm.z)) * wpAo;
@@ -584,7 +717,7 @@ export function createFinisher(ctx) {
    * heat is the instance's shared uniform: x heat 0..1, y banked heat 0..1, z gain, w slag drift. heat.soak is a second one, the heat
    * still held by the thick parts, and heat.lock a third, 0..1 while the gun is overheated and will not fire. heat.fade thins the gun out below 1. paint is the CSS colour of painted parts.
    */
-  function material(name, density, heat, paint) {
+  function material(name, density, heat, paint, weapon) {
     const lib = ctx.systems.materials, f = FINISH[name];
     // The library's own wear is turned down because the edge tags here know exactly where the bevels are.
     const opts = { wear: 0.15, wetness: 0.4 };
@@ -598,7 +731,7 @@ export function createFinisher(ctx) {
       wpTarnish: { value: new THREE.Vector4(...(f.tarnish || [0, 0, 0, 0])) },
       wpA: { value: new THREE.Vector4(f.grain, f.brush, f.wear, name === 'rubber' ? 0.35 : 0.8) },
       wpB: { value: new THREE.Vector4(f.layers, f.stencil, name === 'rubber' || name === 'charredWood' ? 0 : 1, f.lift || 1) }, wpHeat: heat,
-      wpSoak: heat.soak, wpLock: heat.lock, uFade: heat.fade, wpRain: { value: 1 }, wpDrink: { value: name === 'charredWood' ? 1 : 0 },
+      wpCarbine: { value: weapon === 'tidebreaker' ? 1 : 0 }, wpSoak: heat.soak, wpLock: heat.lock, uFade: heat.fade, wpRain: { value: 1 }, wpDrink: { value: name === 'charredWood' ? 1 : 0 },
       wpHue: { value: new THREE.Vector4(...(f.hue || new THREE.Color(paint).toArray()), f.hold) }, wpC: { value: new THREE.Vector3(f.rough, f.mottle, f.flat) },
     };
     // The depth prepass looks here, to treat a gun that is thinning out as one with holes.
@@ -606,7 +739,10 @@ export function createFinisher(ctx) {
     m.onBeforeCompile = (shader, renderer) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${VERT_HEAD}`)
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`)
+        // Unstamped metal can carry its skinned travel in the unused atlas coordinate.
+        .replace('#include <skinning_vertex>', `#include <skinning_vertex>
+          if (aMark.z < 0.0) vWpMark.x = position.z - transformed.z;`);
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${name === 'charredWood' ? '#define WP_WOOD\n' : ''}${FRAG_HEAD}`)
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${FRAG_FADE}`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${FRAG_BODY}`)

@@ -6,7 +6,8 @@
  *   shell      close on a Potter's chest plate            damaged    all five with cracked and missing shells
  *   attack     &type=potter|shard|bellows|lantern|saint &act=... held at &phase
  *              acts: aim, fire (0..0.4 charge, then a shot), leap, slash, gout, slam, stamp, pour, lob, stagger, veil
- *   walk       &type=... &speed= metres per second, on the spot against the floor
+ *   walk       &type=... &speed= metres per second; Saint options &from=tread|stride
+ *   port       close on the Saint's exposed furnace with its front plate gone
  *   death      &type=... killed at the start; needs &with=physics
  *   horde      24 live enemies hunting a dummy target; window.__cw.bench.report gives timings
  * window.__cw.bench: look(name), pose(phase), view(name, overrides)
@@ -43,7 +44,14 @@ export async function lab(ctx, api) {
   /** Cameras relative to the figure's own front, scaled to its height. */
   function look(name = 'front', type = opt.type || 'potter', at = v(0, 0, 0)) {
     const h = HEIGHT[type], yaw = cast[0]?.yaw ?? SUNNY;
+    if (name === 'tread' && type === 'saint') {
+      const [x, z] = cast[0].spec.homes[0], c = Math.cos(yaw), s = Math.sin(yaw);
+      const leg = v(at.x + x * c + z * s, 0.68, at.z - x * s + z * c);
+      shoot(v(leg.x + 3.9 * s, 0.64, leg.z + 3.9 * c), leg, 33);
+      return;
+    }
     const [a, r, y, ty, fov] = {
+      stride: [0.36, 2.64, 0.46, 0.61, 35], tread: [0.4, 1.0, 0.1, 0.13, 25],
       front: [0.45, 2.1, 0.62, 0.5, 34], side: [1.5, 2.1, 0.55, 0.5, 34], back: [2.75, 2.1, 0.7, 0.5, 34],
       head: [0.4, 0.75, 0.92, 0.84, 30], low: [0.3, 1.5, 0.1, 0.55, 45], far: [0.4, 15, 1.2, 0.5, 24], close: [0.3, 0.55, 0.72, 0.68, 30],
     }[name];
@@ -86,6 +94,11 @@ export async function lab(ctx, api) {
       const row = [['shard', -5.2], ['potter', -3.3], ['bellows', -0.9], ['lantern', 1.5], ['saint', 5.2]], c = Math.cos(SUNNY), s = Math.sin(SUNNY);
       row.forEach(([t, x], i) => { const e = put(t, x * c, -x * s, yaw); if (name === 'damaged') hurt(e, i + 3); });
       shoot(v(Math.sin(SUNNY) * 17 + 0.3 * c, 2.6, Math.cos(SUNNY) * 17 - 0.3 * s), v(0.6 * c, 2.3, -0.6 * s), 42);
+    } else if (name === 'port') {
+      opt.type = 'saint';
+      const e = put(opt.type, 0, 0, yaw);
+      e.plate.coreF.state = 2;
+      shoot(v(Math.sin(yaw + 0.07) * 4.8, 2.25, Math.cos(yaw + 0.07) * 4.8), v(0, 3.06, 0), 32);
     } else if (name === 'horde') {
       const kinds = ['potter', 'shard', 'potter', 'shard', 'bellows', 'potter', 'lantern', 'shard'];
       for (let i = 0; i < 24; i++) { const a = (i / 24) * 6.28, r = 9 + (i % 3) * 3; api.spawn(kinds[i % 8], v(Math.sin(a) * r, 0, Math.cos(a) * r), {}); }
@@ -144,7 +157,7 @@ export async function lab(ctx, api) {
         }
       }
       if ((opt.view || '') === 'walk' || cast.some((e) => e.puppet && e.vel.lengthSq() > 0)) {
-        // Walks round a wide circle, so gait, turning and foot planting are all on show; the camera goes along.
+        // Track the moving figure so planted feet can be checked against a fixed floor.
         for (const e of cast) {
           if (e.dead) continue;
           const dt = ctx.time.dt, w = e.vel.length();

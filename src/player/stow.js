@@ -16,22 +16,39 @@ const mix = (a, b, t) => a + (b - a) * t;
  * own length and keeps the longest rail up over her knee. `out` is where a gun waits while the other is still in its place.
  */
 export const PLACE = {
-  L: { at: [0.239, 0.014, -0.267], lean: -0.016, back: -0.036, turn: Math.PI, roll: [0.028, -0.027, 0.008], balled: [0.025, 1.6, 0.025] },
-  R: { at: [-0.247, -0.012, -0.269], lean: 0.025, back: 0.012, turn: Math.PI, roll: [-0.014, 0.035, 0.001], balled: [0.02, 4.67, -0.025] },
-  drop: { tidebreaker: -0.1, hullgate: -0.09, deepline: 0.061 },
+  L: { at: [0.278, 0.017, -0.257], lean: -0.07, back: 0.02, turn: 2.97, roll: [-0.02, 0.078, 0.043], balled: [0.055, 1.51, 0.09] },
+  R: { at: [-0.276, -0.057, -0.26], lean: 0.045, back: 0.015, turn: 3.34, roll: [0.003, 0.137, 0.047], balled: [0.055, 4.77, -0.09] },
+  drop: { tidebreaker: -0.134, hullgate: -0.158, deepline: -0.118 },
   // How far each gives way to her right leg when she folds it under her, as a share of the whole distance.
   give: { tidebreaker: 0, hullgate: 0.9, deepline: 0.65 },
   out: [0.1, 0, -0.17],
   // While she aims they are drawn down, so that no stock stands between the lens and her shoulder.
-  aim: { L: [0.025, -0.18, 0], R: [0, -0.115, 0] },
+  aim: { L: [0.016, -0.073, 0], R: [0, -0.009, 0] },
   // Crouched or folded behind cover, her hips and pouches come out past the pack: the muzzles swing out and back.
   fold: [0.13, 0.06],
 };
 /** How a hung gun moves: its swing back and outward, and its slide along its own length, each as frequency, damping and limits. Inward it strikes the pack and bounces. */
-const SWING = { back: [2.7, 0.29, -0.03, 0.105], out: [2.4, 0.26, -0.022, 0.094], slide: [5.2, 0.29, -0.019, 0.024] };
+const SWING = { back: [3.2, 0.49, -0.024, 0.075], out: [3.4, 0.43, -0.015, 0.064], slide: [5.5, 0.36, -0.014, 0.019] };
 /** Boxes round the guns, butt to muzzle, as [low, high] corners. */
-const SIZE = { tidebreaker: [[-0.06, -0.09, -0.4], [0.1, 0.23, 0.7]], hullgate: [[-0.08, -0.09, -0.34], [0.09, 0.18, 0.58]], deepline: [[-0.1, -0.1, -0.41], [0.1, 0.25, 1.03]] };
+const SIZE = { tidebreaker: [[-0.06, -0.09, -0.4], [0.1, 0.23, 0.7]], hullgate: [[-0.08, -0.09, -0.34], [0.09, 0.18, 0.58]], deepline: [[-0.1, -0.1, -0.31], [0.1, 0.25, 0.705]] };
 const IDS = Object.keys(SIZE), USUAL = { deepline: 'L', hullgate: 'R' };
+
+// The back detail level is used exclusively while latched. Collapse the
+// lattice into the breech, slide the shaft back through the receiver and
+// close the butt. The full mesh, sockets and projectile keep their lengths.
+const latched = new WeakSet();
+function retractRail(mesh) {
+  if (!mesh || mesh.castShadow || latched.has(mesh.geometry)) return;
+  const g = mesh.geometry, p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const z = p.getZ(i);
+    const jib = Math.max(0, Math.min(1, (z - 0.465) / 0.37));
+    const butt = Math.max(0, Math.min(1, (-z - 0.215) / 0.165));
+    p.setZ(i, z - jib * 0.325 + butt * 0.102);
+  }
+  p.needsUpdate = true;
+  latched.add(g);
+}
 
 export function createStow(rig) {
   const bay = new THREE.Group(), nodes = Object.fromEntries(IDS.map((id) => [id, new THREE.Object3D()]));
@@ -115,7 +132,7 @@ export function createStow(rig) {
       rig.bones.chest.getWorldQuaternion(chestQ);
       // The stowed weapons pivot clear of the floor while the pack carries
       // her weight. The long rail needs room at both ends of the stroke.
-      const stop = floor + 0.058 * roll;
+      const stop = floor + 0.138 * roll;
       // Her elbow, drawn back, pushes the gun behind it out of its way.
       const elbow = Math.max(0, PLACE.R.at[2] + 0.2 - rig.bones.chest.worldToLocal(rig.bones.lowerArmR.getWorldPosition(a)).z);
       for (const id of IDS) {
@@ -154,6 +171,7 @@ export function createStow(rig) {
         }
         if (id === held) continue;
         const { object } = guns.get(id);
+        if (id === 'deepline' && object.parent === bay) retractRail(object.userData.mesh);
         object.position.copy(n.position); object.quaternion.copy(n.quaternion); object.updateMatrixWorld(true);
         object.userData.fade.value = fade;
       }

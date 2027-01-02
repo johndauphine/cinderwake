@@ -49,7 +49,7 @@ void main() {
   // of the entire leg. Keep the broad radius for distant masonry.
   float up = (mat3(cwInvView) * N).y;
   float floorWeight = smoothstep(0.76, 0.98, up) * (1.0 - smoothstep(4.8, 11.0, d));
-  float R = mix(1.9, 0.38, floorWeight);
+  float R = mix(1.9, 1.14, floorWeight);
   float rp = min(R * cwProj[1][1] * 0.5 * cwRes.y / d, 0.2 * cwRes.y);
   float vis = 0.0;
   float n1 = cwBlue(gl_FragCoord.xy, 0.0), n2 = cwBlue(gl_FragCoord.xy, 1.0);
@@ -78,7 +78,7 @@ void main() {
     vis += pl * 0.25 * ((cn + 2.0 * h0 * sn - cos(2.0 * h0 - n)) + (cn + 2.0 * h1 * sn - cos(2.0 * h1 - n)));
   }
   vis = clamp(vis / float(SLICES), 0.0, 1.0);
-  gl_FragColor = vec4(pow(vis, 1.7), d, 0.0, 1.0);
+  gl_FragColor = vec4(pow(vis, 1.7 + 0.18 * floorWeight), d, 0.0, 1.0);
 }`, { tDepth: null, tPre: null, uNF: new THREE.Vector2() }, { SLICES: slices, STEPS: steps });
 
 /** Full size: denoised AO, filtered sun shadow with contact shadows, and linear depth, in one texture. */
@@ -463,10 +463,11 @@ void main() {
   if (uHero.w > 0.5 && d < 12.0) {
     vec3 ray = (cwInvProj * vec4(c * 2.0, 1.0, 1.0)).xyz;
     vec3 h = (cwInvView * vec4(ray * (d / -ray.z), 1.0)).xyz - uHero.xyz;
-    v *= 1.0 - smoothstep(1.5, 1.1, length(h.xz)) * smoothstep(0.01, 0.06, h.y) * smoothstep(2.6, 2.2, h.y);
+    float torso = (1.0 - smoothstep(1.13, 1.53, length(h.xz))) * smoothstep(-0.01, 0.036, h.y);
+    v *= 1.0 - torso * (1.0 - smoothstep(2.2, 2.6, h.y));
   }
   v += c * dot(c, c) * uRadial;
-  float len = length(v * cwRes.xy), cap = cwRes.y * 0.028;
+  float len = length(v * cwRes.xy), cap = cwRes.y * mix(0.010, 0.023, smoothstep(3.5, 16.0, d));
   vec3 col = textureLod(tSrc, vUv, 0.0).rgb;
   if (len < 0.75) { gl_FragColor = vec4(col, 1.0); return; }
   // A pixel beside something nearer already holds a share of it. Averaging that away would leave a stair-stepped outline.
@@ -478,8 +479,9 @@ void main() {
   for (int i = 0; i < 9; i++) {
     vec2 uv = vUv + v * ((float(i) + j) / 8.0 - 0.5);
     float sd = textureLod(cwScreen, uv, 0.0).b;
-    // Skip samples from something nearer, so the player does not smear over a moving background.
-    float k = sd < d - 0.25 - d * 0.1 ? 0.0 : 1.0;
+    // A moving limb must not pull the sky forwards, nor leak into its surroundings.
+    float gate = 0.053 + 0.034 * d;
+    float k = 1.0 - smoothstep(gate, gate * 2.4, abs(sd - d));
     col += textureLod(tSrc, clamp(uv, vec2(0.001), vec2(0.999)), 0.0).rgb * k; w += k;
   }
   gl_FragColor = vec4(col / w, 1.0);

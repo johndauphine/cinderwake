@@ -8,7 +8,7 @@
  */
 import * as G from '../geo.js';
 import { LOOK, MARK } from '../finish.js';
-import { hawser, pendant } from '../tooling.js';
+import { hawser, pendant, iron } from '../tooling.js';
 
 const AXIS = 0.125;
 /** Centre of the reel, and the height the line runs at along the top. */
@@ -23,9 +23,14 @@ export function harpoonParts(add, at = [0, 0, 0], o = {}) {
   for (let i = 0; i < 4; i++) add(turn([[0.642 - i * 0.012, 0.0062], [0.644 - i * 0.012, 0.0078], [0.648 - i * 0.012, 0.0078], [0.65 - i * 0.012, 0.0062]], { segs: 14, round: 0.0006 }), 'brass', { at, ...o });
   // Cruciform head: four swept barbs, their edges ground bright.
   for (const r of [Math.PI / 4, -Math.PI / 4]) {
-    const head = plate([[0.708, -0.0072, 0.002], [0.736, -0.0135, 0.004], [0.716, -0.0305, 0.0012], [0.722, -0.0325, 0.0012], [0.79, -0.0105, 0.03], [HARPOON, 0, 0.0014],
+    const head = o.bone ? G.tooling(iron) : plate([[0.708, -0.0072, 0.002], [0.736, -0.0135, 0.004], [0.716, -0.0305, 0.0012], [0.722, -0.0325, 0.0012], [0.79, -0.0105, 0.03], [HARPOON, 0, 0.0014],
       [0.79, 0.0105, 0.03], [0.722, 0.0325, 0.0012], [0.716, 0.0305, 0.0012], [0.736, 0.0135, 0.004], [0.708, 0.0072, 0.002]], 0.0082, { bevel: 0.0034 });
-    add(head, 'blackIron', { at, rot: [0, 0, r], tone: 1, wear: 1.15, ...o });
+    if (o.bone) {
+      // Preserve distance along the grind across both orientations.
+      const { position, aFx } = head.attributes;
+      for (let j = 0; j < position.count; j++) aFx.setX(j, 1 - Math.abs(position.getX(j)) / 0.00425);
+    }
+    add(head, 'blackIron', { at, rot: [0, 0, r], tone: 1, wear: 1, look: o.bone ? LOOK.grind : 0, ...o });
   }
   for (let i = 0; i < 3; i++) add(plate([[0.004, 0.006, 0.001], [0.05, 0.006, 0.001], [0.03, 0.017, 0.003], [0.004, 0.017, 0.003]], 0.0022, { bevel: 0.0008 }), 'brass', { at, rot: [0, 0, (i * Math.PI * 2) / 3 + Math.PI / 2], ...o });
 }
@@ -178,8 +183,8 @@ export function deepline(kit) {
     K(turn([[-0.0145, 0], [-0.0145, 0.0085], [-0.012, 0.0085], [-0.004, 0.0055, 0.004], [0.004, 0.0055, 0.004], [0.012, 0.0085], [0.0145, 0.0085], [0.0145, 0]], { segs: 24 }), 'brass', { at: [0, LINE - 0.0085, -0.01], dir: [1, 0, 0] });
     kit.fasten(G.slotScrew(0.0042), 'brass', [[-0.017, 0.1688, 0.0085], [0.017, 0.1688, 0.0085], [-0.017, 0.1688, -0.03], [0.017, 0.1688, -0.03]], [0, 1, 0]);
     // Breech carriage with a curved pull handle.
-    K(turn([[0.05, 0.0], [0.05, 0.0165], [0.066, 0.0165], [0.069, 0.0135], [0.12, 0.0135], [0.123, 0.0165], [0.16, 0.0165], [0.165, 0.012], [0.172, 0.012]], { segs: 24 }), 'brass', { at: [0, AXIS, 0], bone: 'bolt' });
-    K(tube([[-0.012, 0.128, 0.1], [-0.036, 0.13, 0.1], [-0.05, 0.126, 0.096], [-0.057, 0.114, 0.09]], 0.0046, { segs: 10, rows: 12 }), 'blackIron', { bone: 'bolt' });
+    K(turn([[0.05, 0.0], [0.05, 0.0165], [0.066, 0.0165], [0.069, 0.0135], [0.12, 0.0135], [0.123, 0.0165], [0.16, 0.0165], [0.165, 0.012], [0.172, 0.012]], { segs: 24 }), 'brass', { at: [0, AXIS, 0], bone: 'bolt', look: LOOK.breech });
+    K(tube([[-0.012, 0.128, 0.1], [-0.036, 0.13, 0.1], [-0.05, 0.126, 0.096], [-0.057, 0.114, 0.09]], 0.0046, { segs: 10, rows: 12 }), 'blackIron', { bone: 'bolt', look: LOOK.breech });
     K(turn([[-0.011, 0], [-0.011, 0.005], [-0.006, 0.0098], [0.004, 0.0105], [0.01, 0.007], [0.012, 0]], { segs: 26, round: 0.004 }), 'rubber', { at: [-0.0605, 0.106, 0.0865], dir: [-0.35, -0.9, -0.3], bone: 'bolt' });
   }
 

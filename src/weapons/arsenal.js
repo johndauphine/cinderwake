@@ -42,7 +42,7 @@ export function createArsenal(ctx) {
     // A flask always holds live slag, so it is never quite dark.
     let heat = { value: new THREE.Vector4(name === 'flask' ? 0.5 : 0, 0, name === 'flask' ? 3 : 2.1, 0), soak: { value: 0 }, lock: { value: 0 }, fade: { value: 1 } }, mats;
     if (own || !b.shared) {
-      mats = b.mats.map((m) => finisher.material(m, b.density, heat, PAINT[name]));
+      mats = b.mats.map((m) => finisher.material(m, b.density, heat, PAINT[name], name));
       if (!own) b.shared = { mats, heat };
     } else ({ mats, heat } = b.shared);
 

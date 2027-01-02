@@ -64,6 +64,10 @@ def hammer_shoe():
     bpy.ops.object.modifier_apply(modifier=mill.name)
     bpy.data.objects.remove(tool, do_unlink=True)
     bevel(obj, 'Break pocket edges', 0.42, 2, 0.84)
+    return machine(obj)
+
+
+def machine(obj):
     wn = obj.modifiers.new('Machined flats', 'WEIGHTED_NORMAL')
     wn.keep_sharp = True
     wn.weight = 42
@@ -76,6 +80,56 @@ def hammer_shoe():
             x, y, z = mesh.vertices[mesh.loops[i].vertex_index].co * 0.001
             uv.data[i].uv = ((z, y), (z, x), (x, y))[axis]
     return obj
+
+
+def toggle():
+    """Pierced bronze pawl. Its heel rises clear of the sled, exposing the latch."""
+    obj = press('Tidebreaker rocking pawl', [
+        (63, 166), (80, 163.2), (119, 163.2), (130, 160), (138, 160),
+        (142, 164), (142, 170), (138, 174), (127, 174), (88, 179),
+        (81, 186), (65, 186), (60, 180), (60, 171)
+    ], -7.8, 7.8)
+    bevel(obj, 'Drop forged shoulder', 2.2, 3, 0.12)
+    tool = press('Slot mill', [
+        (85, 167), (118, 167), (120, 169), (117, 171),
+        (84, 175), (82, 173), (82, 170)
+    ], -12, 12)
+    mill = obj.modifiers.new('Weight relief', 'BOOLEAN')
+    mill.operation = 'DIFFERENCE'
+    mill.object = tool
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.modifier_apply(modifier=mill.name)
+    bpy.data.objects.remove(tool, do_unlink=True)
+    bevel(obj, 'Lip highlights', 0.52, 2, 0.89)
+    return machine(obj)
+
+
+def iron():
+    """Two swept barbs. The burnished secondary bevel meets a hollow grind."""
+    # Each row follows half a contour from heel to point. The stone sweeps
+    # obliquely across the barb, leaving a thinner land at the return.
+    rows = [
+        (.34, [(708, -6.8), (733, -11.6), (736, -13.8), (714, -33), (727, -31), (785, -11.2), (814, -4.45), (830, 0)]),
+        (.93, [(708, -6.65), (733, -11.15), (737.1, -13.9), (717, -31.65), (727, -30.2), (785, -10.45), (814, -3.8), (827.2, 0)]),
+        (3.5, [(708, -6.2), (734, -9.5), (741, -14), (723, -28), (729, -26.4), (785, -7.2), (809, -2.8), (819, 0)]),
+        (4.25, [(708, -5.8), (734, -9), (743, -14.2), (726, -26.5), (729, -25.4), (785, -6.25), (808, -2.3), (815, 0)])
+    ]
+    pts = []
+    for side in (-1, 1):
+        for thick, path in rows[::side]:
+            profile = path + [(z, -y) for z, y in reversed(path[:-1])]
+            pts.extend((side * thick, y, z) for z, y in profile)
+    n = 2 * len(path) - 1
+    faces = [(i, i + n, i - j + (j + 1) % n + n, i - j + (j + 1) % n)
+             for i in range(len(pts) - n) for j in [i % n]]
+    obj = part('Deepline ground iron', pts, [
+        tuple(range(n)), *faces, tuple(reversed(range(len(pts)-n, len(pts))))
+    ])
+    for edge in obj.data.edges:
+        a, b = edge.vertices
+        if a // n == b // n or a % n in (0, 2, 3, 7, 11, 12, 14):
+            edge.use_edge_sharp = True
+    return machine(obj)
 
 
 def strip(rows, n):
@@ -168,15 +222,17 @@ def cable(name, start, end, rows):
 if __name__ == '__main__':
     bpy.ops.wm.read_factory_settings(use_empty=True)
     parts = {
-        'shoe': hammer_shoe(), 'crown': crown(),
+        'shoe': hammer_shoe(), 'toggle': toggle(), 'iron': iron(), 'crown': crown(),
         'hawser': cable('Deepline fairlead', -70, 0, 32),
         'pendant': cable('Deepline fall', 0, 60, 29),
     }
     export('weapons/tooling.js', parts)
 
-    # In the working file keep the three fittings beside one another.
+    # Keep the fittings together in the working scene.
     # The export above has their original gun-space origins.
-    parts['shoe'].location = (-.09, -.152, -.12)
+    for key in ('shoe', 'toggle'):
+        parts[key].location = (-.09, -.152, -.12)
+    parts['iron'].location = (.09, -.051, -.79)
     parts['crown'].location = (0, 0, -.50)
     for key in ('hawser', 'pendant'):
         parts[key].location = (.09, -.16, -.84)

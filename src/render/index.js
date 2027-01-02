@@ -249,9 +249,14 @@ export async function create(ctx) {
     }
   }
 
+  // The prepass measures travel between draws, which can span several simulation ticks.
+  let lastDraw = -1, lastTime = 0;
   function render(dt = 0) {
     if (!width) setSize(innerWidth, innerHeight);
     const raw = ctx.time.raw || dt;
+    const elapsed = ctx.time.frame - lastDraw > 1 ? Math.max(raw, ctx.time.t - lastTime) : raw;
+    lastDraw = ctx.time.frame;
+    lastTime = ctx.time.t;
     clock += raw; frame++;
     // Reflections read last frame's half-size picture, which a resize has just thrown away.
     U.cwSsr.value = reset || resized ? 0 : ssr;
@@ -441,9 +446,10 @@ export async function create(ctx) {
       motion.uniforms.tSrc.value = image; motion.uniforms.tPre.value = T.pre.texture;
       motion.uniforms.uInvVP.value.copy(invViewProj);
       // The shutter is a share of a 60 Hz frame, so blur length does not depend on the frame rate.
-      motion.uniforms.uShutter.value = grade.shutter * THREE.MathUtils.clamp(1 / 60 / Math.max(raw, 1e-3), 0.25, 2);
+      motion.uniforms.uShutter.value = grade.shutter * THREE.MathUtils.clamp(1 / 60 / Math.max(elapsed, 1e-3), 0.06, 2);
       const hero = ctx.systems.player?.pos;
       if (hero) motion.uniforms.uHero.value.set(hero.x, hero.y, hero.z, 1);
+      else motion.uniforms.uHero.value.w = 0;
       motion.uniforms.uRadial.value = pulses.explosion.v * 0.10 + pulses.damage.v * 0.02;
       blit(motion, T.post[next]);
       image = T.post[next].texture;
@@ -492,7 +498,15 @@ export async function create(ctx) {
   }
 
   /** Two frames: the second has a history, which brings in the motion blur. */
-  function everyPass() { blit(copy, T.tiny); render(1 / 60); render(1 / 60); unseen(); }
+  function everyPass() {
+    blit(copy, T.tiny);
+    const draw = () => render(1 / 60);
+    draw();
+    const weapons = ctx.systems.weapons;
+    if (weapons?.drawAlternates && !weapons.stub) weapons.drawAlternates(draw);
+    else draw();
+    unseen();
+  }
 
   let extra = null;
   /** Shows everything there is, and one object of each kind. Returns what puts it back. */
@@ -542,6 +556,9 @@ export async function create(ctx) {
     const cover = uncover();
     try {
       await ctx.systems.materials.baked;
+      const skins = new Set();
+      scene.traverse((o) => { if (o.isSkinnedMesh && o.parent !== extra) skins.add(o.skeleton); });
+      for (const skeleton of skins) pre.prepareSkin(skeleton);
       await shaders.caughtUp();
       shaders.rehearse(everyPass);
       await shaders.ready(undefined, (done, of) => step?.(0.7 * done / of));

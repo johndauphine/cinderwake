@@ -71,8 +71,9 @@ function headland(rng, { w, h, d, cols, layers, notch, slabs = 1 }) {
   const top = rows[rows.length - 1];
   const crest = top.map(([x, y, z], i) => {
     const at = (j) => top[Math.max(0, Math.min(top.length - 1, j))][1];
-    const rounded = (at(i - 2) + 2 * at(i - 1) + 3 * y + 2 * at(i + 1) + at(i + 2)) / 9;
-    return [x, rounded + 1.3 * (noise3(x * 0.76, seed, 9) - 0.5), z];
+    const rounded = (at(i - 2) + 2 * at(i - 1) + 6 * y + 2 * at(i + 1) + at(i + 2)) / 12;
+    const slice = 2.7 * (noise3(x * 0.76, seed, 9) - 0.5);
+    return [x + 0.36 * slice, rounded + slice, z + slice];
   });
   rows[rows.length - 1] = crest;
   rows.push(crest.map(([x, y, z]) => [x + dip * 7, y - 0.3 - 0.9 * noise3(x * 0.2, seed, 9), z + d * 0.16]), crest.map(([x, y, z]) => [x, y * 0.55, z + d * 0.7]));
@@ -196,7 +197,12 @@ export function createCliffs(ctx, group, { uniforms, haze, seaY, scan }) {
       rock *= (0.5 + 0.5 * min(lum, 1.7)) * (0.55 + 0.9 * broad) * (0.35 + 0.65 * open);
       // Strata run on across every face: each bed has its tone, and the seam under it opens and closes.
       float q = side.y * 0.42 + 2.2 * wf(vec2(along * 0.045, side.y * 0.06)), part = fract(q), tone = mix(wh(vec2(floor(q), 3.0)), wh(vec2(floor(q) + 1.0, 3.0)), smoothstep(0.86, 1.0, part));
-      rock *= 0.68 + 0.64 * tone;
+      // Tectonic joints run across the beds, splintering the exposed cap.
+      float shear = wn(vec2(along * 0.26 + side.y * 0.085, side.y * 0.069)) + (mid.z - 0.7) * 0.13;
+      float split = 1.0 - smoothstep(0.008, 0.057, abs(shear - 0.51));
+      float shard = smoothstep(0.5, 0.73, shear) * (1.0 - ledge);
+      rock *= (0.61 + 0.73 * tone) * (1.0 - split * 0.58 + shard * 0.33);
+      N = normalize(N + T * (shard * 0.23 - split * 0.38));
       rock *= 1.0 - 0.6 * smoothstep(0.16, 0.02, abs(part - 0.93)) * smoothstep(0.38, 0.6, wf(vec2(along * 0.16, floor(q) * 3.7))) * (1.0 - ledge);
       rock *= mix(vec3(1.0), vec3(1.3, 1.24, 0.95), ledge * smoothstep(0.4, 0.7, wf(vP.xz * 0.5)));
       // Water runs down from the ledges: darker, and it catches the sky.

@@ -50,7 +50,12 @@ function whisker(rng, [x, y, z], dir, len) {
 /** A tall frame that has gone over to one side. Its upper floors broke loose and hang from the sound corner. */
 function leaningFrame(rng) {
   const body = soup(), steel = soup(), BX = 5.2, BZ = 6, NX = 5, NZ = 2, F = 11, H = 4.1, seed = rng() * 90;
-  const at = (x, y, z) => [x + 0.11 * y + 0.0016 * y * y, y * (1 - 0.0012 * y) - 0.035 * Math.max(0, x) * (y / 40), z + 0.02 * y];
+  // The eastern bays dropped as the corner pier failed. Carry the same
+  // shear through slabs, surviving columns and the front spandrels.
+  const at = (x, y, z) => {
+    const slip = ease((x + 7) / 14) * ease((y - 4) / 19) * (0.82 + 0.03 * z);
+    return [x + 0.11 * y + 0.0016 * y * y + 1.3 * slip, y * (1 - 0.0012 * y) - 4.8 * slip, z + 0.02 * y + slip];
+  };
   /** Storeys still standing on a column line: the seaward corner is gone. */
   const stands = (i, j) => Math.max(2, Math.round(F * (1.02 - 0.15 * i + 0.1 * j) - 3.4 * noise3(i * 0.9 + seed, j, 2)));
   const X = (i) => (i - NX / 2) * BX, Z = (j) => (j - NZ / 2) * BZ;
@@ -81,6 +86,14 @@ function leaningFrame(rng) {
         body.quad(p(x0, 0, Z(NZ)), p(x1, 0, Z(NZ)), p(x1, tops[k + 1], Z(NZ)), p(x0, tops[k], Z(NZ)), BX / 4, H);
       }
     }
+  }
+  // Fragments of the front spandrels hang by the reinforcement.
+  const front = (i, floor) => at(X(i), H * floor - 0.35, Z(NZ) + 0.31);
+  for (const [i, level, drop] of [[0, 5, 0.68], [1, 4, 1.16], [2, 3, 0.85]]) {
+    const a = front(i, level + 1), b = front(i + 0.58, level + 1 - 0.29 * drop), c = front(i + 0.87, level + 1 - drop);
+    body.bar([a, b, c], 1.4, 0.66);
+    steel.bar([front(i + 1, level), b, front(i + 0.81, level + 0.31)], 0.21);
+    steel.bar([c, [c[0] + 0.6, c[1] - 1.9, c[2] + 1.2], [c[0] + 1.9, c[1] - 2.3, c[2] + 1]], 0.14);
   }
   // Floors that came down whole lie against the foot.
   for (let k = 0; k < 4; k++) body.bar([[X(NX) - 2 + k * 3.2, 7 - k * 1.8, -3 + k], [X(NX) + 7 + k * 3, -5, 1 + k * 1.5]], rng.range(7, 10), 0.6);

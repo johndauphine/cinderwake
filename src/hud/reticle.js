@@ -33,7 +33,7 @@ function stroke(parent, d) {
   parent.append(g);
   return g;
 }
-function dot(parent, r = 1.7) {
+function dot(parent, r = 3.1) {
   const p = document.createElementNS(NS, 'path');
   p.setAttribute('class', 'd');
   p.setAttribute('d', `M0 ${-r}L${r} 0L0 ${r}L${-r} 0z`);
@@ -51,14 +51,14 @@ const FIGURES = {
     });
   },
   hullgate(s) {
-    dot(s, 1.4);
+    dot(s, 2.9);
     return [-1, 1].map((d) => {
       const g = stroke(s, `${arcPath(d < 0 ? 215 : 35, d < 0 ? 325 : 145, 20)}M${d * 20} 0L${d * 26} 0`);
       return { g, set: (k) => `scale(${(Math.max(16, k) / 20).toFixed(3)})` };
     });
   },
   deepline(s) {
-    dot(s, 1.4);
+    dot(s, 2.8);
     const drop = stroke(s, 'M0 7L0 46M-5 16L5 16M-3.500 27L3.500 27M-2.500 37L2.500 37');
     return [{ g: drop, set: () => 'none' }, ...[-1, 1].map((d) => {
       const g = stroke(s, `M0 0L${d * 15} 0M${d * 15} -4L${d * 15} 4`);

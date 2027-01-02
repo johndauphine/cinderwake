@@ -274,5 +274,7 @@ export async function create(ctx) {
   ]);
 
   reset();
+  // Include the hand and belt flasks in the first draw, including the hidden throwing pose.
+  carry();
   return api;
 }

@@ -183,6 +183,10 @@ export async function create(ctx) {
     // Weathered paint: callers name the hue, sun and salt have taken a quarter of its strength.
     if (name === 'paintedSteel') { const l = tint.r * 0.2126 + tint.g * 0.7152 + tint.b * 0.0722; tint.lerp(col(0).setRGB(l * 0.92, l, l * 1.12), oxide ? 0.04 : 0.2).multiplyScalar(1 / (1 + l * 2.2)); }
     const flags = { MT_MAP: MODE[spec.map] ?? 1, ...spec.flags };
+    // Wrapped rubber takes its ribbing along a measured tube, sharing
+    // the UV shader with rope. Suit rubber keeps its rest-space mapping.
+    const hose = name === 'rubber' && spec.map === 'uv';
+    if (hose) delete flags.MT_STOCH;
     if (spec.wetness > 0) flags.MT_WET = 1;
     if (spec.map === 'board') flags.MT_ALONG = 1;
     if (spec.patina && !flags.MT_CHIP) flags.MT_PATINA = 1;
@@ -199,6 +203,7 @@ export async function create(ctx) {
       mtMisc: { value: new THREE.Vector4(spec.normal, spec.heat, spec.porous, spec.wetness) },
       mtFlow: { value: new THREE.Vector4(...spec.flow, spec.opacity) },
     };
+    if (flags.MT_MAP === 2) u.mtHose = { value: Number(hose) };
     if (flags.MT_SEAMS) u.mtFractureOffset = { value: new THREE.Vector3(...(spec.fractureOffset || [0, 0, 0])) };
     if (spec.patina) {
       const [c, amount, streak, soft, rough, stain, lift = 0.0004, broad = 1, rub = 0, weather = 0] = spec.patina;

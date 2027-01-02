@@ -503,6 +503,26 @@ export function createBrain(ctx, api, slag, ground) {
   // ---- Lantern -----------------------------------------------------------------------------------------------------
 
   const worth = { bellows: 5, potter: 3, shard: 1, saint: 7, lantern: -1 };
+  // Pick a clear shoulder at ward selection. Prefer short paths that do not
+  // cross behind the ward as seen by the player. Keep the chosen side
+  // between scans so a small orbit change cannot make it reverse course.
+  function shoulderCost(e, f, bx, bz, side) {
+    const w = (f.radius + 2.2) * side, n = nav();
+    const x = f.pos.x + bx * 1.4 - bz * w, z = f.pos.z + bz * 1.4 + bx * w;
+    const gap = (e.pos.z - f.pos.z) * bx - (e.pos.x - f.pos.x) * bz;
+    let cost = Math.hypot(e.pos.x - x, e.pos.z - z);
+    if (side * gap < -0.3) cost += 2.4;
+    if (n?.clearance && n.clearance(x, z) < e.radius) cost += 9;
+    if (n?.clearLine && !n.clearLine(e.pos.x, e.pos.z, x, z, e.radius)) cost += 2;
+    // A high barrier can hide the entire route even when both endpoints
+    // are open for movement. Check at flight height, above normal cover.
+    if (live(S.physics) && S.physics.visible) {
+      const y = f.pos.y + Math.max(2.5, f.height + 0.62);
+      if (!S.physics.visible(_a.set(target.x, chestY(), target.z), x, y, z)) cost += 4;
+    }
+    return cost;
+  }
+
   function thinkLantern(e, dt) {
     const s = e.spec, d = flat(e.pos, target);
     e.cool -= dt;
@@ -513,14 +533,35 @@ export function createBrain(ctx, api, slag, ground) {
         .sort((x, y) => worth[y.type] - worth[x.type] || flat(x.pos, e.pos) - flat(y.pos, e.pos)).slice(0, 2);
       if (e.staggered) e.wards.length = 0;
       for (const w of e.wards) if (w.guard !== e) { w.guard = e; S.audio.play?.('lantern_veil', { pos: w.pos }); }
+      const prev = e.friend;
       e.friend = e.wards[0] || list.find((o) => !o.dead && worth[o.type] > 1) || null;
+      if (e.friend) {
+        const f = e.friend, l = flat(f.pos, target) || 1, bx = (f.pos.x - target.x) / l, bz = (f.pos.z - target.z) / l;
+        const bias = f === prev ? e.orbit * 2 : e.seed - 0.5;
+        e.orbit = shoulderCost(e, f, bx, bz, 1) < shoulderCost(e, f, bx, bz, -1) + bias ? 1 : -1;
+      }
     }
     e.veil = e.wards.length ? 1 : 0;
     if (e.friend && !e.friend.dead) {
       // Behind its friend's shoulder and above it, so the two outlines stay apart from the player's side.
-      const f = e.friend, l = flat(f.pos, target) || 1, bx = (f.pos.x - target.x) / l, bz = (f.pos.z - target.z) / l, w = (e.seed < 0.5 ? -1 : 1) * (f.radius + 2.2);
-      e.perch = Math.max(0, f.height - 1.9) * 0.9 + 0.2;
+      const f = e.friend, l = flat(f.pos, target) || 1, bx = (f.pos.x - target.x) / l, bz = (f.pos.z - target.z) / l;
+      const gap = (e.pos.z - f.pos.z) * bx - (e.pos.x - f.pos.x) * bz;
+      const overlap = clamp(1 - Math.abs(gap) / (f.radius + 1.1));
+      const behind = (e.pos.x - f.pos.x) * bx + (e.pos.z - f.pos.z) * bz;
+      const w = e.orbit * (f.radius + 2.2 + 0.7 * overlap);
+      // A blocked route can still take it across the silhouette. Rise above
+      // the shoulder during the crossing, then sink back into shielding range.
+      e.perch = Math.max(0, f.height - 1.9) * 0.9 + 0.2 + (0.72 + 0.55 * clamp(behind / 5)) * overlap;
       go(e, _c.set(f.pos.x + bx * 1.4 - bz * w, f.pos.y, f.pos.z + bz * 1.4 + bx * w), s.speed);
+      // Round an obstructed corner wider, instead of hugging the shoulder
+      // line while waiting for the path to turn. Retain normal flight speed.
+      if (behind > 2 && Math.abs(gap) < f.radius + 2.2 && e.want.lengthSq() > 0.1) {
+        const dir = e.orbit, n = nav(), x = e.pos.x - bz * 1.35 * dir, z = e.pos.z + bx * 1.35 * dir;
+        if (!n?.clearLine || n.clearLine(e.pos.x, e.pos.z, x, z, e.radius)) {
+          const v = e.want.length(), k = v * (0.54 + 0.43 * overlap) * dir;
+          e.want.x -= bz * k; e.want.z += bx * k; e.want.setLength(v);
+        }
+      }
     } else { e.perch = 0; strafe(e, d, dt, 1.3); }
     faceTarget(e, dt);
     // Alone, it spits a slow ember: easy to dodge, enough to stop it being ignored.

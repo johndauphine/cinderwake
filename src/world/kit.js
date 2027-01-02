@@ -34,6 +34,7 @@ const SECTOR = 34, GREY = '#6c7472';
 export const PAINT = new Map();
 /** Library options for this scale of building: broad patina on pipes, large slow plates on the slag. */
 const TUNE = {
+  rubber: { map: 'uv', wear: 0.21, wetness: 0.27 },
   verdigrisCopper: { scale: 1.8, wear: 0.22 }, roofSheet: { map: 'uv' }, moltenSlag: { scale: 2.2, heat: 0.8 }, blackIron: { wear: 0.4 },
   moltenCore: { of: 'moltenSlag', scale: 3, heat: 0.95, glow: 0.014, flow: [0.05, -0.2, 0.025] }, slagCrust: { of: 'moltenSlag', scale: 0.8, heat: 0.45 },
   slagHeart: { of: 'moltenSlag', scale: 1.5, heat: 1, glow: 0.05, flow: [0.05, -0.2, 0.025] },

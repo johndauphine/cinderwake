@@ -1,5 +1,6 @@
 /** Everything in the arena that moves: falling and pooled water, steam, kiln fire, hanging loads and local lights. */
 import * as THREE from 'three';
+import { sluiceSheet, splashFan } from './sluice.js';
 import { drum, merge, noise3 } from './geo.js';
 import { M } from './kit.js';
 import { OCHRE, v3 } from './fittings.js';
@@ -31,16 +32,38 @@ export function createFx(ctx, group, kit, f, props, out) {
   // West gate. A parcel accelerates from the lip, frays into strands and
   // falls through the spray. Its wake feeds the same drain as its neighbours.
   const w = out.falls.find((s) => s.pos.y === 0), wash = new THREE.BufferGeometry();
-  const jets = [[-1.48, 0.79, 0.11], [-1.18, 1.05, 0.28], [-0.84, 0.9, 0.075], [-0.36, 0.76, 0.16],
-    [0.47, 0.86, 0.11], [0.91, 1.21, 0.38], [1.41, 0.81, 0.19]].map((p) => v3(...p));
+  const jets = [[-1.44, 0.79, 0.11], [-1.13, 1.05, 0.3], [-0.79, 0.9, 0.11], [-0.37, 0.76, 0.19],
+    [0.06, 1.14, 0.14], [0.46, 0.86, 0.16], [0.92, 1.21, 0.33], [1.37, 0.81, 0.18]].map((p) => v3(...p));
+  // Time at the lip is conserved along each trajectory. A surge first
+  // fills a gap, then travels down the sheet and drives a new splash.
+  const flight = Math.sqrt(2 * (w.h - 0.6) / 9.81);
+  const surge = /* glsl */`
+    vec3 atLip(vec3 jet, float born) {
+      float phase = born * 5.17 + jet.x * 8.2;
+      float head = 0.56 + 0.28 * sin(phase) + 0.21 * cos(4.15 * jet.x - 6.8 * born) + 0.11 * sin(phase * 2.8);
+      float drift = 0.125 * sin(3.2 * born - 5.41 * jet.x) + 0.041 * cos(phase * 1.91);
+      float mass = smoothstep(0.04, 0.98, head + jet.z * 0.57 - 0.1);
+      return vec3(jet.x + drift * (1.0 - 0.35 * abs(jet.x)), jet.y * (0.78 + mass * 0.34), jet.z * (0.22 + 1.14 * mass));
+    }
+    const float flight = ${flight};
+  `;
   const pos = [], uv = [], flow = [], idx = [];
+  // Draw from the rear of the fall forwards. The rear sheet has flow.x
+  // set to -1. Raised fans have flow.x = -2 and carry their jet index in flow.y.
+  function surface(mesh, kind, origin = 0) {
+    const base = pos.length / 3;
+    pos.push(...mesh.attributes.position.array);
+    uv.push(...mesh.attributes.uv.array);
+    for (let i = 0; i < mesh.attributes.position.count; i++) flow.push(kind, origin);
+    for (const i of mesh.index.array) idx.push(base + i);
+  }
   const strip = (jet, seed, rows, cols = 1) => {
     const start = pos.length / 3;
     for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
       const u = j / rows, side = i * 2 / cols - 1;
-      if (!jet) pos.push(side * 3.3, 0.025, u * 4.6 - 0.4);
+      if (!jet) pos.push(side * 3.3, 0.019, u * 6.2 - 0.4);
       else if (seed) pos.push(jet.x, 0.047, jet.y);
-      else pos.push(jet.x, (w.h - 0.6) * (1 - u * u) + 0.035, 0.015 + (jet.y - 0.015) * u);
+      else pos.push(jet.x, (w.h - 0.6) * (1 - u * u) + 0.035, jet.y);
       uv.push(side, u); flow.push(jet?.z ?? 0, seed);
       if (j && i) {
         const a = start + (j - 1) * (cols + 1) + i - 1, b = a + cols + 1;
@@ -48,12 +71,16 @@ export function createFx(ctx, group, kit, f, props, out) {
       }
     }
   };
+  const fan = splashFan();
+  surface(sluiceSheet(), -1);
   strip(null, 0, 18, 29);
   jets.forEach((jet, i) => {
-    strip(jet, 0, 14, 4);
-    for (let k = 0; k < 18 + jet.z * 82; k++) {
-      const seed = 1 + k + 53 * i;
+    strip(jet, 0, 18, 4);
+    surface(fan, -2, i);
+    for (let k = 0; k < 34 + jet.z * 82; k++) {
+      const seed = 1 + k + 67 * i;
       strip(jet, seed, 1); strip(jet, -seed, 1);
+      if (k < 12) strip(jet, 600 + seed, 1);
     }
   });
   wash.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -61,41 +88,76 @@ export function createFx(ctx, group, kit, f, props, out) {
   wash.setAttribute('flow', new THREE.Float32BufferAttribute(flow, 2));
   wash.setIndex(idx);
   const washMesh = new THREE.Mesh(wash, shader(/* glsl */`
-    uniform float t; attribute vec2 flow; varying vec2 vUv, vQ, vFlow; varying vec3 vP;
-    ${NOISE}
+    uniform float t; uniform vec3 jets[${jets.length}]; attribute vec2 flow; varying vec2 vUv, vQ, vFlow; varying vec3 vP;
+    ${NOISE} ${surge}
     void main() {
       vec3 p = position;
       vFlow = flow; vUv = uv; vQ = p.xz;
       vec2 stretch = vec2(0.0);
-      if (flow.y != 0.0) {
+      if (flow.x < -1.5) {
+        vec3 source = jets[int(flow.y)];
+        vec3 hit = atLip(source, t - flight - uv.y * 0.19);
+        float surge = hit.z / source.z;
+        float burst = 0.6 + 0.31 * sin(21.5 * t - 5.1 * source.x - uv.y * 4.0 + uv.x);
+        float reach = 0.29 + surge * (0.25 + 0.44 * burst);
+        p.xz = hit.xy + p.xz * reach;
+        p.y = 0.016 + p.y * surge * (0.31 + 0.42 * burst);
+        vQ = vec2(surge, burst);
+      } else if (flow.x < 0.0) {
+        float u = uv.y, born = t - u * flight;
+        float crest = sin(born * 6.2 - 4.7 * p.x) + 0.46 * cos(born * 11.2 + 9.3 * p.x);
+        float fold = sin(15.3 * born + 19.5 * p.x + 1.6 * crest);
+        p.z += u * (0.17 * crest + 0.051 * fold);
+        p.x += u * (0.09 * sin(born * 6.2 + p.x * 3.4) + 0.027 * fold);
+        vQ = vec2(crest, fold);
+      } else if (flow.y != 0.0) {
         float seed = abs(flow.y), speed = 1.45 + fract(seed * 0.754) * 2.6;
         float age = fract(t * speed + seed * 0.419);
         vec2 spread = vec2(sin(seed * 7.3), cos(seed * 8.1));
-        float size = 0.005 + 0.016 * pow(fract(seed * 0.377), 2.0);
-        if (flow.y < 0.0) {
+        float size = 0.004 + 0.017 * pow(fract(seed * 0.377), 2.0);
+        if (flow.y > 600.0) {
+          // A diffuse packet of spray leaves the crown and fans out.
+          // Its birth time and strength come from the impacting parcel.
+          vec3 hit = atLip(vec3(p.xz, flow.x), t - flight - age / speed);
+          float radius = 0.081 + 0.16 * age;
+          p.xz = hit.xy + vec2(0.0, 0.17) + (age + 0.15) * vec2(0.56, 0.46) * spread;
+          p.y += (0.74 + 1.14 * hit.z) * age * (1.0 - age);
+          vFlow.x = smoothstep(0.0, 0.16, age) * (1.0 - age) * smoothstep(0.024, 0.28, hit.z);
+          stretch = vec2(radius, 1.21 * radius);
+        } else if (flow.y < 0.0) {
           // Drops peel off the sides of the fall with its outward velocity.
-          float fall = 0.54 + 0.46 * age;
+          float fall = 0.46 + 0.54 * age;
+          vec3 jet = atLip(vec3(p.xz, flow.x), t - fall * flight);
           p.y += 2.6 * (1.0 - fall * fall);
-          p.xz = vec2(p.x, p.z * fall) + spread * vec2(flow.x + 0.13 * age, 0.14 * age);
-          vFlow.x = smoothstep(0.04, 0.68, age);
+          p.xz = vec2(jet.x, jet.y * fall) + spread * vec2(jet.z + 0.13 * age, 0.14 * age);
+          vFlow.x = smoothstep(0.04, 0.68, age) * smoothstep(0.02, 0.14, jet.z);
           stretch = vec2(size, size + 0.026 * age);
         } else {
-          float reach = age * (0.4 + 0.49 * fract(seed * 0.12));
+          vec3 jet = atLip(vec3(p.xz, flow.x), t - flight - age / speed);
+          float reach = age * (0.51 + 0.73 * fract(seed * 0.12));
           p.y += (4.9 / (speed * speed)) * age * (1.0 - age);
-          p.xz += spread * vec2(flow.x, 0.15) + (spread * vec2(0.82, 0.76) + vec2(0.0, 0.61)) * reach;
-          vFlow.x = 1.0 - age * age;
+          p.xz = jet.xy + spread * vec2(jet.z, 0.15) + (spread * vec2(0.82, 0.76) + vec2(0.0, 0.61)) * reach;
+          vFlow.x = (1.0 - age * age) * smoothstep(0.01, 0.16, jet.z);
           stretch = vec2(size, size * (1.0 + 0.81 * abs(2.0 * age - 1.0)));
         }
       } else if (flow.x > 0.0) {
-        float u = uv.y, phase = 7.7 * (t - u * 0.73) + p.x * 9.0;
-        float swell = sin(phase) * 0.15 + cos(phase * 2.37) * 0.085;
-        p.x += flow.x * (uv.x * (1.0 + 0.45 * u * u + swell) + 1.8 * swell * u);
-        p.z += flow.x * (0.22 * cos(phase + uv.x * 3.0) - 0.23 * uv.x * uv.x) * u;
+        float u = uv.y, born = t - u * flight;
+        vec3 jet = atLip(vec3(p.xz, flow.x), born);
+        float swirl = sin(14.0 * born + p.x * 16.0 + uv.x * 1.6);
+        p.x = jet.x + jet.z * uv.x * (1.0 + 0.31 * u) + 0.064 * swirl * u;
+        p.z = mix(0.015, jet.y + 0.047 * swirl - 0.11 * uv.x * uv.x, u);
+        vQ.y = jet.z / flow.x;
       } else {
         // Turbulence lifts the froth unevenly off the paving.
         float boil = wn(p.xz * 4.0 - vec2(1.8, 3.8) * t);
         float raised = (1.0 - smoothstep(0.05, 0.92, abs(p.z - 1.12))) * (1.0 - smoothstep(1.5, 2.2, abs(p.x)));
-        p.y += raised * (0.01 + 0.17 * boil * boil);
+        float force = 0.0;
+        if (raised > 0.0) for (int i = 0; i < ${jets.length}; i++) {
+          vec3 hit = atLip(jets[i], t - flight);
+          float d = length((p.xz - hit.xy) * vec2(1.0, 0.83));
+          force = max(force, (1.0 - smoothstep(0.1, 0.78, d)) * smoothstep(0.018, 0.31, hit.z));
+        }
+        p.y += raised * (0.01 + 0.109 * boil * boil) * (0.31 + force);
       }
       vec4 world = modelMatrix * vec4(p, 1.0);
       vP = world.xyz;
@@ -104,55 +166,115 @@ export function createFx(ctx, group, kit, f, props, out) {
       gl_Position = projectionMatrix * eye;
     }`, /* glsl */`
 #include <cw_scene>
-    uniform float t; uniform vec3 jets[${jets.length}]; varying vec2 vUv, vQ, vFlow; varying vec3 vP; ${NOISE}
+    uniform float t; uniform vec3 jets[${jets.length}]; varying vec2 vUv, vQ, vFlow; varying vec3 vP; ${NOISE} ${surge}
     void main() {
       vec3 foam = vec3(0.26, 0.35, 0.36), c = foam;
       float a;
-      if (vFlow.y != 0.0) {
+      if (vFlow.x < -1.5) {
+        vec2 q = vec2(vUv.x * 3.1 + vFlow.y * 3.17, vUv.y * 1.6 - t * 4.5);
+        float n = wf(q), lace = wn(q * vec2(6.8, 4.0) + n * 3.3);
+        float rind = 1.0 - smoothstep(0.03, 0.17, abs(n + 0.32 * lace - 0.63));
+        float grain = wn(q * 16.1 + 5.3 * lace);
+        float mass = n + 0.51 * lace + 0.23 * vQ.x - 0.24 * abs(vUv.x) - 0.23 * vUv.y;
+        c = mix(vec3(0.038, 0.09, 0.105), foam * (0.78 + lace * 0.5), 0.18 + 0.75 * rind);
+        // Thin spray at the crown pulls apart first. The gaps expose
+        // the wet stone and keep the crest from reading as a solid arch.
+        float tear = smoothstep(0.05, 0.23, vP.y + 0.091 * (1.0 - vQ.y));
+        float skim = smoothstep(0.07 + 0.55 * tear, 0.67 + 0.29 * tear, grain + 0.16 * (n - 0.5));
+        a = smoothstep(0.68, 1.13, mass + 0.53 * (grain - 0.5)) * 0.61 * skim * smoothstep(0.0, 0.23, vUv.y)
+            * (1.0 - smoothstep(0.7, 1.0, max(abs(vUv.x), vUv.y)));
+      } else if (vFlow.x < 0.0) {
+        // The unbroken, dark underside of the sheet. The lip transmits
+        // the culvert, then turns over and reflects the sky on each fold.
+        float u = vUv.y, born = t - u * flight;
+        vec2 q = vec2(vUv.x * 6.2, born * 3.6);
+        float n = wf(q), wave = wf(q * vec2(3.9, 2.2) + n * 3.8);
+        float fine = wn(q * vec2(14.7, 9.2) + wave * 5.2);
+        float body = n + wave * 0.5 + vQ.x * 0.16 + fine * 0.18;
+        float thin = smoothstep(0.27, 1.0, u);
+        float fold = 0.47 * vQ.y + 1.65 * (wave - 0.5) + 0.47 * (fine - 0.5);
+        float reflectance = smoothstep(0.14, 0.88, abs(fold + 0.32 * (1.0 - u)));
+        vec3 glass = vec3(0.011, 0.034, 0.037);
+        if (cwOn > 0.5) {
+          vec2 uv = gl_FragCoord.xy * cwRes.zw + vec2(fold, n - 0.5) * 0.021;
+          glass += min(textureLod(cwPrev, clamp(uv, vec2(0.004), vec2(0.996)), 1.0).rgb, vec3(0.32)) * vec3(0.28, 0.52, 0.53);
+        }
+        float air = smoothstep(0.94, 1.34, body + 0.21 * thin + 0.12 * vQ.y);
+        float light = smoothstep(0.7, 0.92, reflectance) * smoothstep(0.42, 0.7, fine);
+        c = mix(glass + vec3(0.088, 0.159, 0.175) * reflectance, foam, air * 0.72);
+        c += vec3(0.21, 0.31, 0.34) * light;
+        a = (0.43 + reflectance * 0.35 + 0.11 * air) * smoothstep(-0.16, 0.51, body - 0.58 * thin)
+            * smoothstep(0.0, 0.12, 1.0 - abs(vUv.x) + (fine - 0.62) * u * 0.13);
+      } else if (vFlow.y != 0.0) {
         vec2 r = vec2(vUv.x, vUv.y * 2.0 - 1.0);
-        c *= 0.6 + 0.75 * smoothstep(0.0, 0.72, r.y - r.x);
-        a = vFlow.x * (1.0 - smoothstep(0.16, 0.95, dot(r, r)));
+        if (vFlow.y > 600.0) {
+          float n = wf(r * 2.2 + vFlow.y + t * vec2(0.45, -1.9));
+          float lace = wn(r * 23.0 + n * 3.0 + vFlow.y);
+          a = smoothstep(0.26, 0.9, n + lace * 0.41) * 0.22 * vFlow.x *
+              (1.0 - smoothstep(0.03, 0.96, dot(r, r) + 0.47 * (n - 0.5)));
+        } else {
+          c *= 0.55 + 1.19 * smoothstep(0.0, 0.72, r.y - r.x);
+          a = vFlow.x * (1.0 - smoothstep(0.13, 0.93, dot(r, r)));
+        }
       } else if (vFlow.x > 0.0) {
-        float tau = t - vUv.y * 0.73, u = vUv.y, x = vUv.x * vFlow.x + vQ.x;
+        float tau = t - vUv.y * flight, u = vUv.y, x = vUv.x * vFlow.x + vQ.x;
         float n = wf(vec2(x * 9.0, tau * 5.0));
         float strand = wn(vec2(x * 43.0 + n * 2.8, tau * 14.0));
-        float mist = wn(vec2(x * 81.0 + strand * 0.8, tau * 60.0));
+        float mist = wn(vec2(x * 96.0 + strand * 2.1, tau * 76.0));
+        float churn = wn(vec2(x * 28.0, tau * 19.0) + n * 3.1);
+        mist = mix(mist, churn, 0.28);
         float torn = smoothstep(0.33, 1.0, u) * (0.5 + 0.69 * abs(vUv.x));
         float f = 0.54 * n + 0.46 * strand + torn * (mist - 0.76) - 0.32 * vUv.x * vUv.x;
-        float light = smoothstep(0.28, 0.69, f + 0.31 * torn) * (0.42 + 0.75 * mist);
+        f += 0.14 * (vQ.y - 0.94) - 0.38 * smoothstep(0.52, 0.9, 1.0 - n) * u;
+        float light = smoothstep(0.31, 0.69, f + 0.32 * torn) * (0.13 + 1.19 * mist) * (0.72 + 0.31 * u);
         c = mix(vec3(0.018, 0.047, 0.058), foam, light);
         c += vec3(0.25, 0.31, 0.31) * smoothstep(0.73, 0.92, strand + 0.2 * (n - 0.5));
-        a = smoothstep(0.14, 0.57, f) * 0.71 * (1.0 - smoothstep(0.68, 1.0, abs(vUv.x)));
+        a = smoothstep(0.14, 0.57, f) * 0.73 * (1.0 - smoothstep(0.68, 1.0, abs(vUv.x))) * smoothstep(0.05, 0.63, vQ.y);
       } else {
         vec2 q = vQ;
         // Draw the froth inwards as it runs down the trench. Each wake
         // widens and shears, then joins the streams spilling onto the grate.
-        float advect = q.y - t * 1.1, narrow = smoothstep(1.0, 3.65, q.y);
-        float n = wf(vec2(q.x * (4.2 + 6.0 * narrow), advect * 2.6));
-        float lace = wf(vec2(q.x * 14.7, advect * 8.3) + 2.2 * n);
+        float narrow = smoothstep(1.15, 4.05, q.y), travel = max(0.0, q.y - 1.0) * (0.42 + 0.11 * narrow);
+        float advect = q.y - t * 1.95 + 0.1 * narrow * q.y;
+        float turn = q.x / (1.0 - 0.68 * narrow) + 0.125 * sin(advect * 4.6 + 3.4 * q.x);
+        float n = wf(vec2(turn * 3.2, advect * 1.85));
+        float lace = wf(vec2(turn * 9.8, advect * 6.4) + 2.2 * n);
         float hit = 0.0, wake = 0.0;
         for (int i = 0; i < ${jets.length}; i++) {
-          vec3 jet = jets[i];
-          float dx = q.x - jet.x * (1.0 - narrow * 0.87) + (n - 0.5) * 0.39;
+          vec3 jet = atLip(jets[i], t - flight - travel);
+          float dx = q.x - jet.x * (1.0 - narrow * 0.81) + (n - 0.5) * 0.39;
           float dz = q.y - jet.y + (lace - 0.5) * 0.26;
           float r = jet.z + 0.12, d = length(vec2(dx, dz * 0.84));
-          hit += 1.0 - smoothstep(0.04, r + 0.19, d);
-          wake += (1.0 - smoothstep(0.0, r + 0.27, abs(dx))) * smoothstep(-0.36, 0.31, dz) * (1.0 - smoothstep(0.0, 2.94, dz));
+          float strength = smoothstep(0.015, 0.22, jet.z);
+          hit += (1.0 - smoothstep(0.04, r + 0.25, d)) * strength;
+          wake += strength * (1.0 - smoothstep(0.0, r + 0.32, abs(dx))) * smoothstep(-0.36, 0.31, dz) * (1.0 - smoothstep(1.23, 4.85, dz));
         }
-        float boil = smoothstep(0.1, 1.1, hit + 0.16 * wake + 0.91 * (lace - 0.5));
-        float froth = smoothstep(0.53, 0.72, n * 0.57 + lace * 0.54 + 0.11 * wake);
-        float film = smoothstep(0.09, 1.14, wake + 0.4 * hit) * (1.0 - narrow * 0.69);
+        float rails = 1.0 - smoothstep(0.0, 0.098, abs(abs(q.x) - 0.46 + 0.083 * (n - 0.5)));
+        float boil = smoothstep(0.18, 1.08, hit + 0.07 * wake + 0.88 * (lace - 0.5));
+        float froth = smoothstep(0.54, 0.75, n * 0.52 + lace * 0.61 + 0.1 * wake + rails * 0.09);
+        float film = smoothstep(0.03, 0.94, wake + 0.4 * hit + rails * 0.71) * (1.0 - narrow * 0.42) * (1.0 - smoothstep(4.1, 5.6, q.y));
         float ridge = 1.0 - smoothstep(0.01, 0.17, abs(lace - 0.5));
         c = mix(vec3(0.019, 0.042, 0.046), foam, min(1.0, boil * (0.6 + 0.56 * n) + 0.54 * froth));
         c *= 0.43 + 0.7 * ridge + 0.13 * n;
-        a = 0.63 * boil + film * (0.09 + 0.49 * froth);
+        // Foam breaks around the raised seams, then disappears through
+        // the iron grating in staggered streams instead of a single tail.
+        float grate = smoothstep(0.34, 0.46, abs(q.x));
+        float seams = 1.0 - smoothstep(0.008, 0.09, abs(fract((q.y + 0.4) / 1.3 + 0.5) - 0.5) * 1.3);
+        float drain = smoothstep(2.3, 4.85, q.y + 0.57 * (n - 0.5) + 0.45 * sin(q.x * 22.0 + advect * 1.53));
+        float bubbles = wn(vec2(q.x * 49.0, advect * 38.0) + vec2(5.1 * n, 3.4 * lace));
+        float spray = smoothstep(0.5, 0.73, lace + 0.21 * seams + 0.12 * rails + 0.24 * (bubbles - 0.5));
+        float torn = drain * (1.0 - 0.69 * grate) * (1.27 - 0.49 * spray);
+        c = mix(c, foam * (0.23 + 1.4 * bubbles), spray * 0.46 + 0.27 * boil);
+        a = (0.65 * boil + film * (0.08 + 0.32 * froth + 0.19 * spray)) * max(0.0, 1.0 - torn);
       }
       gl_FragColor = vec4(cwApplyFog(c, vP, 1.0, 0.0), clamp(a, 0.0, 0.83)); ${OUT} }`, {
     uniforms: { jets: { value: jets } }, set: { forceSinglePass: true },
   }));
   washMesh.position.copy(w.pos);
   washMesh.rotation.y = w.yaw;
-  washMesh.renderOrder = 2;
+  // Falls farther back in the culvert draw at 4. Keep this outer sheet
+  // ahead of them but underneath the gate burst and mist at 5.
+  washMesh.renderOrder = 4.5;
   group.add(washMesh);
 
   // ---------------------------------------------------------------- channel water

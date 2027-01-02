@@ -1,15 +1,16 @@
 /** Bullet impacts on standing water. One expanding wave, a torn sheet and its collapsing central jet. */
 import * as THREE from 'three';
-import { jetMesh, beadMesh } from './splash.js';
+import { jetMesh, beadMesh, breakerMesh } from './splash.js';
 import { sceneBridge } from './glsl.js';
 import { WATER_LIGHT, WATER_SHADE } from './gates.js';
 
-const CAP = 8, LIFE = 1.16;
+const CAP = 8, LIFE = 1.16, BREAKERS = 3, BREAK_LIFE = 2.65;
 const vert = (b) => /* glsl */`${b.vertex}
 ${WATER_LIGHT}
 attribute vec4 origin;
 attribute vec3 form;
 attribute vec2 sizeSeed;
+attribute vec4 current;
 uniform float uTime;
 varying vec3 vW, vAmb, vKey, vShape, vNormal;
 varying vec2 vRadial;
@@ -23,10 +24,35 @@ void main() {
   vPart = position.z;
   vec2 centre = vec2(0.0);
   vNormal = vec3(dir.x, 0.0, dir.y);
-  if (vPart < 0.5) {
+  if (vPart < -0.5) {
+    // Sweep the collision along the wall in the same direction as the spray.
+    // y,z encode the overturned shape at the top of the flight. Unroll the lip
+    // on the way up, then peel it off the face into streams under gravity.
+    vec2 inland = current.xy, across = vec2(-inland.y, inland.x);
+    float u = position.x, x = u * k;
+    float age = max(0.0, t - max(u * current.z, 0.0) * 0.6 - 0.055);
+    float f = 1.0 - 0.59 * pow(abs(u * 0.91 - current.w), 2.0);
+    float speed = 10.23 * seed * sqrt(max(0.18, f)) * (1.0 + 0.078 * sin(x * 6.7));
+    float height = max(0.0, age * (speed - 4.905 * age));
+    float roll = smoothstep(0.08, 0.68, age);
+    float fling = max(0.0, age - 0.62) * smoothstep(0.45, 1.0, h);
+    y = form.y * height * 0.25 - 3.8 * fling * fling;
+    centre = across * (form.x * k * 0.24 + 0.14 * sin(x * 3.9 + age * 4.0) * h)
+      + inland * (form.z * roll + 0.72 * age * h + 1.3 * fling);
+    vNormal = vec3(inland.x, normal.y, inland.y);
+    fade = smoothstep(0.0, 0.35, height) * (1.0 - smoothstep(1.14, 1.84, age))
+      * (1.0 - smoothstep(0.78, 0.99, abs(u)));
+    vRadial = vec2(form.x, h);
+    t = age;
+    k = 1.0;
+  } else if (vPart < 0.5) {
     // Only the affected area bends the reflection. Its slope is evaluated per fragment.
     r = min(1.36, t * 1.36 + 0.16) * h;
-    fade = 1.0 - smoothstep(0.32, 1.16, t);
+    float crest = r - 1.21 * t;
+    float trail = r - 1.07 * (t - 0.38);
+    y += (1.0 - smoothstep(0.43, 1.16, t)) * (0.017 * exp(-350.0 * crest * crest)
+      + 0.013 * exp(-260.0 * trail * trail) * smoothstep(0.36, 0.50, t));
+    fade = 1.0 - smoothstep(0.43, 1.16, t);
   } else if (vPart < 1.5) {
     // A low, spreading film folds back under its rim, then ruptures. Taller
     // ligaments follow the open seams instead of stretching a triangular fan.
@@ -96,7 +122,8 @@ void main() {
   }
   vec2 offset = centre + dir * r;
   vW = origin.xyz + k * vec3(offset.x, y, offset.y);
-  vRadial = offset; vShape = vec3(h, t, fade);
+  if (vPart >= -0.5) vRadial = offset;
+  vShape = vec3(h, t, fade);
   waterLight(vW, normalize(vNormal), vAmb, vKey);
   vec4 eye = viewMatrix * vec4(vW, 1.0);
   vZ = eye.z; gl_Position = projectionMatrix * eye;
@@ -117,7 +144,26 @@ void main() {
   vec4 m = texture(uNoise, vec3(vRadial * 8.5 + n.gb * 0.29, h * 0.91 - t));
   vec3 col;
   float alpha = vShape.z;
-  if (vPart > 3.5) {
+  if (vPart < -0.5) {
+    // The laminar underside reflects a narrow strip of sky. Shear at the
+    // outer lip aerates it, breaking the sheet into separated falling ropes.
+    float drift = h - t * 0.57;
+    vec4 ribs = texture(uNoise, vec3(vRadial.x * 0.65 + n.g * 0.056, drift * 0.82, 0.21 * t));
+    float veil = 0.57 * ribs.g + 0.28 * n.r + 0.15 * m.g;
+    float breakUp = 0.077 * h + 0.30 * smoothstep(0.44, 1.30, t);
+    float film = smoothstep(0.13, 0.39, veil - breakUp);
+    float foam = smoothstep(0.46, 0.81, veil + h * h * 0.36 - 0.08 * n.g);
+    vec3 face = normalize(cross(dFdx(vW), dFdy(vW)));
+    face = normalize(face + (ribs.grb + n.rgb - 1.0) * 0.42);
+    vec3 tilt = mat3(viewMatrix) * face;
+    vec3 sky = (vAmb * 0.93 + vKey * 0.71);
+    col = waterShade(vAmb, vKey, tilt.x, tilt.y, 0.91 - 0.82 * foam);
+    col = mix(col * vec3(0.53, 0.81, 0.91), sky * (0.35 + 0.77 * m.r), foam * 0.85);
+    col += sky * 0.37 * pow(1.0 - clamp(abs(dot(face, eye)), 0.0, 1.0), 3.0);
+    alpha *= film * (0.72 + 0.26 * foam) * smoothstep(0.0, 0.08, h)
+      * (1.0 - smoothstep(0.78 + 0.19 * ribs.b, 1.0, h)) * softness(vZ, 0.25);
+    ${b.on ? 'col = cwApplyFog(col, vW, 1.0, 0.0);' : ''}
+  } else if (vPart > 3.5) {
     // Outgoing capillary waves from the larger drops.
     float wave = h + (n.r - 0.5) * 0.12;
     float ripple = sin((wave - 0.61) * 16.0) * smoothstep(0.25, 0.70, wave)
@@ -134,19 +180,35 @@ void main() {
     col += vAmb * (0.64 * pow(max(0.0, 1.0 - abs(dot(N, eye))), 2.0));
     alpha *= gl_FrontFacing ? 0.93 : 0.26;
   } else if (vPart < 0.5) {
-    float r = length(vRadial), d = r - 1.18 * t + 0.036 * (n.r - 0.5);
-    float crest = exp(-abs(d) * 15.0) * sin(37.0 * d) + 0.37 * exp(-abs(d + 0.18) * 14.0) * cos(46.0 * d);
-    crest *= (0.72 + 0.53 * n.g) * (1.0 - smoothstep(0.28, 1.05, t) * 0.56);
-    float disturbed = exp(-r * 5.2) * (1.0 - smoothstep(0.33, 0.8, t));
-    float bubble = smoothstep(0.42, 0.68, m.g + 0.35 * (n.r - 0.5)) * disturbed;
-    vec2 slope = vRadial / max(0.01, r) * crest + (n.gb - 0.5) * disturbed;
-    vec3 bend = mat3(viewMatrix) * vec3(slope.x, -0.44 * crest, slope.y);
-    col = behind(bend.xy * 0.087) * (1.0 + 0.47 * crest);
-    // A moving reflection catches the key on one side of a wave. The trough falls into shade.
-    vec2 facing = (mat3(viewMatrix) * vec3(slope.x, 0.0, slope.y)).xy;
-    float glint = max(0.0, dot(facing, vec2(0.48, -1.35)) + (m.g - 0.5) * abs(crest));
-    col += (vAmb + 0.5 * vKey) * (0.47 * glint + 0.038 * abs(crest) + 0.21 * bubble);
-    alpha *= min(0.94, 2.0 * abs(crest) + 2.2 * disturbed) * (1.0 - smoothstep(0.87, 1.0, h));
+    // Two impulses: excavation, then collapse of the returning column. A shorter
+    // capillary train follows each crest. The sign of the slope reverses across it.
+    float r = length(vRadial);
+    vec2 radial = vRadial / max(0.002, r);
+    float d = r - 1.21 * t + (n.r - 0.5) * 0.031;
+    float back = r - 1.07 * (t - 0.38) + 0.009 * (m.g - 0.5);
+    float lead = exp(-abs(d) * 12.0) * sin(47.0 * d + 0.32)
+      + 0.39 * exp(-abs(d + 0.162) * 13.0) * cos(57.0 * d);
+    float closure = smoothstep(0.34, 0.48, t) * exp(-abs(back) * 9.0);
+    float wake = (lead + 0.81 * closure * sin(48.0 * back - 0.35))
+      * (0.37 + 1.05 * n.g) * (1.0 - 0.48 * smoothstep(0.28, 1.04, t));
+    float pool = exp(-4.9 * r) * (1.0 - smoothstep(0.30, 0.86, t));
+    float churn = smoothstep(0.21, 0.53, t) * (1.0 - smoothstep(0.53, 0.86, t));
+    float jetFoot = sin(r * 28.0 - t * 15.0) * exp(-6.0 * r) * churn;
+    float fleck = smoothstep(0.60, 0.72, m.g + 0.31 * (n.r - 0.5)) * pool;
+    vec2 slope = radial * (wake + jetFoot) + (n.gb - 0.5) * pool * 0.77;
+    vec3 waterN = normalize(vec3(slope.x, 1.0, slope.y));
+    vec3 ray = reflect(-eye, waterN);
+    // Angle the reflected scene through the wave in screen space. At low angles
+    // a ripple shows a narrow streak of sky on one face and the dark bed on the other.
+    vec3 turn = mat3(viewMatrix) * (ray - vec3(-eye.x, eye.y, -eye.z));
+    vec2 bend = vec2(turn.x * 0.074, turn.y * 0.165);
+    float sky = max(0.0, ray.y - eye.y) * (0.30 + 0.94 * n.g);
+    float sun = pow(max(0.0, dot(ray, normalize(vec3(-0.38, 0.38, -0.97)))), 52.0);
+    float fresnel = pow(1.0 - clamp(dot(eye, waterN), 0.0, 1.0), 3.0);
+    vec3 light = vAmb + 0.57 * vKey;
+    col = behind(bend) * mix(0.35, 1.08, smoothstep(-0.1, 0.65, ray.y));
+    col += light * (0.36 * sky + 0.022 * fresnel + 0.39 * fleck + 0.016 * closure + sun * abs(wake) * 1.25);
+    alpha *= (1.0 - smoothstep(0.87, 1.0, h)) * min(0.98, abs(wake) * 3.7 + pool * 1.48);
   } else {
     float jet = step(1.5, vPart);
     float torn = n.r * 0.54 + m.g * 0.46 - 0.23 * h - 0.48 * max(0.0, t - 0.13);
@@ -174,7 +236,7 @@ void main() {
 export class ImpactWater {
   constructor(core, group) {
     const geo = new THREE.InstancedBufferGeometry(), verts = [], indices = [];
-    const sections = [[0, 40, 2], [1, 112, 8]];
+    const sections = [[0, 64, 24], [1, 112, 8]];
     for (let i = 0; i < 16; i++) sections.push([4 + 2 * i, 16, 1]);
     for (const [part, sides, rows] of sections) {
       const start = verts.length / 3;
@@ -209,6 +271,7 @@ export class ImpactWater {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
     this.from = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 4), 4);
     this.shape = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 2), 2);
+    geo.setAttribute('current', new THREE.InstancedBufferAttribute(new Float32Array(CAP * 4), 4));
     geo.setAttribute('origin', this.from.setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute('sizeSeed', this.shape.setUsage(THREE.DynamicDrawUsage));
     const b = sceneBridge();
@@ -219,9 +282,38 @@ export class ImpactWater {
     });
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.name = 'vfx-impact-water'; this.mesh.renderOrder = 6; this.mesh.frustumCulled = false;
-    this.core = core; this.clear(); group.add(this.mesh);
+    // The second pool shares the impact material. It draws only while there is
+    // a wave in flight, with a separate instance for each stretch of wall.
+    const skin = breakerMesh(), sheet = new THREE.InstancedBufferGeometry();
+    const { normal, position, uv } = skin.attributes;
+    const path = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+    for (let i = 0; i < uv.count; i++) path.setXYZ(i, uv.getX(i), uv.getY(i), -1);
+    sheet.setIndex(skin.index);
+    sheet.setAttribute('position', path);
+    sheet.setAttribute('form', position);
+    sheet.setAttribute('normal', normal);
+    for (const [name, n] of [['origin', 4], ['current', 4], ['sizeSeed', 2]]) {
+      const attr = new THREE.InstancedBufferAttribute(new Float32Array(BREAKERS * n), n);
+      sheet.setAttribute(name, attr.setUsage(THREE.DynamicDrawUsage));
+    }
+    this.wave = new THREE.Mesh(sheet, mat);
+    this.wave.name = 'vfx-wall-breaker'; this.wave.renderOrder = 5; this.wave.frustumCulled = false;
+    this.core = core; this.clear(); group.add(this.mesh, this.wave);
   }
-  clear() { this.mesh.geometry.instanceCount = 0; }
+  clear() { this.mesh.geometry.instanceCount = this.wave.geometry.instanceCount = 0; }
+  breaker(p, d, width, force, way, high) {
+    const g = this.wave.geometry, a = g.attributes;
+    let slot = g.instanceCount;
+    if (slot < BREAKERS) g.instanceCount++;
+    else {
+      slot = 0;
+      for (let j = 1; j < BREAKERS; j++) if (a.origin.getW(j) < a.origin.getW(slot)) slot = j;
+    }
+    a.origin.setXYZW(slot, p.x, p.y, p.z, this.core.now);
+    a.current.setXYZW(slot, d.x, d.z, way, high);
+    a.sizeSeed.setXY(slot, width, force);
+    a.origin.needsUpdate = a.current.needsUpdate = a.sizeSeed.needsUpdate = true;
+  }
   add(x, y, z, size) {
     const geo = this.mesh.geometry;
     let i = geo.instanceCount;
@@ -235,6 +327,14 @@ export class ImpactWater {
     this.from.needsUpdate = this.shape.needsUpdate = true;
   }
   update() {
+    const sheet = this.wave.geometry, a = sheet.attributes;
+    for (let i = sheet.instanceCount - 1; i >= 0; i--) {
+      if (this.core.now - a.origin.getW(i) <= BREAK_LIFE) continue;
+      const last = --sheet.instanceCount;
+      if (i === last) continue;
+      a.origin.copyAt(i, a.origin, last); a.current.copyAt(i, a.current, last); a.sizeSeed.copyAt(i, a.sizeSeed, last);
+      a.origin.needsUpdate = a.current.needsUpdate = a.sizeSeed.needsUpdate = true;
+    }
     const g = this.mesh.geometry;
     for (let i = g.instanceCount - 1; i >= 0; i--) {
       if (this.core.now - this.from.getW(i) <= LIFE) continue;
@@ -244,5 +344,5 @@ export class ImpactWater {
       this.from.needsUpdate = this.shape.needsUpdate = true;
     }
   }
-  dispose() { this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
+  dispose() { this.wave.geometry.dispose(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
 }

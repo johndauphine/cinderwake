@@ -8,7 +8,7 @@ import { M, along, facing } from './kit.js';
 import { IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, v3 } from './fittings.js';
 import { ruinSteps } from './layout.js';
 import { BLOWER, blowerScroll, ropeFill, tankKeel } from './solids.js';
-import { fireBrick, brokenBrick, halfBrick } from './foundry.js';
+import { fireBrick, brokenBrick, halfBrick, peeledBand } from './foundry.js';
 
 export function createProps(kit, f) {
   const { rng } = kit;
@@ -738,7 +738,21 @@ export function createProps(kit, f) {
     kit.in(M(0, c.lift, 0, c.tilt[1], c.tilt[0], c.tilt[2]), () => {
       // Cast shell with real wall thickness; the crack is a missing wedge and both its lips show the full section.
       const arc = Math.PI * 2 - 0.3, lip = -Math.PI / 2;
-      kit.add('blackIron', splitShell(c.shell, [[0, 0.22], [1.15, 0.28], [1.74, 0.52], [2.1, 0.98], [2.3, 1.66], [2.4, 2.6], [2.48, 3.58], [2.6, 3.84]], arc), M(0, 0, 0, 1.42), { tint: [0.9, 0.86, 0.84], streak: 1 });
+      // The rim split on one side. Lower down, the escaping melt blew a
+      // pocket out of the other lip. The exposed refractory follows both.
+      const fracture = (y, side) => {
+        const loss = side < 0 ? 0.156 * THREE.MathUtils.smoothstep(y, 3.21, 3.81) : 0.091 * Math.max(0, 1 - Math.abs(y - 2.61) / 0.48);
+        return loss + 0.16 * (noise3(y * 1.42, side * 4.1, 1) - 0.5) + 0.08 * (noise3(y * 7.6, side * 4.9, 5) - 0.5);
+      };
+      const wall = splitShell(c.shell, [[0, 0.22], [1.15, 0.28], [1.74, 0.52], [2.1, 0.98], [2.3, 1.66], [2.4, 2.6], [2.46, 3.58], [2.57, 3.84]], arc, { seg: 48, reach: 0.37, fracture });
+      kit.add('blackIron', wall, M(0, 0, 0, 1.42), { tint: [0.9, 0.86, 0.84], streak: 1 });
+      for (const side of [-1, 1]) for (let i = 0; i < 11; i++) {
+        if ((i === 6 && side > 0) || (i === 3 && side < 0)) continue;
+        const y = 1.43 + 0.219 * i + 0.04 * side, q = noise3(y * 3.8, side, 9);
+        const theta = side * (0.149 + fracture(y, side)), r = 2.42 + 0.118 * (y - 1.43) + 0.085 * q + (i === 10 ? 0.066 : 0);
+        const m = M(r * Math.sin(theta), y, -r * Math.cos(theta), -theta + (q - 0.5) * 0.67, 0.22 - 0.6 * q, side * (q - 0.48) * 0.27, 0.92, 1.84, 1.48);
+        kit.add('rubble', q > 0.56 ? split : half, m, { tint: i % 4 ? [0.98, 0.54, 0.28] : [0.52, 0.33, 0.21], still: true, shadow: false });
+      }
       // The melt stands back from the lips, lower where it ran out.
       const melt = lathe([[2.44, 2.36], [2.1, 2.42], [1.2, 2.35], [0, 2.42]], 56, { wobble: 0.04 }), mp = melt.attributes.position;
       for (let i = 0; i < mp.count; i++) {
@@ -752,6 +766,11 @@ export function createProps(kit, f) {
         kit.add('rivetPlate', lathe([[r - 0.08, y - 0.13], [r + 0.03, y - 0.12], [r + 0.03, y + 0.12], [r - 0.08, y + 0.13]], 64, { arc: arc - 0.24 }), M(0, 0, 0, 1.3), { tint: RUST });
         // The straps tore through their last bolt, then peeled away from the hot lining.
         for (const side of [-1, 1]) {
+          if (y > 3 && side < 0) {
+            const a = 0.31;
+            kit.add('rivetPlate', peeledBand(), M(-(r + 0.044) * Math.sin(a), y, -(r + 0.044) * Math.cos(a), a), { tint: RUST, still: true });
+            continue;
+          }
           const k = noise3(y * 5.3, side, 2), len = 0.33 + 0.23 * k;
           const hole = Array.from({ length: 10 }, (_, i) => [0.185 + 0.057 * Math.cos(-i * 0.6283), 0.042 * Math.sin(-i * 0.6283)]);
           const strap = extrude([[-0.035, -0.12], [0.18, -0.12], [len - 0.04, -0.13], [len - 0.13, -0.04],
@@ -760,7 +779,8 @@ export function createProps(kit, f) {
           for (let j = 0; j < p.count; j++) {
             const x = p.getX(j), t = x / len, h = p.getY(j), arc = 0.27 - (x - 0.085 * t ** 3) / r;
             const radius = r + 0.001 + side * p.getZ(j) + t * t * (0.13 + 0.2 * k + h * side * 0.58);
-            p.setXYZ(j, side * radius * Math.sin(arc), y + h + (k - 0.47) * 0.56 * t * t, -radius * Math.cos(arc));
+            const buckle = y > 2 && y < 3 ? (side > 0 ? 0.33 : -0.12) : 0;
+            p.setXYZ(j, side * radius * Math.sin(arc), y + h + ((k - 0.47) * 0.56 + buckle) * t * t, -radius * Math.cos(arc));
           }
           kit.add('rivetPlate', crease(strap, 0.96), null, { tint: RUST, still: true });
         }

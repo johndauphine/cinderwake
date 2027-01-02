@@ -6,7 +6,8 @@
  * Humanoid skeleton with an identity bind pose.
  */
 import { Rig } from '../pose.js';
-import { HALF, forward, rod, ram, hinge, cable, lug } from './parts.js';
+import { chimney } from '../kiln.js';
+import { HALF, forward, rod, ram, hinge, cable, lug, cast } from './parts.js';
 
 export const DIM = { hip: 0.33, thigh: 0.46, shin: 0.45, ankle: 0.17, upper: 0.5, fore: 0.52, stand: 1.12 };
 
@@ -72,7 +73,9 @@ export function sculpt(s) {
 
 function furnace(s, b) {
   // Slag bed inside an iron box: corner posts, lintel and sill, with the fire standing well back from the grate.
+  s.ware = 6;
   b('spine', 'molten').loft([{ p: [0, -0.12, 0], w: 0.3, h: 0.24, e: 4 }, { p: [0, 0.05, 0.02], w: 0.38, h: 0.3, e: 4 }, { p: [0, 0.3, 0], w: 0.37, h: 0.29, e: 4 }, { p: [0, 0.52, -0.04], w: 0.28, h: 0.22, e: 4 }], { segs: 34, steps: 4 });
+  s.ware = 0;
   s.use('iron');
   for (const x of [-1, 1]) for (const z of [-0.3, 0.33]) s.loft([{ p: [0.3 * x, -0.16, z * 0.8], w: 0.04, h: 0.045, e: 6 }, { p: [0.4 * x, 0.1, z], w: 0.042, h: 0.05, e: 6 }, { p: [0.38 * x, 0.36, z * 0.95], w: 0.042, h: 0.05, e: 6 }, { p: [0.28 * x, 0.6, z * 0.65], w: 0.04, h: 0.045, e: 6 }], { segs: 12, steps: 3 });
   s.loft([{ p: [-0.38, 0.33, 0.35], w: 0.045, h: 0.04, e: 6 }, { p: [0, 0.35, 0.44], w: 0.05, h: 0.045, e: 6 }, { p: [0.38, 0.33, 0.35], w: 0.045, h: 0.04, e: 6 }], { segs: 12, steps: 4, up: [0, 1, 0] });
@@ -126,10 +129,15 @@ function shoulders(s, b, mirrored) {
   s.use('armature').loft([{ p: [0, 0.18, -0.12], w: 0.36, h: 0.24, e: 5 }, { p: [0, 0.42, -0.14], w: 0.33, h: 0.24, e: 5 }, { p: [0, 0.66, -0.2], w: 0.2, h: 0.15, e: 5 }], { segs: 26, steps: 3 });
   s.use('iron').loft([{ p: [0, 0.16, 0.02], w: 0.1, h: 0.09, e: 4 }, { p: [0, 0.24, 0.2], w: 0.1, h: 0.085, e: 4 }, { p: [-0.02, 0.27, 0.4], w: 0.11, h: 0.08, e: 4 }], { segs: 18, steps: 3 });
   // Flues: square iron ducts raked back and outwards, slotted so the fire shows down their sides. The right one broke off low.
+  const cowl = s.fine && cast(chimney(), (p, n) => 0.67 * Math.abs(n.y) + 0.18);
   for (const [x, h, lean, fat] of [[0.31, 1.0, 0.24, 1.3], [-0.3, 0.68, -0.13, 1.15]]) {
     s.use('iron').loft([{ p: [x, 0.42, -0.24], w: 0.075 * fat, h: 0.085 * fat, e: 7 }, { p: [x + lean * 0.5, (0.42 + h) / 2, -0.4], w: 0.066 * fat, h: 0.076 * fat, e: 7 }, { p: [x + lean, h, -0.6], w: 0.058 * fat, h: 0.066 * fat, e: 7 }], { segs: 18, steps: 3 });
     const at = (t, w) => ({ p: [x + lean * t, 0.42 + (h - 0.42) * t, -0.24 - 0.36 * t], w: w * fat, h: w * 1.14 * fat, e: 7 });
-    for (const t of [0.3, 0.9]) s.loft([at(t, 0.078), at(t + 0.09, 0.076)], { segs: 18, steps: 2 });
+    if (cowl) s.aim(at(0.99, 0).p, [lean, h - 0.42, -0.36], () => {
+      s.use('brass').at({ s: fat * 0.84 }, () => s.emit(...cowl));
+      s.use('iron');
+    });
+    for (const t of cowl ? [0.3] : [0.3, 0.9]) s.loft([at(t, 0.078), at(t + 0.09, 0.076)], { segs: 18, steps: 2 });
     s.use('molten').loft([at(0.97, 0.05), at(1.02, 0.046)], { segs: 14, steps: 2 });
     for (let i = 0; i < 3; i++) { const t = 0.35 + i * 0.2, y = 0.42 + (h - 0.42) * t, z = -0.24 - 0.36 * t; for (const e of [-1, 1]) s.loft([{ p: [x + lean * t + e * 0.064 * fat, y, z + 0.03], w: 0.004, h: 0.012, e: 4 }, { p: [x + lean * t + e * 0.064 * fat, y + 0.02, z - 0.04], w: 0.004, h: 0.012, e: 4 }], { segs: 6, steps: 2 }); }
   }

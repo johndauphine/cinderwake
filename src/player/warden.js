@@ -12,11 +12,20 @@ import {
 import { ARM_MATRIX, FINGERS, SHOULDER, UPPER_ARM, WRIST, createBones } from './skeleton.js';
 import { DECALS, SHADES, SURF, decalMaterial, loadTextures, paintDecals, suitMaterial, visorMaterial } from './surface.js';
 import { breath } from '../core/breath.js';
-import { pressureGlass, runner, liner } from './plates.js';
+import { pressureGlass, runner, liner, handwheel } from './plates.js';
+import { jacketSleeve, jacketFlank, copperVane } from './suit.js';
 
 const V = THREE.Vector3;
 const v = (x, y, z) => new V(x, y, z);
 const UNDER = { under: true };
+
+// Preserve the cut pattern in metres. On the jacket the edge mask records
+// pressure at the webbing and the adjacent damp margin.
+function pattern(g, edge) {
+  const { position, uv } = g.attributes, e = new Float32Array(position.count);
+  for (let i = 0; i < e.length; i++) e[i] = edge(position.getY(i), position.getZ(i));
+  return { p: position.array, i: g.index.array, uv: uv.array, e };
+}
 
 export const VARIANTS = {
   voss: { stripe: 0xe0a032, name: 'VOSS', number: '07', tint: 1 },
@@ -131,7 +140,7 @@ function tuck(s) {
 
 function torso(b) {
   const folds = (th, t) => 0.004 * Math.sin(t * 46 + Math.sin(th * 3) * 1.7) * smooth(0.1, 0.3, t) * (1 - smooth(0.4, 0.62, t));
-  b.add(tuck(TORSO.mesh(32, 24, { disp: folds, t1: 0.97 })), SURF.quilt, torsoSkin, UNDER);
+  b.add(tuck(TORSO.mesh(28, 22, { disp: folds, t1: 0.97 })), SURF.quilt, torsoSkin, UNDER);
 
   // Breastplate: one forged piece with a rolled rim, a recessed field and a blunt keel.
   const front = CUIRASS.map(90, cuT(1.345), { flat: 0.28 });
@@ -186,7 +195,7 @@ function torso(b) {
   b.both(tuck(cap.mesh(18, 9, { capEnd: true, disp: (th, t) => 0.0035 * Math.sin(t * 26 + Math.sin(th * 2)) })), SURF.quilt, (x) => { const c = smooth(0.245, 0.33, x), u = 0.75 * smooth(0.25, 0.35, x); return [['chest', 1 - c], ['clavicleL', c * (1 - u)], ['upperArmL', c * u]]; }, UNDER);
 
   // Padded flank gussets close the gap between front and back plates.
-  b.both(grid((u, t) => { const p = CUIRASS.at(u, t, -0.004 + 0.0035 * Math.sin(t * 34)); return [p.x, p.y, p.z]; }, range(-62 * DEG, 62 * DEG, 11), range(0.02, 0.86, 12)), SURF.quilt, 'chest', UNDER);
+  b.both(pattern(jacketFlank(), (y) => 1 - smooth(0.014, 0.034, Math.min(Math.abs(y - 1.235), Math.abs(y - 1.315)))), SURF.quilt, 'chest', UNDER);
   // Flank: two webbing straps with buckles over the open side.
   for (const y of [1.235, 1.315]) {
     const pts = range(-52, 52, 8).map((d) => CUIRASS.at(d * DEG, cuT(y), 0.004));
@@ -231,8 +240,8 @@ function collarAndHelmet(b) {
   // Gorget: a low forged ring, higher at the nape, closed by three over-centre clamps.
   const cm = GORGET;
   b.add(xf(lathe([[0.15, -0.03, 0], [0.2, -0.026], [0.205, -0.012], [0.182, 0.03], [0.168, 0.034], [0.146, 0.026], [0.139, -0.02, 0]], 72, { r: 0.003 }), cm), SURF.brass, 'chest');
-  b.add(xf(lathe([[0.194, -0.04, 0], [0.208, -0.036], [0.208, -0.028], [0.194, -0.024, 0]], 64, { r: 0.002 }), cm), SURF.rubber, 'chest');
-  b.add(xf(lathe([[0.196, -0.05, 0], [0.214, -0.056, 0.006], [0.229, -0.048, 0.008], [0.231, -0.034, 0.008], [0.219, -0.024, 0.006], [0.198, -0.026, 0]], 72), cm), SURF.hideDark, 'chest');
+  b.add(xf(lathe([[0.194, -0.04, 0], [0.208, -0.036], [0.208, -0.028], [0.194, -0.024, 0]], 52, { r: 0.002 }), cm), SURF.rubber, 'chest');
+  b.add(xf(lathe([[0.196, -0.05, 0], [0.214, -0.056, 0.006], [0.229, -0.048, 0.008], [0.231, -0.034, 0.008], [0.219, -0.024, 0.006], [0.198, -0.026, 0]], 62), cm), SURF.hideDark, 'chest');
   const clamp3 = join(
     block(place([0.197, 0.0, 0], [0, 90, 0]), 0.052, 0.04, 0.012, { r: 0.005 }),
     block(place([0.206, 0.003, 0], [0, 90, 0]), 0.03, 0.052, 0.008, { r: 0.004 }),
@@ -290,7 +299,7 @@ function collarAndHelmet(b) {
 
   // Seam where the helm drops into the gorget.
   const y0 = helT(1.655) * HELMET.length, y1 = helT(1.676) * HELMET.length;
-  b.add(cuff(HELMET, [[y0, -0.002], [y0, 0.009], [y1, 0.009], [y1, -0.002]], 72, { r: 0.002 }), SURF.plateDark, 'head');
+  b.add(cuff(HELMET, [[y0, -0.002], [y0, 0.009], [y1, 0.009], [y1, -0.002]], 60, { r: 0.002 }), SURF.plateDark, 'head');
 
   // Ear plates: long hexagons raked back, each with a pressure latch.
   const em = HELMET.map(-8, helT(1.775), { h: 0.006, flat: 0.55 });
@@ -300,7 +309,7 @@ function collarAndHelmet(b) {
   // Nape: overlapping guard plates in place of a crest.
   for (let k = 0; k < 3; k++) {
     const nm = HELMET.map(270, helT(1.836 - k * 0.054), { h: 0.005 + k * 0.0045, flat: 0.3 }), w = 0.112 - k * 0.006;
-    b.add(plate(nm, outline([[-w, 0.026], [w, 0.026], [w + 0.01, -0.016], [w * 0.4, -0.034], [-w * 0.4, -0.034], [-w - 0.01, -0.016]], 0.008, 0.016), { t: 0.009, b: 0.0022, loops: 3, face: [[0.008, 0], [0.0098, -0.0016]] }), k % 2 ? SURF.plateDark : SURF.plate, 'head');
+    b.add(plate(nm, outline([[-w, 0.026], [w, 0.026], [w + 0.01, -0.016], [w * 0.4, -0.034], [-w * 0.4, -0.034], [-w - 0.01, -0.016]], 0.008, 0.016), { t: 0.009, b: 0.0022, loops: 3, face: [[0.008, 0], [0.0098, -0.0016]] }), k % 2 ? SURF.plateDark : SURF.plate, 'head', { paint: k === 0 ? (x, y) => (y - 1.801) / 0.008 : null });
   }  // Cheek regulator on the left with a short hose down to the chest.
   const cheek = frameAt(HELMET.at(38 * DEG, helT(1.7), 0.004), HELMET.normal(38 * DEG, helT(1.7)).add(v(0, -0.35, 0)));
   b.add(xf(lathe([[0.033, -0.012, 0], [0.033, 0.01], [0.028, 0.014], [0.028, 0.024], [0.022, 0.03], [0.012, 0.03], [0.01, 0.026], [0.0001, 0.026, 0]], 28), cheek), SURF.brass, 'head');
@@ -328,19 +337,19 @@ const cowlMap = (r0) => (x, y, h) => {
 function exchanger(b) {
   const at = (x, y, z, r) => place([PACK.x + x, PACK.y + y, PACK.z + z], r);
   b.add(block(at(0, 0, 0.062, [0, 180, 0]), 0.31, 0.38, 0.016, { r: 0.028, step: 0.03, face: [[0.01, 0.003], [0.018, 0.003, 1], [0.021, 0]] }), SURF.plateDark, 'chest');
-  for (const x of [-0.1, 0.1]) for (const y of [-0.12, 0.12]) b.add(xf(lathe([[0.017, 0, 0], [0.017, 0.045, 0]], 14), at(x, y, 0.05, [90, 0, 0])), SURF.iron, 'chest');
+  for (const x of [-0.1, 0.1]) for (const y of [-0.12, 0.12]) b.add(xf(lathe([[0.017, 0, 0], [0.017, 0.045, 0]], 8), at(x, y, 0.05, [90, 0, 0])), SURF.iron, 'chest');
 
   // Two fin banks over vertical tubes, either side of the pressure flask. A few fins are bent.
-  const fin = [[-0.046, -0.05], [0.046, -0.05], ...range(0, Math.PI, 7).map((a) => [Math.sign(Math.cos(a)) * 0.05 * Math.abs(Math.cos(a)) ** 0.6, 0.004 + 0.046 * Math.sin(a) ** 0.6])];
-  const N = 13;
+  const fin = pattern(copperVane(), (y, z) => smooth(0.04, 0.065, -z));
+  const N = 11;
   for (const s of [-1, 1]) {
     for (let k = 0; k < N; k++) {
       const y = lerp(-0.118, 0.118, k / (N - 1)), bent = Math.sin(k * 7.3 + s) * (k % 6 === 2 ? 1.6 : 0.3);
-      const m = at(s * 0.088, y, -0.004, [90 + bent, 0, bent * 0.8]).multiply(place([0, 0, 0], [0, 0, 180], [s, 1, 1]));
-      b.add(plate(flatMap(m), fin, { t: 0.0026, b: 0.0007, loops: 1, back: true }), SURF.copper, 'chest', { tint: 0.86 + 0.24 * ((k * 0.618) % 1) });
+      const m = at(s * 0.088, y, -0.004, [8 + bent, 0, bent * 0.8]).multiply(place([0, 0, 0], [0, 0, 0], [s, 1, 1]));
+      b.add(xf(fin, m), SURF.copper, 'chest', { tint: 0.96 + 0.3 * ((k * 0.618) % 1) });
     }
     for (const [x, z] of [[-0.024, -0.024], [0.024, -0.024], [-0.024, 0.02], [0.024, 0.02]]) {
-      b.add(xf(lathe([[0.0085, -0.15, 0], [0.0085, 0.15, 0]], 12), at(s * 0.088 + x, 0, z)), SURF.brass, 'chest');
+      b.add(xf(lathe([[0.0085, -0.15, 0], [0.0085, 0.15, 0]], 8), at(s * 0.088 + x, 0, z)), SURF.brass, 'chest');
     }
     b.add(block(at(s * 0.158, 0, 0.004, [0, s * 90, 0]), 0.096, 0.33, 0.01, { r: 0.014, step: 0.03, face: [[0.012, 0], [0.0145, -0.003]] }), SURF.plate, 'chest');
     b.add(join([-0.145, -0.05, 0.05, 0.145].map((y) => xf(bolt(0.0062, 0.006), at(s * 0.158, y, 0.034, [0, 0, -s * 90])))), SURF.steel, 'chest');
@@ -358,14 +367,14 @@ function exchanger(b) {
   // The guns clip into two saddles on each pack rail. The lower jaw is open to the
   // outside so the barrel can rock free when the stock is drawn past her shoulder.
   for (const y of [0.088, -0.094]) {
-    const shoe = at(0.204, y, -0.091, [0, 180, 0]);
-    b.both(block(shoe, 0.105, 0.042, 0.096, { r: 0.009, b: 0.003, back: true }), SURF.iron, 'chest');
-    b.both(block(at(0.206, y, -0.103, [0, 180, 0]), 0.126, 0.026, 0.016, { r: 0.005, back: true }), SURF.brass, 'chest');
+    const shoe = at(0.224, y, -0.091, [0, 180, 0]);
+    b.both(block(shoe, 0.145, 0.042, 0.096, { r: 0.009, b: 0.003, back: true }), SURF.iron, 'chest');
+    b.both(block(at(0.222, y, -0.103, [0, 180, 0]), 0.158, 0.026, 0.016, { r: 0.005, back: true }), SURF.brass, 'chest');
     b.both(xf(bolt(0.007, 0.007), at(0.161, y, -0.103, [-90, 0, 0])), SURF.steel, 'chest');
   }
   const header = (y, r, w) => {
     const dome = [[0.0001, -w - 0.02, 0], [r * 0.55, -w - 0.018], [r * 0.95, -w - 0.004], [r, -w + 0.008, 0], [r, -w * 0.55], [r * 1.09, -w * 0.55 + 0.001], [r * 1.09, -w * 0.55 + 0.016], [r, -w * 0.55 + 0.017], [r, w * 0.55 - 0.017], [r * 1.09, w * 0.55 - 0.016], [r * 1.09, w * 0.55 - 0.001], [r, w * 0.55], [r, w - 0.008, 0], [r * 0.95, w + 0.004], [r * 0.55, w + 0.018], [0.0001, w + 0.02, 0]];
-    b.add(xf(lathe(dome, 34, { r: 0.0018 }), at(0, y, -0.004, [0, 0, 90])), SURF.brass, 'chest');
+    b.add(xf(lathe(dome, 24, { r: 0.0018 }), at(0, y, -0.004, [0, 0, 90])), SURF.brass, 'chest');
     for (const s of [-1, 1]) b.add(xf(ringOf(rivet(0.005, 0.9), 8, r * 1.05), at(s * w * 0.55 + s * 0.001, y, -0.004, [0, 0, -s * 90])), SURF.steel, 'chest');
   };
   header(0.165, 0.044, 0.15);
@@ -451,19 +460,27 @@ function pauldrons(b) {
   for (let k = 0; k < 9; k++) {
     const a = (128 + k * 35.5) * DEG, x = Math.cos(a) * 0.134, y = Math.min(Math.sin(a) * 0.134, 0.09);
     const p = dome(x, y, -0.007), dir = dome(x * 1.05, y * 1.05, -0.007).sub(p);
-    const s = join(block(place([0, 0, 0], [-90, 0, 0]), 0.02, 0.038, 0.011, { r: 0.005 }), xf(bolt(0.0072, 0.008), place([0, 0.011, 0])));
-    b.add(xf(s, frameAt(p, n, dir)), k % 4 === 1 ? SURF.brass : SURF.steel, 'pauldronL');
+    const f = frameAt(p, n, dir);
+    b.add(xf(block(place([0, 0, 0], [-90, 0, 0]), 0.02, 0.038, 0.011, { r: 0.005 }), f), k % 3 ? SURF.iron : SURF.plateDark, 'pauldronL');
+    b.add(xf(bolt(0.0072, 0.008), f.multiply(place([0, 0.011, 0], [0, k * 47, 0]))), k % 4 === 1 ? SURF.brass : SURF.steel, 'pauldronL');
   }
   // Handwheel on a stuffing box.
   const hub = frameAt(dome(0, 0, -0.002), n);
   b.add(xf(join(lathe([[0.044, 0, 0], [0.044, 0.008], [0.03, 0.012], [0.026, 0.026], [0.014, 0.03], [0.012, 0.045, 0]], 28), ringOf(bolt(0.005, 0.005), 6, 0.0365, { y: 0.0085 })), hub), SURF.brass, 'pauldronL');
-  b.add(xf(join(
-    ring(0.058, [[-0.007, -0.006], [0.007, -0.006], [0.007, 0.006], [-0.007, 0.006]], 44, 0.0045),
-    ringOf(xf(block(place([0, 0, 0]), 0.0115, 0.05, 0.008, { r: 0.003 }), place([0.031, -0.004, 0], [-90, 0, 90])), 5, 0),
-    lathe([[0.015, -0.006, 0], [0.015, 0.006], [0.009, 0.01], [0.009, 0.015], [0.0001, 0.016, 0]], 16),
-  ), hub.clone().multiply(place([0, 0.043, 0]))), SURF.iron, 'pauldronL');
+  const valve = handwheel(), { position, normal, uv } = valve.attributes, e = new Float32Array(position.count);
+  for (let k = 0; k < e.length; k++) {
+    const r = Math.hypot(position.getX(k), position.getZ(k));
+    e[k] = smooth(0.049, 0.059, r) * (0.66 + 0.34 * Math.max(0, normal.getY(k)));
+  }
+  b.add(xf({ p: position.array, i: valve.index.array, uv: uv.array, e }, hub), SURF.valve, 'pauldronL');
+  b.add(xf(lathe([[0.015, -0.006, 0], [0.015, 0.006], [0.009, 0.01], [0.009, 0.015], [0.0001, 0.016, 0]], 16),
+    hub.clone().multiply(place([0, 0.043, 0]))), SURF.brass, 'pauldronL');
   // Hinge lugs and pin on the flame-cut edge.
-  for (const x of [-0.05, 0.05]) b.add(block(m.clone().multiply(place([x, flat, -0.045])), 0.026, 0.034, 0.03, { r: 0.006 }), SURF.iron, 'pauldronL');
+  for (const x of [-0.05, 0.05]) {
+    b.add(block(m.clone().multiply(place([x, flat - 0.006, -0.035])), 0.026, 0.044, 0.03, { r: 0.006 }), SURF.iron, 'pauldronL');
+    const hinge = m.clone().multiply(place([x, 0.12, -0.024], [0, 0, 90]));
+    b.add(xf(lathe([[0.0074, -0.018], [0.012, -0.017], [0.013, -0.015], [0.013, 0.015], [0.012, 0.017], [0.0074, 0.018]], 12), hinge), SURF.brass, 'pauldronL');
+  }
   b.add(xf(lathe([[0.0001, -0.082, 0], [0.0075, -0.08], [0.0075, 0.08], [0.0001, 0.082, 0]], 12), m.clone().multiply(place([0, 0.12, -0.024], [0, 0, 90]))), SURF.steel, 'pauldronL');
 
   // What holds it: two iron posts into the shoulder pad, and a strap from each side of the lower rim to the band round her arm.
@@ -505,16 +522,9 @@ const FORE = new Loft([
 const foreT = (y) => (y + 0.565) / 0.255;
 
 function arms(b) {
-  // The webbing sinks into the batting. Cloth bunches against either edge and
-  // opens into larger, asymmetric folds toward the elbow and shoulder.
-  const crease = (th, t) => {
-    const d = Math.abs(t - 0.42), pinch = smooth(0.035, 0.087, d);
-    const bunch = 0.0085 * Math.exp(-((d - 0.094) ** 2) / 0.0014);
-    const pull = Math.sin(t * 34 + Math.sin(th * 2 + 1) * 1.6) + 0.55 * Math.sin(t * 61 + th * 2);
-    return -0.0028 * (1 - pinch) + pinch * (bunch + 0.0048 * pull);
-  };
-  b.both(A(SLEEVE.mesh(26, 26, { disp: crease, capEnd: true })), SURF.quilt, armSkin, UNDER);
-  b.both(A(FORE.mesh(20, 6)), SURF.quilt, armSkin, UNDER);
+  const sleeve = pattern(jacketSleeve(), (y) => 1 - smooth(0.012, 0.027, Math.abs(y + 0.1468)));
+  b.both(A(sleeve), SURF.quilt, armSkin, UNDER);
+  b.both(A(FORE.mesh(16, 5)), SURF.quilt, armSkin, UNDER);
   const elbow = new Loft([{ t: 0, c: [0, -0.366, 0], rx: 0.0715, rf: 0.077, rb: 0.0785 }, { t: 0.5, c: [0, -0.302, 0], rx: 0.0655, rf: 0.0705, rb: 0.0715 }, { t: 1, c: [0, -0.238, 0], rx: 0.072, rf: 0.077, rb: 0.078 }]);
   b.both(A(bellows(elbow, 0, 1, 5, -0.001, 0.0095, 20)), SURF.rubber, armSkin, UNDER);
   const em = elbow.map(-62, 0.5, { h: 0.007, flat: 0.3 });
@@ -772,7 +782,8 @@ function decalGeometry(index) {
   };
   const cowl = cowlMap(0.0565), front = CUIRASS.map(90, cuT(1.345), { flat: 0.28 }), to = outerThigh();
   add((x, y, h) => cowl(x, y - 0.01, h), 0.085, 0.085, DECALS.number, 'chest', { h0: 0.0014, ny: 12 });
-  add(HELMET.map(240, helT(1.765), { h: 0.0045 }), 0.056, 0.028, DECALS.name, 'head');
+  // Keep her stencil clear of the nape hoses, on the centre guard.
+  add(HELMET.map(270, helT(1.782), { h: 0.0105, flat: 0.3 }), 0.098, 0.039, DECALS.name, 'head');
   add((x, y, h) => front(x + 0.108, y + 0.035, h - 0.001), 0.09, 0.045, DECALS.depth, 'chest', { h0: 0.004 });
   add((x, y, h) => to(x, y - 0.02, h + 0.004), 0.074, 0.037, DECALS.lot, 'upperLegR', { mir: true });
   const g = new THREE.BufferGeometry(), sw = new Float32Array(si.length);
@@ -793,7 +804,7 @@ let cached = null;
 // The captured roll is unladen. Find the actual surfaces that can now take
 // her weight, from a boot edge to the runners and back onto the belt.
 function supports({ attributes: { position, skinIndex, skinWeight } }, order, rest) {
-  const points = { chest: [], hips: [], footL: [], footR: [], toeL: [], toeR: [] };
+  const points = { chest: [], head: [], pauldronL: [], pauldronR: [], hips: [], footL: [], footR: [], toeL: [], toeR: [], pouchSide: [], pouchL: [], pouchR: [] };
   for (let i = 0; i < position.count; i++) {
     // Sole tread uses two weights even at the heel and the toe where only
     // one of the joints drives it. Ignore the flexible section in between.

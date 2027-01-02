@@ -120,9 +120,8 @@ export function createTips(ctx, parent, settings, key) {
     drawn = sig;
     const vent = line && now?.id === 'vent';
     setClass(card, 'vent', vent);
-    head.innerHTML = vent ? `<b>Hold ${key('vent', 'RB', pad)}<br>to vent</b>`
+    head.innerHTML = vent ? '<b>Hold to vent</b>'
       : keys.map(([k, p, what]) => `<b>${k ? key(k, p, pad) : ''}${what}</b>`).join('');
-    setClass(card, 'wide', vent && head.querySelector('.key').textContent.length > 3);
     body.textContent = text;
     setClass(card, 'warn', warn); setClass(card, 'line', line);
     play(card, [{ transform: 'translateY(.5em)' }, { transform: 'none' }], { duration: 180 });

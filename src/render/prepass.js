@@ -217,6 +217,13 @@ export function createPrepass(ctx) {
   }
 
   return {
+    /** Load the current and two history poses for hidden props before their first use. */
+    prepareSkin(skeleton) {
+      if (!skeleton.boneTexture) skeleton.computeBoneTexture();
+      ctx.renderer.initTexture(skeleton.boneTexture);
+      previousBones(skeleton);
+      for (const texture of bones.get(skeleton).tex) ctx.renderer.initTexture(texture);
+    },
     jitter: jitter.value,
     prevVP,
     /** Tag lights so the shadow-only render sees the same list as the main one; collect skinned casters and lamps. */

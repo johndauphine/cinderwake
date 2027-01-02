@@ -241,17 +241,20 @@ flat varying vec4 vCard;   // seed, 1 when it stands on its lower edge, 1 when l
  */
 float folds(out vec2 bend, out float away){
   vec2 q = vUv - vec2(0.5, 0.06); away = length(q);
-  float turn = atan(q.x, q.y + 0.02), run = vTear.z * 0.45;
-  vec2 roll = q * (1.0 - run * 0.5);
-  vec4 s = texture(uNoise, vec3(roll * 0.80, vCard.x * 5.0 - run * 0.4)), m = texture(uNoise, vec3(roll * 2.1 + (s.gb - 0.5) * 0.45, vCard.x * 5.0 + 0.61 - run * 0.7));
-  vec4 t = texture(uNoise, vec3(turn * 0.55 + (s.g - 0.5) * 0.9, away * 0.85 - run + (m.b - 0.5) * 0.25, vCard.x * 5.0 + 0.37));
-  // Advect fine, curling flame fronts with each lobe instead of tracing the outline of the coarse clip.
-  vec2 flow = roll + vec2(s.g - m.b, t.g - s.b) * 0.093 - vec2(0.0, run * 0.26);
-  vec4 curl = texture(uNoise, vec3(flow * 5.6, vCard.x * 3.0 - run * 0.64));
-  vec4 lace = texture(uNoise, vec3(flow * 11.0 + (curl.gb - 0.5) * 0.42, vCard.x + 0.36 - run * 0.52));
-  bend = (s.gb - 0.5) * 0.10 + (m.gb - 0.5) * 0.061 + (curl.rg - 0.5) * 0.021;
-  return 0.5 + (s.r - 0.5) * 0.27 + (m.r - 0.5) * 0.33 + (t.r - 0.5) * 0.27
-    + (curl.b - 0.5) * 0.33 + (lace.r - 0.5) * 0.26;
+  // A buoyant cell rises faster at the centre. Its shoulders curl out, then
+  // fold back under the cooling rim as the pressure front expands.
+  float run = vTear.z, seed = vCard.x * 4.5;
+  vec2 roll = q / (0.64 + 0.53 * run);
+  roll.y -= run * (0.28 - 0.16 * smoothstep(0.02, 0.26, abs(q.x)));
+  vec4 large = texture(uNoise, vec3(roll * 1.21, seed - run * 0.21));
+  vec2 surge = roll + vec2(large.b - 0.5, 0.5 - large.g) * 0.092;
+  vec4 billow = texture(uNoise, vec3(surge * 2.53, seed + 0.71 - run * 0.41));
+  vec2 flow = surge + (billow.gb - 0.5) * 0.040;
+  vec4 curl = texture(uNoise, vec3(flow * 6.1, seed - run * 0.53));
+  vec4 lace = texture(uNoise, vec3(flow * 13.2 + (curl.gb - 0.5) * 0.13, seed + 0.36 - run * 0.75));
+  bend = (large.gb - 0.5) * 0.076 + (billow.gb - 0.5) * 0.035 + (curl.rg - 0.5) * 0.014;
+  return 0.5 + (large.r - 0.5) * 0.43 + (billow.r - 0.5) * 0.49
+    + (curl.b - 0.5) * 0.36 + (lace.r - 0.5) * 0.24;
 }
 /** Where a frame of loose gas lies: layer in z, its quarter of the picture in xy. The inset keeps neighbours out of the small mips. */
 vec3 tile(vec2 uv, float at){
@@ -313,16 +316,17 @@ void main(){
     b = mix(b, texture(uB, vec3(uv1, vFrame.y)), vFrame.z);
   }
   if (blaze) {
-    vec2 mass = textureLod(uB, vec3(uv0, vFrame.x), coarse).ba;
+    vec2 mass = mix(textureLod(uB, vec3(uv0, vFrame.x), coarse).ba,
+      textureLod(uB, vec3(uv1, vFrame.y), coarse).ba, vFrame.z);
     // The hot front rolls up through a slower, cooler layer. The large lobes set
     // the temperature first, so fine wrinkles cannot heat a whole smoke pocket.
     vec3 cloud = texture(uNoise, vGas * 1.55 + vec3(0.0, -0.25 * vTear.z, vCard.x)).rgb;
-    float pocket = 0.62 * cloud.r + 0.38 * cloud.g;
+    float pocket = 0.71 * cloud.r + 0.29 * cloud.g;
     float heart = 1.0 - smoothstep(0.09, 0.43, away + (0.53 - pocket) * 0.32);
-    float body = smoothstep(0.02, 0.62, mass.x + (fold - 0.5) * 1.02);
-    float soot = (1.0 - smoothstep(0.35, 0.63, 0.6 * pocket + 0.4 * fold))
+    float body = smoothstep(0.02, 0.58, mass.x + (fold - 0.5) * 0.79);
+    float soot = (1.0 - smoothstep(0.39, 0.64, 0.61 * pocket + 0.39 * fold))
       * smoothstep(0.05, 0.33, vTear.z) * (1.0 - heart * 0.59);
-    float fire = body * mix(0.32, 1.02, smoothstep(0.33, 0.66, fold))
+    float fire = body * mix(0.31, 1.03, smoothstep(0.24, 0.69, fold))
       * (0.44 + 0.75 * heart) * (1.0 - 0.94 * soot);
     b.b = mix(b.b * mix(0.55, 1.0, fold), fire, young);
     float density = smoothstep(0.04, 0.63, mass.y + (fold - 0.5) * 0.86);
@@ -493,4 +497,3 @@ export class ParticleCore {
     while (this.count) this.free[this.freeCount++] = this.live[--this.count];
   }
 }
-

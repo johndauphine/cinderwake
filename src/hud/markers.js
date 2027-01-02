@@ -1,13 +1,14 @@
 /**
  * World markers projected to the screen and held inside the same margin as the rest of the HUD. Kinds differ by outline
  * as well as colour: objective is a square on its corner, press a hexagon, fort a shield, foe a downward wedge, brand a
- * double lozenge, gate an arch, and the Saint a large halo round a wedge. The last two keep their names at the edge.
+ * double lozenge, gate an arch, and the Saint a cracked core with a directional pointer. The last two keep their names at the edge.
  *
  * Off-screen markers run along a frame that stays clear of the corner instruments, and those that would stack become one
  * with a count. On screen, a marker never sits on the header, the reticle, an instrument or an open panel: goals step
  * aside so that their label can be read, the rest are dropped.
  */
 import * as THREE from 'three';
+import { PLATE } from './glyphs.js';
 import { el, setText, setTransform, setOpacity, setClass } from './dom.js';
 
 const SHAPES = {
@@ -15,7 +16,6 @@ const SHAPES = {
   press: '<path d="M7 3h10l5 9-5 9H7l-5-9z"/><path class="solid" d="M7 15h10v2.500H7zM10.500 7h3v6h-3z"/>',
   fort: '<path d="M3 4h18v9l-9 8-9-8z"/><path class="solid" d="M11 7h2v5h-2zM11 14h2v2h-2z"/>',
   foe: '<path d="M3 5h18L12 21z"/><path class="solid" d="M9 8.500h6L12 14z"/>',
-  saint: '<path d="M12 1a11 11 0 1 0 .01 0z"/><path class="solid" d="M5.500 7.500h13L12 19z"/>',
   brand: '<path d="M12 1L20 12L12 23L4 12z"/><path d="M12 6.500L16 12L12 17.500L8 12z"/>',
   gate: '<path d="M3 22V11a9 9 0 0 1 18 0v11z"/><path class="solid" d="M7 11h2v7H7zM11 8h2v10h-2zM15 11h2v7h-2z"/>',
   strike: '<path d="M12 2L22 20H2z"/><path class="solid" d="M11 8h2v6h-2zM11 15.500h2v2h-2z"/>',
@@ -38,7 +38,7 @@ const SAFE_EM = 116, MARGIN_EM = 4.6;
 /** From this many enemies on, their edge markers are grouped by direction, each group this wide in radians. */
 const CROWD = 6, SECTOR = 0.8;
 /** Half the width and height a marker takes up at the edge of the screen, in em, and the gap left between two. */
-const SIZE = { saint: [4.6, 4.2], gate: [3.4, 2.3] }, PLAIN = [2.3, 2.3], GAP = 0.5;
+const SIZE = { saint: [3.2, 3.3], gate: [3.4, 2.3] }, PLAIN = [2.3, 2.3], GAP = 0.5;
 const _v = new THREE.Vector3();
 
 /** @param crosses (x, y) => true when a damage arc lies over that place, in em from the centre */
@@ -146,7 +146,7 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
       sx *= k; sy *= k;
       at.x = sx / em; at.y = sy / em;
       if (covered(1.4, 1.4)) return;
-      const side = big ? 4.6 : named ? 3 : 1.4;
+      const side = big ? SIZE.saint[0] : named ? 3 : 1.4;
       if (overWords(side, named ? 4.6 : 1.4)) { if (!beside(side)) return; sx = at.x * em; }
       if (!stack(kind, hx / em, 13 - H / 2 / em, H / 2 / em - 14.5, alpha) || covered(1.4, 1.4)) return;
       sx = at.x * em; sy = at.y * em;
@@ -162,14 +162,16 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
     if (m.kind !== kind) {
       m.kind = kind;
       const d = SHAPES[kind] || SHAPES.objective;
-      m.sh.innerHTML = `<svg class="sh" viewBox="0 0 24 24"><g class="u">${d}</g>${d}</svg>`;
+      m.sh.innerHTML = big ? PLATE : `<svg class="sh" viewBox="0 0 24 24"><g class="u">${d}</g>${d}</svg>`;
       setClass(m.h, 'foe', FOE.has(kind)); setClass(m.h, 'saint', big);
     }
     setTransform(m.h, `translate(${Math.round((W / 2 + sx) * 2) / 2}px,${Math.round((H / 2 + sy) * 2) / 2}px)`);
     setOpacity(m.h, alpha);
     // The wedge itself points at the threat. Leave names and grouped counts level.
-    const wedge = kind === 'foe' || big;
+    const wedge = kind === 'foe';
     setTransform(m.sh, out && wedge ? `rotate(${(turn + Math.PI).toFixed(2)}rad)` : 'none');
+    // Keep the name on the inward side so it never covers a pointer aimed down.
+    setClass(m.h, 'below', big && out && Math.abs(turn) > Math.PI / 2);
     setOpacity(m.arrow, out && !wedge ? 1 : 0);
     if (out && !wedge) setTransform(m.arrow, `rotate(${turn.toFixed(2)}rad)`);
     m.out = out; m.x = sx; m.y = sy; m.alpha = alpha; m.count = 1; m.label = out && !named ? '' : label || '';

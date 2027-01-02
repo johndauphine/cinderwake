@@ -23,6 +23,12 @@ const disc = (g, r) => { g.fillStyle = GLASS; g.beginPath(); g.arc(0, 0, r, 0, T
 
 const A0 = -2.36, A1 = 2.36, angle = (v) => A0 + (A1 - A0) * v;
 const BLACK = '#090f11';
+// Keep long alternate bindings on the face of the dial.
+const KEY_LEGEND = {
+  'Left mouse': 'LMB', 'Middle mouse': 'MMB', 'Right mouse': 'RMB',
+  'Left Shift': 'L Shift', 'Right Shift': 'R Shift', 'Left Ctrl': 'L Ctrl', 'Right Ctrl': 'R Ctrl',
+  'Left Alt': 'L Alt', 'Right Alt': 'R Alt', 'Page down': 'PgDn', 'Page up': 'PgUp',
+};
 
 /** Brass gate at the start of the bonus, paired stops at lock, on both instruments. */
 function thresholds(g, r, size) {
@@ -58,7 +64,7 @@ export function createDial(parent) {
   el('div', 'back', root);
   const face = el('div', 'faces', root), c = canvas(face, '', DIAL_EM);
   const needle = el('div', 'needle', face, '<i></i><i class="glow"></i>'), glow = needle.lastChild;
-  const flash = el('div', 'flash', root), cue = el('div', 'cue', root), key = el('b', '', cue), tag = el('div', 'tag', root);
+  const flash = el('div', 'flash', root), cue = el('div', 'cue', root), key = el('i', 'key', cue), tag = el('div', 'tag', root);
   let px = 0, shown = '';
 
   function wedge(g, a0, a1, r, w0, w1, style) {
@@ -90,10 +96,14 @@ export function createDial(parent) {
       setOpacity(glow, banked > 0 ? 0.45 + 0.55 * banked : 0);
       // At rest the linework dims, but the dark backing stays, so the dial can always be found.
       setOpacity(face, open || heat > 0.02 ? 1 : 0.72);
-      setText(key, cap.length > 3 ? '' : cap);
-      setOpacity(cue, !open && !locked && heat > BANK.from ? 1 : 0);
+      const legend = KEY_LEGEND[cap] || cap;
+      if (setText(key, legend)) key.style.scale = legend.length > 9 ? `${9 / legend.length} 1` : '';
+      setClass(key, 'pad', cap === 'RB');
+      setClass(cue, 'wide', legend.length > 7);
+      setClass(cue, 'held', open);
+      setOpacity(cue, locked || open || heat > BANK.from ? 1 : 0);
       const bonus = Math.round(banked * BANK.gain * 100);
-      setText(tag, open ? 'Venting' : locked ? 'Overheated' : bonus ? `Banked +${bonus}%` : 'Banked');
+      setText(tag, open ? 'Venting' : locked ? 'Hold to vent' : bonus ? `Banked +${bonus}%` : 'Banked');
       setClass(tag, 'bad', locked && !open);
       setClass(tag, 'cool', open);
       setOpacity(tag, locked || open || banked > 0 ? 1 : 0);
@@ -128,22 +138,21 @@ const ARC_R = 4.3;
  * pull would lock this specific gun, or when it is already locked.
  */
 export function createHeatArc(parent) {
-  const root = el('div', 'heat', parent), c = canvas(root, '', 10), warn = el('div', 'hot', parent, '<b>Hold</b><i class="key"></i><b>to cool</b>'), key = warn.children[1];
+  const root = el('div', 'heat', parent), c = canvas(root, '', 10), warn = el('div', 'hot', parent, '<b></b>');
   let px = 0, sig = '', said = '', half = 0, telling = false;
   return {
     /** Half the width of the words under the reticle, in em, or 0 while there are none. */
     get words() { return telling ? half : 0; },
     scale(p) { px = p; sig = said = ''; },
-    update(st, cap, hidden) {
+    update(st, hidden) {
       const on = !hidden && (st.locked || st.heat > BANK.from);
       setOpacity(root, on ? 1 : 0);
       const last = !st.locked && st.heat + (SPECS[st.weapon]?.heat || 0) >= 1;
       telling = (st.locked || last) && !hidden && !st.vent;
       setOpacity(warn, telling ? 1 : 0);
-      setText(key, cap);
-      setText(warn.firstChild, last ? 'Next shot locks' : 'Hold');
+      setText(warn.firstChild, last ? 'Next shot locks' : 'Gun locked');
       setClass(warn, 'limit', last);
-      const now = `${cap}|${last}`;
+      const now = `${last}`;
       if (telling && now !== said) { said = now; half = warn.offsetWidth / 2 / px; }
       if (!on) return;
       const s = `${st.locked ? Math.ceil(st.heat * BLOCKS) : Math.round(st.heat * 160)}|${st.locked}|${!!st.vent}|${px}`;
@@ -163,7 +172,7 @@ export function createHeatArc(parent) {
       arc(g, ARC_R, a0, a, 0.26, tone);
       thresholds(g, ARC_R, 1);
       // The hand travels inside the band, clear of the fixed stops.
-      g.save(); g.rotate(a); g.translate(0, -ARC_R + 0.27);
+      g.save(); g.rotate(a); g.translate(0, -ARC_R + 0.27); g.scale(0.76, 0.76);
       g.beginPath(); g.moveTo(0, -0.23); g.lineTo(0.29, 0.19); g.lineTo(0, 0.57); g.lineTo(-0.29, 0.19); g.closePath();
       g.lineJoin = 'round'; g.lineWidth = 0.23; g.strokeStyle = BLACK; g.stroke();
       g.fillStyle = st.vent ? SUIT : '#fff9e3'; g.fill();

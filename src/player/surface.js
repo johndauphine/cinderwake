@@ -14,12 +14,13 @@ export const SURF = {
   plate: { color: 0x343b41, rough: 0.405, metal: 0.84, layer: LAYER.steel, tile: 0.42, wear: 0.8 },
   plateDark: { color: 0x232932, rough: 0.45, metal: 0.8, layer: LAYER.steel, tile: 0.36, wear: 0.65 },
   /** Faded hull paint on the salvaged hatch cover: the palest large shape on her. */
-  hatch: { color: 0x64776d, rough: 0.46, metal: 0.12, layer: LAYER.steel, tile: 0.34, wear: 0.95 },
+  hatch: { color: 0x607168, rough: 0.55, metal: 0.12, layer: LAYER.steel, tile: 0.34, wear: 0.95 },
   steel: { color: 0x8b8a86, rough: 0.36, metal: 1, layer: LAYER.turned, tile: 0.16, wear: 0.3 },
   iron: { color: 0x55555a, rough: 0.52, metal: 0.95, layer: LAYER.cast, tile: 0.2, wear: 0.6 },
+  valve: { color: 0x584740, rough: 0.51, metal: 0.93, layer: LAYER.cast, tile: 0.16, wear: 1, patina: 0.16 },
   brass: { color: 0x7c6440, rough: 0.46, metal: 1, layer: LAYER.cast, tile: 0.22, wear: 0.5, patina: 0.5 },
-  copper: { color: 0xc67a52, rough: 0.42, metal: 1, layer: LAYER.turned, tile: 0.12, wear: 0.4, patina: 0.8 },
-  quilt: { color: 0x625b4b, rough: 0.94, metal: 0, layer: LAYER.quilt, tile: 0.22, wear: 0.1 },
+  copper: { color: 0xe7945d, rough: 0.36, metal: 0.85, layer: LAYER.turned, tile: 0.12, wear: 0.25, patina: 0.72 },
+  quilt: { color: 0x655e4e, rough: 0.9, metal: 0, layer: LAYER.quilt, tile: 0.22, wear: 0.1 },
   canvas: { color: 0x5f5848, rough: 0.92, metal: 0, layer: LAYER.canvas, tile: 0.11, wear: 0.3 },
   /** Trousers: a darker, heavier cloth than the jacket, so the legs part from the trunk and the boots from the legs. */
   drill: { color: 0x45413a, rough: 0.96, metal: 0, layer: LAYER.canvas, tile: 0.14, wear: 0.2 },
@@ -65,6 +66,7 @@ uniform float uWet, uFade, uHeat; uniform vec3 uStripe, uRim;
 uniform vec4 uOccA[${SHADES}], uOccB[${SHADES}], uFloor;
 varying vec4 vSurf; varying vec4 vMask; varying vec3 vBind; varying vec3 vBindN; varying vec2 vDUv;
 vec3 suitAlb; vec4 suitDet; float suitRough, suitMetal, suitCav, suitHot, suitBead, suitOcc, suitFold;
+float suitCloth;
 // Two planar lookups in the bind pose, blended by facing: never swims and has no seams at uv edges.
 vec4 suitNoise(float s) {
   vec3 w = abs(vBindN); w.xz += 0.001; float k = smoothstep(0.35, 0.65, w.x / (w.x + w.z));
@@ -97,12 +99,18 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
 {
   int layer = int(vSurf.z + 0.5);
   bool cloth = layer == 1 || layer == 3 || layer == 7;
+  suitCloth = float(cloth);
+  // The weave vanishes before the quilted channels do. Use the actual
+  // footprint on the sleeve so oblique stitches soften before they sparkle.
+  float pixel = length(fwidth(vBind));
+  float nap = 1.0 - smoothstep(0.00065, 0.003, pixel);
   suitDet = texture(tDetail, vec3(vDUv, float(layer)));
   if (layer == 1) {
     vec4 weave = texture(tDetail, vec3(vDUv * 2.0, 7.0));
-    suitDet.xy += (weave.xy - 0.5) * 1.2;
+    suitDet.xy += (weave.xy - 0.5) * 0.76 * nap;
     suitDet.z += (weave.z - 0.5) * 0.16;
   }
+  if (cloth) suitDet.xy = mix(vec2(0.5), suitDet.xy, layer == 1 ? 0.74 + 0.13 * nap : 0.23 + 0.47 * nap);
   vec4 n1 = suitNoise(0.9), n2 = suitNoise(3.1), n3 = suitNoise(9.0);
   float ao = vMask.y, edge = vMask.x, hgt = suitDet.z;
   suitAlb = diffuseColor.rgb;
@@ -115,7 +123,7 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
   if (layer == 1 || layer == 7) {
     float ph = vDUv.y * (layer == 1 ? 21.0 : 13.0) + vDUv.x * 1.6 + (n1.y - 0.5) * 9.0;
     float pull = suitPull() * (0.45 + 0.55 * smoothstep(0.3, 0.7, n1.z));
-    suitFold = cos(ph) * 0.5 * pull;
+    suitFold = cos(ph) * 0.33 * pull * (1.0 - smoothstep(0.45, 2.6, fwidth(ph)));
     suitAlb *= mix(1.0, 0.68 + 0.36 * smoothstep(-0.95, 0.4, sin(ph)), pull);
   }
 
@@ -161,11 +169,56 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
     suitAlb = mix(suitAlb, vec3(0.07, 0.16, 0.135) * (0.75 + 0.5 * n3.x), green * 0.85);
     suitMetal = mix(suitMetal, 0.08, green * 0.9);
     suitRough = mix(suitRough, 0.84, green * 0.9);
+    // The brass locking ring carries a turned groove and the corresponding
+    // index cuts. Work in the ring's tilted plane in the bind pose.
+    if (layer == 5 && vBind.y > 1.48 && vBind.y < 1.62 && vMask.w > 0.45) {
+      vec2 yz = mat2(0.98769, -0.15643, 0.15643, 0.98769) * (vBind.yz - vec2(1.545, 0.0));
+      float ring = 1.0 - smoothstep(0.007, 0.011, abs(length(vec2(vBind.x / 1.08, yz.y)) - (0.198 - yz.x * 0.55)));
+      float groove = 1.0 - smoothstep(0.0009, 0.0019, abs(yz.x - 0.017));
+      float station = fract(atan(yz.y, vBind.x) * 11.45916 + 0.5);
+      float cuts = (1.0 - smoothstep(0.034, 0.082, abs(station - 0.5))) * smoothstep(0.005, 0.008, yz.x) * (1.0 - smoothstep(0.014, 0.016, yz.x));
+      float mark = ring * (groove + cuts) * (1.0 - smoothstep(0.002, 0.006, pixel));
+      suitAlb *= 1.0 - 0.79 * mark;
+      suitRough += 0.27 * mark - 0.09 * ring * smoothstep(0.018, 0.023, yz.x);
+    }
+    // Hands burnish the high points of the wheel, leaving oxide on the spokes.
+    if (layer == 5 && vMask.w > 0.14 && vMask.w < 0.18) {
+      float rub = smoothstep(0.48, 0.95, edge + (n3.x - 0.5) * 0.52 + (n2.y - 0.5) * 0.48);
+      suitAlb = mix(suitAlb, vec3(0.39, 0.34, 0.27), rub);
+      suitRough = mix(suitRough, 0.33, rub);
+    }
+  } else if (layer == 0) {
+    // Reconstruct coordinates on the salvaged hatch in metres. Nine iron
+    // dogs sit around the bead. Each stains the enamel where it bears down.
+    vec2 p = vec2(-vBind.z - 0.012, dot(vBind.xy - vec2(0.424, 1.547), vec2(-0.6, 0.8)));
+    float r = length(p);
+    float a = atan(p.y, p.x) - radians(128.0);
+    float sector = clamp(floor((a < -0.22 ? a + 6.283185 : a) / radians(35.5) + 0.5), 0.0, 8.0);
+    a = radians(128.0 + sector * 35.5);
+    vec2 dog = p - vec2(cos(a), min(sin(a), 0.09 / 0.134)) * 0.134;
+    float bed = 1.0 - smoothstep(0.010, 0.024, length(dog) + (n3.x - 0.5) * 0.012);
+    float weld = 1.0 - smoothstep(0.003, 0.011, abs(r - 0.094) + (n3.z - 0.5) * 0.006);
+    float streak = abs(abs(p.x + (n2.y - 0.5) * 0.006) - 0.05);
+    float leak = (1.0 - smoothstep(0.001, 0.010, streak)) * smoothstep(-0.05, 0.11, p.y);
+    float soot = clamp(0.73 * bed + 0.45 * weld + 0.65 * leak, 0.0, 1.0);
+    float scrape = smoothstep(0.52, 0.76, 0.60 * n3.y + 0.28 * n2.w + 0.20 * edge
+                            + 0.23 * smoothstep(0.147, 0.162, r) + 0.17 * bed);
+    suitAlb = mix(suitAlb * (0.71 + 0.49 * n2.y), vec3(0.043, 0.029, 0.019), soot);
+    suitAlb = mix(suitAlb, mix(vec3(0.095, 0.048, 0.02), vec3(0.26, 0.23, 0.18), scrape), scrape);
+    suitMetal = mix(suitMetal, 0.92, scrape);
+    suitRough += 0.25 * soot - 0.21 * scrape;
   } else {
     // Cloth and rubber fade and fray where they stand proud.
     float worn = smoothstep(0.55, 0.95, hgt * 0.55 + edge * 0.5 + (n2.y - 0.4) * 0.7) * vSurf.w * 2.0;
     suitAlb = mix(suitAlb, suitAlb * 1.65 + 0.012, clamp(worn, 0.0, 1.0));
     suitAlb *= cloth ? mix(layer == 1 ? 0.36 : 0.5, 1.08, layer == 1 ? smoothstep(0.15, 0.66, hgt) : smoothstep(0.15, 0.72, hgt)) : 0.8 + 0.3 * hgt;
+    if (layer == 1) {
+      // Capillary darkening just beyond the contact shadow, deep in
+      // the cinched batting. The high, dry crowns pick up the sky.
+      suitAlb *= mix(1.04, 0.31, edge);
+      suitAlb *= 0.9 + 0.21 * n2.y + (suitDet.w - 0.5) * 0.21;
+      suitRough -= edge * 0.11;
+    }
     // Binding and raised pick stitches along the grain of each webbing strip.
     if (layer == 3) {
       vec2 seam = vDUv * vec2(2.45, 6.0);
@@ -197,7 +250,7 @@ if (uFade < 0.999 && suitDither() > uFade) discard;
     // Shoulders and whatever faces the sky are soaked through, with an edge where the water has crept to.
     float soak = wet * smoothstep(0.42, 0.56, upF * 0.72 + runs * 0.3 + (n2.x - 0.5) * 0.45);
     suitAlb *= 1.0 - soak * 0.46;
-    suitRough = mix(suitRough, 0.52, soak * 0.75);
+    suitRough = max(0.78, mix(suitRough, 0.73, soak * 0.65));
   } else {
     float film = wet * clamp(upF * upF * 0.8 + runs, 0.0, 1.0);
     suitAlb *= 1.0 - film * 0.22 * (1.0 - suitMetal);
@@ -223,7 +276,7 @@ const FRAG_NORMAL = /* glsl */`
   vec3 T = q1p * s0.x + q0p * s1.x, B = q1p * s0.y + q0p * s1.y;
   float det = max(dot(T, T), dot(B, B)), k = det == 0.0 ? 0.0 : inversesqrt(det);
   vec2 d = suitDet.xy * 2.0 - 1.0 - vec2(0.0, suitFold);
-  normal = normalize(normal + (T * d.x + B * d.y) * k * (abs(vSurf.z - 1.0) < 0.1 ? 1.52 : 0.95));
+  normal = normalize(normal + (T * d.x + B * d.y) * k * 0.95);
   // Beads stand up from the plate: bump from the screen-space slope of their height, 1.4 mm at most.
   vec3 r1 = cross(q1, normal), r2 = cross(normal, q0);
   float dt = dot(q0, r1), hs = 0.0014;
@@ -259,7 +312,11 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
           float rim = pow(1.0 - clamp(dot(normal, vd), 0.0, 1.0), 3.5) * smoothstep(-0.1, 0.6, up);
           // Cool from the sky, warmer where the floor sends it back; where she touches cover or herself there is none.
           vec3 tone = mix(vec3(1.0, 0.82, 0.66), vec3(0.94, 1.0, 1.06), clamp(up * 0.5 + 0.5, 0.0, 1.0));
-          totalEmissiveRadiance += uRim * tone * suitCav * suitOcc * cwAmbient(-vViewPosition) * sky * (suitAlb * 0.08 + rim * 0.018);
+          float exposed = smoothstep(1.17, 1.62, vBind.y);
+          float fin = step(0.7, vMask.w);
+          vec3 bounce = tone * sky * (suitAlb * 0.08 + rim * (0.018 + 0.15 * exposed));
+          bounce += fin * vec3(0.34, 0.12, 0.046) * (0.35 + 0.65 * sky);
+          totalEmissiveRadiance += uRim * bounce * suitCav * suitOcc * cwAmbient(-vViewPosition);
         }`)
       .replace('#include <aomap_fragment>', `
         // Beside a furnace the lamp light would burn her out to one flat colour: roll the top off and keep the shape.
@@ -269,12 +326,19 @@ export function suitMaterial(ctx, { stripe = 0xc58a2a, wet = 0.75 } = {}) {
           float glint = max(max(reflectedLight.directSpecular.r, reflectedLight.directSpecular.g), reflectedLight.directSpecular.b), hotter = max(0.0, glint - 1.1);
           reflectedLight.directSpecular *= glint > 1.1 ? (1.1 + hotter / (1.0 + hotter * 0.7)) / glint : 1.0;
         }
+        // The nap breaks up direct furnace light. Keep the highlights on
+        // metal and the rain film intact.
+        if (suitCloth > 0.5) {
+          reflectedLight.directDiffuse /= 1.0 + 3.4 * max(0.0, reflectedLight.directDiffuse.r - 0.092);
+          reflectedLight.directSpecular *= 0.16;
+          reflectedLight.indirectSpecular *= 0.52;
+        }
         reflectedLight.indirectDiffuse *= suitCav * suitOcc;
         reflectedLight.directDiffuse *= mix(0.6, 1.0, suitOcc);
         reflectedLight.indirectSpecular *= clamp(pow(suitCav, 1.4) + 0.05, 0.0, 1.0) * mix(0.25, 1.0, suitOcc);
         reflectedLight.directSpecular *= mix(0.55, 1.0, suitCav);`);
   };
-  m.customProgramCacheKey = () => 'warden-suit-16';
+  m.customProgramCacheKey = () => 'warden-suit-17';
   return m;
 }
 
@@ -304,13 +368,13 @@ export function visorMaterial() {
         float cloud = sin(az * 3.1 + rift * 27.0) + sin(az * 11.9 + rift * 48.0);
         float cut = smoothstep(-0.12, 0.08, sin(az * 12.0) + 0.76 + rift * 3.1);
         vec3 sky = vec3(0.052, 0.098, 0.13) * overcast * (1.0 + 0.21 * cloud)
-                 + vec3(1.0, 0.59, 0.23) * dawn * (0.32 + 0.68 * cut);
+                 + vec3(1.24, 0.71, 0.29) * dawn * (0.32 + 0.68 * cut);
         float path = clamp(dot(normal, eye), 0.0, 1.0);
-        vec3 amber = vec3(0.15, 0.038, 0.003) * path * (1.0 - smoothstep(0.22, 0.61, vV.y));
+        vec3 amber = vec3(0.23, 0.062, 0.003) * path * (1.0 - smoothstep(0.22, 0.61, vV.y));
         outgoingLight = outgoingLight * (0.045 + seal * 0.31) + seal * (sky + amber * uGlow);
         #include <opaque_fragment>`)}`;
   };
-  m.customProgramCacheKey = () => 'warden-visor-3';
+  m.customProgramCacheKey = () => 'warden-visor-4';
   return m;
 }
 

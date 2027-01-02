@@ -1,7 +1,8 @@
 /** A soft dark patch under every foot that is near the ground, so that figures stand on the floor in shade as well as in sun. */
 import * as THREE from 'three';
 
-const MAX = 160;
+const MAX = 184;
+const TOES = [0, 2.2, -2.2];
 /** Half width and half length of the patch, and how far forward of the foot joint it lies. */
 const SOLE = { shard: [0.12, 0.13, 0], potter: [0.17, 0.25, 0.05], bellows: [0.3, 0.4, 0.06], saint: [0.5, 0.5, 0] };
 
@@ -31,6 +32,12 @@ export function createContact(ground) {
           if (dark < 0.01) continue;
           const wide = 1 + off * 1.5;
           mesh.setMatrixAt(n++, m.compose(p.set(x, y + 0.012, z), q, s.set(sole[0] * wide, dark, sole[1] * wide)));
+          if (e.type === 'saint' && off < 0.12) {
+            for (let j = 0; j < TOES.length && n < MAX; j++) {
+              const a = e.holds[i].heading + TOES[j], dx = Math.sin(a) * 0.36, dz = Math.cos(a) * 0.36;
+              mesh.setMatrixAt(n++, m.compose(p.set(x + dx, y + 0.012, z + dz), q, s.set(0.21, dark * 0.72, 0.21)));
+            }
+          }
         }
       }
       mesh.count = n;

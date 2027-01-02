@@ -82,8 +82,8 @@ export function hullgate(kit) {
     kit.fasten(G.slotScrew(0.0052), 'brass', bolts.map(([z, y]) => [s * 0.0395, y, z]), [s, 0, 0]);
   }
   // Recoil slide on top: jumps back with each bore and runs home on its spring, in plain sight of the shooter.
-  K(plate([[-0.034, 0.15, 0.002], [0.034, 0.15, 0.002], [0.034, 0.1625, 0.005], [0.024, 0.169, 0.005], [-0.024, 0.169, 0.005], [-0.034, 0.1625, 0.005]], 0.112, { plane: 'front', bevel: 0.0028, bevelSegs: 2 }), 'blackIron', { at: [0, 0, 0.073], bone: 'slide', tone: 0.8 });
-  for (let i = 0; i < 8; i++) K(plate(rect(-0.0024, -0.0026, 0.0024, 0.0026, 0.001), 0.04, { bevel: 0.001, lo: true }), 'brass', { at: [0, 0.1695, 0.034 + i * 0.0102], bone: 'slide', tone: 0.4 });
+  K(plate([[-0.034, 0.15, 0.002], [0.034, 0.15, 0.002], [0.034, 0.1625, 0.005], [0.024, 0.169, 0.005], [-0.024, 0.169, 0.005], [-0.034, 0.1625, 0.005]], 0.112, { plane: 'front', bevel: 0.0028, bevelSegs: 2 }), 'blackIron', { at: [0, 0, 0.073], bone: 'slide', tone: 0.8, look: LOOK.breech });
+  for (let i = 0; i < 8; i++) K(plate(rect(-0.0024, -0.0026, 0.0024, 0.0026, 0.001), 0.04, { bevel: 0.001, lo: true }), 'brass', { at: [0, 0.1695, 0.034 + i * 0.0102], bone: 'slide', tone: 0.4, look: LOOK.breech });
   for (const s of [-1, 1]) K(turn([[-0.052, 0], [-0.052, 0.0038], [0.018, 0.0038], [0.018, 0]], { segs: 16, round: 0.0006 }), 'brass', { at: [s * 0.0225, 0.1585, 0], tone: 0.85, wear: 0.8 });
   // Under the slide: a dark port with two charges in it, seen only while the breech stands open.
   K(plate(rect(0.064, -0.031, 0.1275, 0.031, 0.004), 0.002, { plane: 'top', bevel: 0.0005, lo: true }), 'blackIron', { at: [0, 0.1562, 0], tone: 0.02, micro: true });

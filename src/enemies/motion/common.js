@@ -71,6 +71,9 @@ export function plantAll(e, homes, ground) {
 export function gait(e, dt, o, ground, onStep) {
   const c = Math.cos(e.yaw), s = Math.sin(e.yaw), f = e.feet, sc = o.scale || 1;
   const stance = (1 - o.swing) / o.hz;
+  // A step requested by a blocked foot must also wait for enough support.
+  let up = 0;
+  if (o.maxUp) for (let i = 6; i < f.length; i += FOOT) if (f[i] >= 0) up++;
   e.phase = (e.phase + dt * o.hz) % 1;
   const aim = (i, x, z, left) => {
     const T = left * (o.swing / o.hz), h = e.holds[i], wx = x + e.vel.x * T, wz = z + e.vel.z * T;
@@ -85,7 +88,13 @@ export function gait(e, dt, o, ground, onStep) {
     const p = (e.phase + o.offsets[i]) % 1;
     if (f[k + 6] < 0) {
       const err = Math.hypot(x - f[k], z - f[k + 2]);
-      if ((p < o.swing && err > o.slack) || err > (o.late ?? o.slack * 4 + 0.3) || hold?.again) { if (hold) hold.again = false; f[k + 3] = f[k]; f[k + 4] = f[k + 1]; f[k + 5] = f[k + 2]; f[k + 6] = 0; if (hold) aim(i, rawX, rawZ, 1); }
+      if (o.maxUp && up >= o.maxUp) continue;
+      if ((p < o.swing && err > o.slack) || err > (o.late ?? o.slack * 4 + 0.3) || hold?.again) {
+        up++;
+        if (hold) hold.again = false;
+        f[k + 3] = f[k]; f[k + 4] = f[k + 1]; f[k + 5] = f[k + 2]; f[k + 6] = 0;
+        if (hold) aim(i, rawX, rawZ, 1);
+      }
       continue;
     }
     const before = f[k + 6];

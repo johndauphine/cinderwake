@@ -45,3 +45,17 @@ export function glyph(name, cls = '') {
   return `<svg class="g ${cls}" viewBox="0 0 24 24" aria-hidden="true">${line && `<path d="${line}"/>`}${solid && `<path class="s" d="${solid}"/>`}</svg>`;
 }
 export const stamp = (name) => `<div class="stamp">${glyph(name)}</div>`;
+
+// Paired porcelain cheeks with an exposed molten seam. The seam drains as the plate cracks.
+export const PLATE = `<svg viewBox="0 0 36 38">
+  <path fill="#160f0c" stroke="#050909" stroke-width="2" d="M3 7L12 2H24L33 7L35 19L27 31L18 36L9 31L1 19Z"/>
+  <g class="f_"><path fill="#f7591d" d="M9 10L18 4L27 10L28 21L18 34L8 21Z"/>
+    <path fill="#ffe397" d="M18 8L23 17L18 28L13 17Z"/><path fill="#fffbe2" d="M17 12L20 17L18 22L16 17Z"/></g>
+  <g class="shell">
+    <path fill="#8faba9" d="M3 7L12 2H24L33 7L35 19L27 31L18 36L9 31L1 19ZM18 6L11 13L12 22L18 32L24 22L25 13Z" fill-rule="evenodd"/>
+    <path fill="#e6e4cd" d="M3 7L12 2H24L33 7L25 13L18 6L11 13L2 17ZM2 20L11 15L11 23L16 32L8 27ZM34 20L25 15L25 23L20 32L28 27Z"/>
+    <path fill="none" stroke="#fff8e5" stroke-width="1.7" d="M3 12L4 8L12 3H24L31 7"/>
+    <path class="crack" d="M7 5L11 9L7 12L12 17M33 21L28 21L29 25L23 24"/>
+  </g>
+  <path class="x" d="M6 7L16 17L13 20L26 32M31 7L25 15L26 17L9 32"/>
+</svg>`;

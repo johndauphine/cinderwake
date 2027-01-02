@@ -116,12 +116,12 @@ export function buildLayers(N) {
       const wu = u + (broad[i] - 0.5) * 0.03, wv = v + (broad[mod(i + (N >> 1) * N, N * N)] - 0.5) * 0.03;
       const a = (wu + wv) * 2, b = (wu - wv) * 2, da = tri(a + 0.5), db = tri(b + 0.5);
       const ch = Math.min(da, db), run = da < db ? b : a, fill = 0.85 + 0.3 * broad[i];
-      const puff = (1 - Math.exp(-ch * 4.1)) * 0.7 * fill, near = sstep(0.4, 0.02, ch);
-      const pucker = Math.sin((run * 6 + broad[i] * 2) * Math.PI * 2) * near * sstep(0, 0.08, ch) * 0.05;
-      const stitch = sstep(0.031, 0.009, ch) * sstep(0.30, 0.48, tri(run * 15));
-      return [0.116 + puff + pucker + stitch * 0.22, 0.55 + (broad[i] - 0.5) * 0.4 - stitch * 0.1];
+      const puff = (1 - Math.exp(-ch * 8.2)) * 0.48 * fill + 0.24 * Math.sqrt(da * db);
+      const pucker = Math.sin((run * 6 + broad[i] * 2) * Math.PI * 2) * sstep(0.34, 0.025, ch) * sstep(0, 0.08, ch) * 0.046;
+      const stitch = sstep(0.028, 0.009, ch) * sstep(0.27, 0.49, tri(run * 14));
+      return [0.09 + puff + pucker + stitch * 0.48, 0.56 + (broad[i] - 0.5) * 0.45 - stitch * 0.29];
     });
-    write(LAYER.quilt, h, r, 13);
+    write(LAYER.quilt, h, r, 16);
   }
   // Moulded rubber: fine grain, scuffs.
   {

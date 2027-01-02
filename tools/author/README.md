@@ -11,16 +11,22 @@ blender --background --factory-startup --offline-mode --python-exit-code 1 --pyt
 blender --background --factory-startup --offline-mode --python-exit-code 1 --python tools/author/foundry.py
 blender --background --factory-startup --offline-mode --python-exit-code 1 --python tools/author/weapons.py
 blender --background --factory-startup --offline-mode --python-exit-code 1 --python tools/author/water.py
+blender --background --factory-startup --offline-mode --python-exit-code 1 --python tools/author/suit.py
+blender --background --factory-startup --offline-mode --python-exit-code 1 --python tools/author/kiln.py
+blender --background --factory-startup --offline-mode --python-exit-code 1 --python tools/author/sluice.py
 ```
 
 Make sure the destination folders exist in the game tree. Each script creates a fresh scene and writes only its own generated modules. To save a separate working scene, append `--python-expr "import bpy; bpy.ops.wm.save_as_mainfile(filepath='/absolute/path/part.blend')"` with a new absolute filename. Use a separate Blender process for each script. Running a generator within a Blender editing session can discard unsaved scene edits.
 
 | Generator | Parts | Output under src |
 |---|---|---|
-| cast | Pressure glass, skid, inlay and ceramic pendant | player/plates.js, enemies/molds.js |
-| foundry | Outcrop, roof remnants, chipped bricks | world/foundry.js |
-| weapons | Slide, muzzle, braided cable fittings | weapons/tooling.js |
-| water | Fluted liquid jet and separate bead | vfx/splash.js |
+| cast | Pressure glass, skid, inlay, handwheel, ceramic pendant and iron clevis | player/plates.js, enemies/molds.js |
+| foundry | Outcrop, roof remnants, chipped bricks, hose coupling and peeled band | world/foundry.js |
+| weapons | Slide, muzzle, pawl, harpoon, braided cable and fittings | weapons/tooling.js |
+| water | Fluted liquid jet, separate bead and breaking wave sheet | vfx/splash.js |
+| suit | Upper sleeve, side gusset and copper vane | player/suit.js |
+| kiln | Lantern vane, Saint tread, Bellows cowl and ceramic splinter | enemies/kiln.js |
+| sluice | Falling sheet, splash fan, stop valve and wheel | world/sluice.js |
 
 Edit the modeling script to change a part. Each script exports before arranging the pieces for display. The scene files in the review package show the meshes for inspection. The game applies its own materials, motion and lighting.
 

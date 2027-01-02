@@ -4,7 +4,8 @@
  * axis behind it, against each other; they lock together and glow when it holds a veil on an ally.
  */
 import { Rig } from '../pose.js';
-import { HALF, forward, lug, cable } from './parts.js';
+import { vane } from '../kiln.js';
+import { HALF, forward, lug, cable, cast } from './parts.js';
 
 export const DIM = { hover: 2.3, tail: 0.15 };
 
@@ -84,18 +85,27 @@ export function sculpt(s) {
   });
 
   // Hoops: square iron bar, both snapped, facing forwards, with shards still clamped to them that stream back.
+  const fin = cast(vane(), (p, n) => 0.55 * Math.abs(n.x) + 0.6 * Math.max(0, p.y), (p, n) => n.z < -0.6 ? 1 : 0);
   const hoop = (r, bar, a0, a1, shards) => s.at({ r: [-HALF, 0, 0] }, () => {
     const pts = [], n = Math.round((a1 - a0) / 0.22);
     for (let i = 0; i <= n; i++) { const a = a0 + ((a1 - a0) * i) / n, k = i === 0 || i === n ? 0.35 : 1; pts.push({ p: [Math.sin(a) * r, 0, Math.cos(a) * r], w: bar * (s.fine ? 1.32 : 1) * k, h: bar * (s.fine ? 1.26 : 0.8) * k, e: 6 }); }
+    s.ware = 8;
     s.use(r > 0.5 ? 'brass' : 'iron').loft(pts, { segs: 8, steps: 2, up: [0, 1, 0] });
+    s.ware = 0;
     s.use('brass'); for (const a of [0, Math.PI]) s.at({ p: [Math.sin(a) * r, 0, Math.cos(a) * r], r: [HALF, 0, 0] }, () => s.drum(0.026, -0.032, 0.032, { segs: 10, bevel: 0.004 }));
     for (const [a, w, up, down, mat] of shards) s.at({ r: [0, a, 0] }, () => s.use(mat).slab([
       [[-w * 0.4, -down, r + 0.02], [w * 0.1, -down * 1.2, r + 0.035], [w * 0.5, -down * 0.7, r + 0.01]],
       [[-w, 0, r + 0.012], [0, 0, r + 0.045], [w, 0, r + 0.0]],
       [[-w * 0.7, up * 0.8, r - 0.02], [-w * 0.1, up, r + (s.fine ? 0.105 : 0)], [w * 0.4, up * 0.6, r - 0.03]]], { ...slab, t: 0.013, snap: { t: 0.03, b: 0.03 } }));
   });
-  b('ringA'); hoop(0.45, 0.028, -0.5, 4.1, [[HALF, 0.11, 0.3, 0.05, 'white'], [3.5, 0.08, 0.2, 0.06, 'celadon']]);
+  // Opposed arcs form one open oval when locked. The flared vanes carry
+  // its outline beyond the shoulders of the machine it guards.
+  b('ringA').at({ s: [-1, 1, 1] }, () => {
+    hoop(0.45, 0.028, -0.5, 4.1, [[3.5, 0.08, 0.2, 0.06, 'celadon']]);
+    s.use('white').at({ p: [0.463, 0, 0], s: [1.18, 0.95, 1.0] }, () => s.emit(...fin));
+  });
   b('ringB'); hoop(0.58, 0.031, 0.0, 3.3, [[0.5, 0.14, 0.36, 0.06, 'white'], [2.7, 0.1, 0.27, 0.06, 'celadon']]);
+  s.use('celadon').at({ p: [0.592, 0, 0] }, () => s.emit(...fin));
 
   // Tail: a chain of iron links with a splinter wedged in each, ending in a barb.
   for (let i = 0; i < 5; i++) {

@@ -148,6 +148,96 @@ def roof(name, cuts, seed):
     return obj
 
 
+def peeled_band():
+    """The last metre of the upper hoop, ripped outwards through a rivet hole.
+    The free end twists as it folds down, with one corner almost sheared off."""
+    verts, faces = [], []
+    rows = [(-.12, 0), (0, 0), (.15, 0), (.26, 0), (.34, 0),
+            (.36, .037), (.41, .05), (.46, .046), (.49, 0),
+            (.55, 0), (.68, 0), (.79, 0), (.92, 0)]
+    columns = []
+    for i, (dist, hole) in enumerate(rows):
+        col = []
+        for j, y in enumerate([-.12, -.086, -hole, hole, .071, .12]):
+            if j == 3 and hole == 0:
+                col.append(col[-1])
+                continue
+            u = dist
+            if i == len(rows) - 1:
+                u += [.07, -.1, -.02, 0, -.065, .03][j]
+            bend = max(u, 0)
+            twist = bend * bend * 1.4
+            x = u - .26 * bend ** 3 + sin(twist) * y
+            drop = -.62 * bend ** 2 + (y * cos(twist))
+            z = -.51 * bend ** 3 - y * sin(twist) - .014 * sin(u * 14)
+            col.append(len(verts))
+            verts.append((x, drop, z))
+        if columns:
+            a = columns[-1]
+            for k in range(5):
+                if k == 2 and (hole or rows[i - 1][1]):
+                    continue
+                face = tuple(dict.fromkeys([a[k], a[k + 1], col[k + 1], col[k]]))
+                if len(face) > 2:
+                    faces.append(face)
+        columns.append(col)
+    mesh = bpy.data.meshes.new('Twisted hoop end')
+    mesh.from_pydata(verts, [], faces)
+    obj = part('Buckled tension band', mesh, (.19, .12, .087))
+    steel = obj.modifiers.new('Rolled iron', 'SOLIDIFY')
+    steel.thickness = .046
+    steel.offset = 0
+    return obj
+
+
+def coupling():
+    """Crimped brass socket. The two rows of diamond teeth project above the
+    recessed sleeve. Wrench flats and the inner land are cut on the same axis."""
+    n = 18
+    verts, faces = [], []
+    # Position, radius and optional machining operation.
+    profile = [
+        (-.103, .031, ''), (-.098, .039, ''), (-.086, .04, ''),
+        (-.082, .037, ''), (-.03, .037, ''), (-.025, .041, ''),
+        (-.019, .04, ''), (-.012, .033, ''), (.005, .033, ''),
+        (.014, .046, 'flat'), (.047, .046, 'flat'), (.053, .038, ''),
+        (.06, .038, ''), (.066, .048, ''), (.074, .049, ''),
+        (.104, .049, 'knurl'), (.134, .049, 'knurl'), (.139, .046, ''),
+        (.143, .033, ''), (.161, .032, ''), (.166, .027, ''),
+        (.163, .022, ''), (.119, .021, ''),
+    ]
+    for row, (y, radius, op) in enumerate(profile):
+        for i in range(n):
+            a = i * tau / n
+            r = radius
+            if op == 'flat':
+                r = radius / cos((a % (pi / 3)) - pi / 6)
+            verts.append((r * cos(a), y, r * sin(a)))
+    for row, (y, radius, op) in enumerate(profile[1:], start=1):
+        for i in range(n):
+            a = (row - 1) * n + i
+            b = (row - 1) * n + (i + 1) % n
+            quad = [a, a + n, b + n, b]
+            if op == 'knurl':
+                peak = len(verts)
+                theta = (i + .5) * tau / n
+                verts.append((.051 * cos(theta), y - .015, .051 * sin(theta)))
+                for k, corner in enumerate(quad):
+                    faces.append((corner, quad[(k + 1) % 4], peak))
+            else:
+                faces.append(tuple(quad))
+    faces.append(tuple(range((len(profile) - 1) * n, len(profile) * n))[::-1])
+    mesh = bpy.data.meshes.new('Crimped brass coupling')
+    mesh.from_pydata(verts, [], faces)
+    for poly in mesh.polygons:
+        poly.use_smooth = len(poly.vertices) == 4 and profile[poly.vertices[0] // n][2] != 'flat'
+    for edge in mesh.edges:
+        a, b = edge.vertices
+        if a // n == b // n:
+            edge.use_edge_sharp = True
+    return part('Diamond knurl and recessed nozzle', mesh, (.63, .39, .13))
+
+
 parts = {
     'outcrop': stack(),
     'roofCurl': roof('Peeled corner', [
@@ -169,13 +259,15 @@ parts = {
     'halfBrick': spall('Spalled half', 21, .174, [
         (-1, 1, 1, .013), (1, 1, 1, .055), (1, -1, -1, .041), (-1, -1, 1, .021),
     ]),
+    'coupling': coupling(),
+    'peeledBand': peeled_band(),
 }
 export('world/foundry.js', parts)
 
 # Separate the pieces for inspection. These transforms don't enter the game.
 for obj, at in zip(parts.values(), [
     (-14, 0, 2.8), (0, 1.8, 1.86), (0, -1.8, 1.86),
-    (-.48, 0, .06), (0, 0, .06), (.46, 0, .06),
+    (-.48, 0, .06), (0, 0, .06), (.46, 0, .06), (.73, 0, .103), (1.09, 0, .86),
 ]):
     obj.rotation_euler.x = pi / 2
     obj.location = at
