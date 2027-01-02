@@ -1,0 +1,9 @@
+[
+    {
+        "wait":  130000,
+        "js":  "(()=\u003e{const s=__cw.systems,L=window.__L={log:[],t0:performance.now(),worst:0,frames:0,errs:[],leftover:[],cores:0};const T=()=\u003e+((performance.now()-L.t0)/1000).toFixed(1);addEventListener(\u0027error\u0027,e=\u003eL.errs.push(String(e.message).slice(0,160)));__cw.events.on(\u0027boss:core\u0027,()=\u003eL.cores++);let last=\u0027\u0027,lt=performance.now();(function f(){const n=performance.now();L.worst=Math.max(L.worst,n-lt);lt=n;L.frames++;requestAnimationFrame(f)})();setInterval(()=\u003e{try{const h=s.horde,p=s.player;if(p.hp\u003e0)p.hp=p.maxHp||100;const live=(s.enemies.list||[]).filter(e=\u003ee.hp\u003e0\u0026\u0026!e.dead);const k=h.wave+\u0027:\u0027+h.phase;if(k!==last){last=k;L.log.push([T(),k,live.length,Math.round(L.worst),L.frames]);L.worst=0;L.frames=0;if(h.phase===\u0027clear\u0027\u0026\u0026live.length)L.leftover.push(k)}if(h.choices\u0026\u0026h.choices.length){const c=document.querySelector(\u0027button.card\u0027);if(c)c.click()}else if(h.phase===\u0027build\u0027)h.skip();else if(h.phase===\u0027combat\u0027){for(const c of live.slice(0,2)){const q=c.pos.clone();q.y+=1;let part=\u0027body\u0027,dmg=400;if(c.type===\u0027saint\u0027){const pl=(c.plates||[]).find(x=\u003ex.part.startsWith(\u0027core\u0027)\u0026\u0026!x.state);dmg=600;if(pl)part=pl.part}s.enemies.damage(c,{point:q,normal:q.clone().set(0,1,0),dir:q.clone().set(0,0,1),damage:dmg,part,weapon:\u0027tidebreaker\u0027,source:\u0027player\u0027})}}}catch(x){if(L.errs.length\u003c8)L.errs.push(String(x.stack||x).slice(0,300))}},180);return 1})()"
+    },
+    {
+        "js":  "JSON.stringify({log:__L.log,cores:__L.cores,errs:__L.errs,leftover:__L.leftover,now:[__cw.systems.horde.wave,__cw.systems.horde.phase,(__cw.systems.enemies.list||[]).map(e=\u003ee.type+\u0027:\u0027+Math.round(e.hp))],mem:__cw.renderer.info.memory})"
+    }
+]

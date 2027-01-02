@@ -1,0 +1,36 @@
+[
+    {
+        "wait":  1500,
+        "out":  "shots/now/r4f_title.jpg",
+        "js":  "1"
+    },
+    {
+        "wait":  3500,
+        "out":  "shots/now/r4f_start.jpg",
+        "js":  "(()=\u003e{const K=(t,c)=\u003edispatchEvent(new KeyboardEvent(t,{code:c,bubbles:true}));const tap=(c,d=80)=\u003e{K(\u0027keydown\u0027,c);setTimeout(()=\u003eK(\u0027keyup\u0027,c),d)}; const b=[...document.querySelectorAll(\u0027button\u0027)].find(b=\u003e/hold the foundry/i.test(b.textContent));if(b)b.click();return b?b.textContent.trim():\u0027no start button\u0027})()"
+    },
+    {
+        "wait":  1100,
+        "js":  "(()=\u003e{const K=(t,c)=\u003edispatchEvent(new KeyboardEvent(t,{code:c,bubbles:true}));const tap=(c,d=80)=\u003e{K(\u0027keydown\u0027,c);setTimeout(()=\u003eK(\u0027keyup\u0027,c),d)}; const p=__cw.systems.player.pos;window.__a=p.clone();K(\u0027keydown\u0027,\u0027KeyW\u0027);setTimeout(()=\u003eK(\u0027keyup\u0027,\u0027KeyW\u0027),900);return 1})()"
+    },
+    {
+        "wait":  1200,
+        "js":  "(()=\u003e{const K=(t,c)=\u003edispatchEvent(new KeyboardEvent(t,{code:c,bubbles:true}));const tap=(c,d=80)=\u003e{K(\u0027keydown\u0027,c);setTimeout(()=\u003eK(\u0027keyup\u0027,c),d)}; tap(\u0027KeyF\u0027);return 1})()"
+    },
+    {
+        "wait":  1200,
+        "js":  "(()=\u003e{const K=(t,c)=\u003edispatchEvent(new KeyboardEvent(t,{code:c,bubbles:true}));const tap=(c,d=80)=\u003e{K(\u0027keydown\u0027,c);setTimeout(()=\u003eK(\u0027keyup\u0027,c),d)}; tap(\u0027Space\u0027);return 1})()"
+    },
+    {
+        "wait":  1300,
+        "js":  "(()=\u003e{const K=(t,c)=\u003edispatchEvent(new KeyboardEvent(t,{code:c,bubbles:true}));const tap=(c,d=80)=\u003e{K(\u0027keydown\u0027,c);setTimeout(()=\u003eK(\u0027keyup\u0027,c),d)}; tap(\u0027Digit2\u0027);return 1})()"
+    },
+    {
+        "wait":  3000,
+        "out":  "shots/now/r4f_flask.jpg",
+        "js":  "(()=\u003e{const K=(t,c)=\u003edispatchEvent(new KeyboardEvent(t,{code:c,bubbles:true}));const tap=(c,d=80)=\u003e{K(\u0027keydown\u0027,c);setTimeout(()=\u003eK(\u0027keyup\u0027,c),d)}; tap(\u0027KeyG\u0027,700);return 1})()"
+    },
+    {
+        "js":  "JSON.stringify({moved:+__a.distanceTo(__cw.systems.player.pos).toFixed(2),weapon:__cw.systems.weapons.hud.id,flasks:__cw.systems.weapons.flasks,phase:__cw.systems.horde.phase,hp:__cw.systems.player.hp})"
+    }
+]

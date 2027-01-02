@@ -1,7 +1,6 @@
 # CINDERWAKE: handoff
 
-Written 1 January 2027 so that ChatGPT (Astra 6.3), or any developer, can take over. Live code described here is
-commit `e648b1f` on `main`.
+Updated 2 January 2027. Start from the latest published game on `main`.
 
 ## 1. Start here
 
@@ -10,20 +9,17 @@ Three.js r188 and WebGL2, as plain ES modules with no build step.
 
 - **Play:** https://johndauphine.github.io/cinderwake/
 - **Code:** https://github.com/johndauphine/cinderwake (public, branch `main`)
-- **State:** playable from the title screen through repeated waves and a boss every fifth wave. Work is paused at the
-  owner's request. No automated process is running.
+- The game is playable from the title screen through repeated waves, with a boss every fifth wave.
 
 Read in this order: this file, `DESIGN.md` (the art bible and the contracts between systems, which are binding),
 `docs/BUILDER.md` (working rules), `docs/CRITIC.md` (how work is judged), then `src/main.js` and `src/core/`.
 
-**Before changing anything, know these five things:**
+### Before making changes
 
-1. **Every push to `main` is a release.** GitHub Pages serves that branch straight to players. Test first (section 6).
-2. **Do not resume the unfinished work until the owner asks.** Ask which part they want first.
-3. **The unfinished work is not on `main`.** It is on the branch `unfinished-work` (section 5).
-4. **Never copy an unfinished file over a live one without checking section 5.** Some are older than the controller fixes
-   and would break the gamepad again.
-5. **Originality is a hard rule** (`DESIGN.md` section 0).
+1. Every push to `main` releases the game on GitHub Pages. Test the proposed release first (section 6).
+2. Use a clean working copy of the latest `main`. Leave existing local experiments and review captures in place.
+3. Preserve both gamepad layouts described in section 4. Check older examples against the current input code.
+4. Follow the originality requirements in section 0 of `DESIGN.md`.
 
 ## 2. What the owner asked for
 
@@ -44,10 +40,13 @@ Decisions already made. Do not reverse them without asking:
 
 The owner also asked to be told new review scores whether good or bad, and to see screenshots when a round of work lands.
 
-## 3. How good it is now
+## 3. Historical review scores
 
-Reviewers score 1 to 10 against shipped big-budget games. The overall is the mean of the three lowest categories, and
-8 passes. **Nothing has passed yet.** Originality passed in every area.
+These rounds predate the current title screen and Blender artwork. They document earlier feedback.
+For a current assessment, capture the published build and follow `docs/CRITIC.md`.
+
+Reviewers score 1 to 10 against shipped big-budget games. The overall score is the mean of the three lowest categories.
+The target is 8. Originality passed in every area in these rounds.
 
 | Area | Round 4 | Round 5 | What gave it away first in round 5 |
 | --- | --- | --- | --- |
@@ -60,10 +59,9 @@ Reviewers score 1 to 10 against shipped big-budget games. The overall is the mea
 | Effects | 5.2 | 5.0 | Round smoke balls; dry dust from puddle hits |
 | **Average** | **6.2** | **6.1** | |
 
-Round 6 has not been run. Some defects below were worked on after these scores, live or unfinished, so look at the
-current game before fixing one.
+### Issues reported in the earlier round 5
 
-### Main defects from round 5
+Check each issue against the current build before treating it as an open task.
 
 - **Hero:** open back and missing head when down; the camera jumps and swaps shoulder when running past cover; torso and
   stowed guns stay frozen over moving legs; aiming beside a wall fills half the screen; lumpy left forearm and hand; feet
@@ -122,72 +120,16 @@ The owner plays with an Xbox Series controller over **Bluetooth**. Browsers on W
 order, which once locked the view straight up. `createStandard()` in `src/core/input.js` corrects it. Any gamepad change
 must be tested with both the standard order and that raw order. There is no rumble.
 
-## 5. Unfinished work
+## 5. Current baseline
 
-None of this is live. It is on the branch **`unfinished-work`**, in the folder `unfinished/`. That branch is `main` plus this
-folder, and pushing to it does not change the game players see.
+The title screen, loading improvements, updated foundry and character art, and revised sprint and shoulder roll are on
+`main`. The Blender source and rebuild instructions are in [tools/author](../tools/author/README.md).
+Players do not need Blender.
 
-```
-git fetch origin
-git switch unfinished-work
-```
-
-Each folder holds only the files that piece changes, at the paths they will have in the game. For example,
-`unfinished/enemies/src/enemies/kit.js` is meant for `src/enemies/kit.js`. Review pictures are in `pictures/`.
-
-| Piece | Folder in `unfinished/` | What is left |
-| --- | --- | --- |
-| Title screen and faster loading, render half | `title-render/`, `title-patches/` | Memory use in waves 1 and 5, a puddle reflection fix (`cwReflect`), final timing |
-| Title screen and faster loading, HUD half | `title-hud/` | Two cold loads in a row with the worst frame of the first fight under 50 ms |
-| Effects, step 2 | `effects/` (also holds its baking tools) | Judge the `s2_*` strips at full size; two 1440p runs through wave 6; find a 75 ms frame about 1 s into the boss wave |
-| Enemies | `enemies/` | Pale gaps in the shells (`shell()` in `kit.js`), triangle check, then a live wave. Covers the boss turning, the Potter, the Lantern and hit marks |
-| Hero | `hero/` | Compare the 15 before/after pairs (`r8f_*`), cut the lean at the start of a sprint from 17.1° to 15° or less, regression test, then a fresh review |
-| Arena | `arena/` | Check the `r17_*` pictures, then measure. Last count: 3,461,352 triangles and 668 draws, which is over the draw target |
-| Waves and perk cards | `waves-cards/` | Waves are unmeasured. Cards use real in-game pictures, not cartoon art; the `ph3_*` pictures are unreviewed |
-
-**Working on the owner's own computer?** Use a fresh clone of this repository. The original project folder there still has
-loose copies of the unfinished work (`src/player_next/`, `src/vfx_next/`, `src/weapons_r5/`, `assets/vfx_next/`), uncommitted
-edits in `tools/`, and about 26 GB of old review pictures in `shots/`. Do not delete anything in it without asking.
-
-Two more folders help: `merge-base/` has the live files from just before the current gamepad code, and `tests/` has the test
-steps from section 6.
-
-### Merging it
-
-Checked on 1 January 2027 with trial merges in scratch copies. The merged results have **not** been run as a game.
-
-Unless listed below, a file can replace the live one, because the live one had not changed since. That stops being true
-once the first piece goes live, so merge each later piece against the version it was made from, commit `e648b1f`.
-
-**Keep the gamepad fixes.** Some pieces were started before the current gamepad code:
-
-- `src/core/input.js`: **keep the live file.** The only change the title work needs is `export` in front of
-  `const DEFAULTS`.
-- `src/player/mover.js`: **keep the live file.** No piece changes it.
-- `src/hud/menus.js`: one conflict, in the gamepad polling function. Keep the live lines and change the last one to
-  `if (!p || !s || api.asleep) return;`. The base is the version in commit `c8b3d17`.
-- `src/horde/index.js`, `src/hud/bindings.js`, `src/hud/index.js` and `src/player/index.js`: use a three-way merge with the copy
-  in `merge-base/` as the base. They merge cleanly. Copying them over would lose gamepad code.
-
-**Pieces that belong together or overlap:**
-
-- Release both title halves together. Also apply `r9_world.patch` and `r9_player.patch` from `title-patches/`; both fit the
-  live code. `title-hud/tools/title.py` makes the title picture.
-- The perk cards are built on top of the HUD half, so release that first.
-- Title work and arena: `r9_world.patch` does not fit the arena's `kit.js` and `shell.js`. Merge those by hand.
-- Title work and effects step 2: both change `atlas.js`, `flipbooks.js` and `index.js` in `src/vfx/`. Merge those by hand.
-- Title work and hero: `r9_player.patch` also fits on top of the hero files.
-
-### Suggested order
-
-1. Title screen and faster loading, both halves together.
-2. Effects step 2.
-3. Enemies, then the hero, then the arena.
-4. Waves and perk cards.
-5. A full round 6 review, starting with the hero.
-
-Release one piece at a time so that a problem can be traced and undone. Never merge the whole `unfinished-work` branch into
-`main`: that would publish the `unfinished/` folder along with the game.
+The older experiments are archived locally. No separate branch is needed to build, play or test the game.
+Start new work from the current game and reproduce issues there first. For performance checks, record resolution,
+quality, GPU, power mode and the longest frames alongside average frame rate. Intermittent stalls have occurred
+even on runs with a high average frame rate.
 
 ## 6. Running, testing and releasing
 
@@ -197,13 +139,13 @@ You need Python 3 and a desktop browser. Three.js comes from a CDN, so you must 
 python tools/serve.py 8123
 ```
 
-Then open http://localhost:8123/. Start it again if it is not running; it was stopped with the rest of the work.
+Then open http://localhost:8123/.
 
 `tools/capture.py` drives the game in headless Microsoft Edge on Windows, saves screenshots, and reports errors:
 
 ```
 python tools/capture.py --url "/?shot=vista" --out shots/vista.png
-python tools/capture.py --url "/?autostart=1" --steps <steps.json> --logs
+python tools/capture.py --url "/" --cold --steps tests/r4f.json --logs
 ```
 
 Use `--cold` for a first visit with no saved shaders, `--solo` for anything timed, and `--port` for another server. A game in
@@ -221,10 +163,35 @@ Test an exact copy of the files that will be committed, served from a separate f
 5. Check that no `unfinished/`, `_next`, `_r5` or `shots/` files are included, and no personal names, emails or local paths.
 6. Commit, push, then load the public page and check it again.
 
-The step files used for this are in `unfinished/tests/` on the `unfinished-work` branch: `r4f.json` (1), `cw_bot6.json` (2), `cw_stand1.json` and
-`cw_stand5.json` (3), `cw_public.json` (6), and `pages_serve.py`, a server that mimics GitHub Pages.
+### Release tests
 
-### Last results, for comparison
+The [test files](../tests/) are included on `main`. Run the local checks from a clean export of the proposed release.
+For case-sensitive file checks, use this server in place of `tools/serve.py`. Run it from the export root in one
+terminal, then run the capture commands in a second terminal from the same folder.
+
+```sh
+python -B tests/pages_serve.py 8123 . tools
+```
+
+```sh
+python tools/capture.py --url "/" --cold --steps tests/r4f.json --logs
+python tools/capture.py --url "/?autostart=1" --steps tests/cw_bot6.json --solo --logs
+python tools/capture.py --url "/?autostart=1" --steps tests/cw_stand1.json --logs
+python tools/capture.py --url "/?autostart=1" --steps tests/cw_stand5.json --logs
+```
+
+Check the reported steps against the criteria above. The wave script simulates combat. Confirm wave 6 clears,
+all three boss cores break, and there are no errors or leftover enemies. Inspect the server report at
+[the local request log](http://localhost:8123/__log) for missing files. Save any local screenshots you need
+before the public check, which reuses some of the same output names.
+
+After deployment, check the public page from a fresh browser profile.
+
+```sh
+python tools/capture.py --url "https://johndauphine.github.io/cinderwake/" --cold --steps tests/cw_public.json --logs
+```
+
+### Historical results before the title and loading changes
 
 | Check | Result |
 | --- | --- |
@@ -233,7 +200,7 @@ The step files used for this are in `unfinished/tests/` on the `unfinished-work`
 | Standing still, wave 1 / boss wave | 47.8 s / 39.2 s |
 | First visit download | 147 MB in 234 files |
 
-### Never checked, or not finished
+### Earlier testing gaps to verify
 
 - Final speed checks at 1440p, at 3440×1440 and on the laptop's built-in Intel graphics.
 - macOS, Safari and Firefox. Only Windows with Edge, or a Chromium-based browser, has been used.
@@ -255,8 +222,7 @@ Two sources use CC BY 4.0, one uses MIT, and the CMU motion capture has its own 
 the in-game credits (`src/hud/credits.js`), the `manifest.json` files and `assets/motion/LICENSE-Rocketbox-MIT.md`.
 Any new third-party asset needs the owner's approval, a compatible licence and an entry in all of them.
 
-## 9. A first message to paste into ChatGPT
+## 9. Suggested first request
 
-> Take over the CINDERWAKE project. Read `docs/HANDOFF.md`, then `DESIGN.md`. Run the game locally and confirm it starts
-> without console errors. Do not change or push anything yet. Check that you can see the `unfinished-work` branch described
-> in section 5, and recommend what to do first.
+> Take over CINDERWAKE. Read `docs/HANDOFF.md`, then `DESIGN.md`. Run the current game locally and check for console
+> errors. Recommend what to do first based on the live game. Leave the files and GitHub unchanged until I approve.
