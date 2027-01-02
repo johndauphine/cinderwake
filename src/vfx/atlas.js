@@ -106,16 +106,17 @@ void main(){
     float ring = lead * 0.6 * gaps, a = (lead * 0.55 + tail * tail * 0.35 * N(vec3(p * 1.1, 0.5)).g) * gaps;
     oA = vec4(0.8); oB = vec4(0.8, 0.9, ring, clamp(a, 0.0, 1.0));
   } else if (uKind == 6) {
-    // Droplet: lens-like, bright rim opposite the light, small glint.
+    // Surface tension keeps small drops convex. A broad transmitted lobe sits opposite the glint.
     vec4 n = N(vec3(p * 0.4 + seed * 7.0, seed));
-    float d = r / (0.62 + (n.r - 0.5) * 0.9);
+    float d = length(p * vec2(1.03, 0.96)) / (0.63 + (n.r - 0.5) * 0.16);
     float a = smoothstep(1.0, 0.86, d);
     float z = sqrt(max(1.0 - d * d, 0.0));
     vec3 nn = normalize(vec3(p / max(r, 1e-3) * min(d, 1.0), z + 0.05));
-    float rim = pow(1.0 - z, 1.6);
-    float glint = smoothstep(0.93, 0.99, dot(nn, normalize(vec3(-0.35, 0.6, 0.72))));
+    float rim = 0.38 * pow(1.0 - z, 1.4);
+    float glint = smoothstep(0.94, 0.997, dot(nn, normalize(vec3(-0.35, 0.6, 0.72))));
+    float lens = smoothstep(0.42, 0.98, dot(nn, normalize(vec3(0.18, -0.74, 0.65))));
     oA = vec4(max(-nn.x, 0.0), max(nn.x, 0.0), max(-nn.y, 0.0) + glint * 2.0, max(nn.y, 0.0) * 0.6) * (0.25 + rim);
-    oB = vec4(0.12 + glint, 0.30 + rim * 0.7, 0.0, a * (0.55 + 0.45 * rim + glint) * win);
+    oB = vec4(0.29 + glint + 0.48 * lens, 0.40 + rim * 0.7 + lens * 0.35, 0.0, a * min(1.0, 0.74 + 0.12 * rim + glint) * win);
   } else if (uKind == 7) {
     float y = p.y * 0.5 + 0.5;
     float w = 0.5 * smoothstep(0.0, 0.25, y) * smoothstep(1.0, 0.8, y);
@@ -330,12 +331,6 @@ function volumeTarget(n, wrap) {
   return rt;
 }
 
-function decalTarget(size, depth) {
-  const rt = new THREE.WebGLArrayRenderTarget(size, size, depth, { depthBuffer: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true });
-  rt.texture.anisotropy = 8; rt.texture.mipmapsAutoUpdate = false;
-  return rt;
-}
-
 /**
  * Compiles materials without drawing. three keys programs by the bound target's colour space and by the vertex attributes, so
  * both must match the real draw (a full-screen triangle without normals), or every shader is built twice.
@@ -350,44 +345,52 @@ async function precompile(renderer, target, materials) {
 }
 
 /** Loads the clips, draws the rest and returns { a, b, motion, reach, decals, noise }. */
-export async function bakeAtlas(renderer) {
-  const quad = new FullScreenQuad(), saved = { target: renderer.getRenderTarget(), auto: renderer.autoClear };
+/** `report(part)` is told how much of the clips is packed, from 0 to 1. */
+export async function bakeAtlas(renderer, report) {
+  const quad = new FullScreenQuad();
+  // Other systems draw between these steps, so each leaves the renderer as it was.
+  const step = (f) => {
+    const target = renderer.getRenderTarget(), auto = renderer.autoClear;
+    renderer.autoClear = false;
+    try { return f(); } finally { renderer.setRenderTarget(target); renderer.autoClear = auto; }
+  };
   const draw = (mat, target, layer) => { quad.material = mat; renderer.setRenderTarget(target, layer); quad.render(renderer); };
 
   const noise = volumeTarget(64, THREE.RepeatWrapping);
   const mNoise = pass(NOISE_FRAG, { uZ: { value: 0 } });
   const packer = new LayerPacker(renderer, layers);
+  // Keeping the 34 marks as uncompressed RGBA with mipmaps costs almost 12 MB. Pack them at
+  // their original resolution like the sprites, bringing the complete atlas below 65 MB.
+  const marks = new LayerPacker(renderer, decalLayers, { size: 256, planes: 1, anisotropy: 8 });
   const mShape = pass(SHAPE_FRAG, { uNoise: { value: noise.texture }, uKind: { value: 0 }, uIndex: { value: 0 } });
   const mDecal = pass(DECAL_FRAG, { uNoise: { value: noise.texture }, uKind: { value: 0 }, uIndex: { value: 0 } });
 
   // The shaders compile side by side while the clips download, instead of one after another at their first draw.
-  const [clips] = await Promise.all([loadClips(CLIPS), precompile(renderer, noise, [mNoise, mShape, mDecal, ...packer.materials])]);
-  renderer.autoClear = false;
-  for (let z = 0; z < 64; z++) { mNoise.uniforms.uZ.value = (z + 0.5) / 64; draw(mNoise, noise, z); }
+  const [clips] = await Promise.all([loadClips(CLIPS), precompile(renderer, noise, [mNoise, mShape, mDecal, ...packer.materials, ...marks.materials])]);
+  step(() => { for (let z = 0; z < 64; z++) { mNoise.uniforms.uZ.value = (z + 0.5) / 64; draw(mNoise, noise, z); } });
 
-  CLIPS.forEach(([name, n, tile], i) => packer.addClip(clips.images[i], n, SPRITE[name].base, tile));
+  for (const [i, [name, n, tile = 1]] of CLIPS.entries()) { await renderer.caughtUp(); await packer.addClip(clips.images[i], n, SPRITE[name].base, tile, step); report?.((i + 1) / CLIPS.length); }
 
-  for (const [name, kind, n] of SHAPES) for (let i = 0; i < n; i++) {
+  await renderer.caughtUp();
+  step(() => { for (const [name, kind, n] of SHAPES) for (let i = 0; i < n; i++) {
     mShape.uniforms.uKind.value = kind; mShape.uniforms.uIndex.value = i;
     packer.add(mShape, SPRITE[name].base + i);
-  }
-  const sprites = packer.finish();
+  } });
+  await renderer.caughtUp();
+  const sprites = step(() => packer.finish());
 
-  const decals = decalTarget(256, decalLayers);
-  for (const [name, kind, n] of DECALS) for (let i = 0; i < n; i++) {
+  await renderer.caughtUp();
+  step(() => { for (const [name, kind, n] of DECALS) for (let i = 0; i < n; i++) {
     mDecal.uniforms.uKind.value = kind; mDecal.uniforms.uIndex.value = i;
-    const layer = DECAL[name].base + i;
-    if (layer === decalLayers - 1) decals.texture.mipmapsAutoUpdate = true;
-    draw(mDecal, decals, layer);
-  }
-
-  renderer.setRenderTarget(saved.target);
-  renderer.autoClear = saved.auto;
+    marks.add(mDecal, DECAL[name].base + i);
+  } });
+  await renderer.caughtUp();
+  const decals = step(() => marks.finish());
   for (const m of [mNoise, mShape, mDecal]) m.dispose();
   quad.dispose();
   const motion = motionTexture(clips, CLIPS);
   return {
-    a: sprites.a, b: sprites.b, motion, decals: decals.texture, noise: noise.texture,
+    a: sprites.a, b: sprites.b, motion, decals: decals.a, noise: noise.texture,
     /** How far gas moves per frame at full scale, per clip: [first layer, sprite widths]. */
     reach: CLIPS.map(([name]) => [SPRITE[name].base, clips.info.clips[name].reach]),
     dispose() { sprites.dispose(); motion.dispose(); decals.dispose(); noise.dispose(); },

@@ -1,5 +1,5 @@
 /** Canvas-drawn gauge faces. Each redraws only when the value it shows has moved by a visible amount. */
-import { BANK } from '../weapons/specs.js';
+import { BANK, SPECS } from '../weapons/specs.js';
 import { glyph } from './glyphs.js';
 import { LOW_HP } from './state.js';
 import { el, canvas, setText, setTransform, setOpacity, setClass, play } from './dom.js';
@@ -22,6 +22,25 @@ const arc = (g, r, a0, a1, w, style) => {
 const disc = (g, r) => { g.fillStyle = GLASS; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill(); };
 
 const A0 = -2.36, A1 = 2.36, angle = (v) => A0 + (A1 - A0) * v;
+const BLACK = '#090f11';
+
+/** Brass gate at the start of the bonus, paired stops at lock, on both instruments. */
+function thresholds(g, r, size) {
+  g.save();
+  g.rotate(angle(BANK.from));
+  g.translate(0, -r);
+  g.scale(size, size);
+  g.beginPath(); g.arc(0, 0, 0.42, 0, TAU); g.fillStyle = BLACK; g.fill();
+  arc(g, 0.24, 0, TAU, 0.17, '#ffe29c');
+  g.restore();
+  for (let i = 0; i < 2; i++) {
+    g.save(); g.rotate(A1 - i * (A1 - angle(BANK.full)) * 0.62);
+    g.translate(0, -r); g.scale(size, size);
+    g.fillStyle = BLACK; g.fillRect(-0.22, -0.48, 0.44, 0.96);
+    g.fillStyle = EMBER; g.fillRect(-0.115, -0.39, 0.23, 0.78);
+    g.restore();
+  }
+}
 
 /** Pieces of the ring on the overheated face. */
 const BLOCKS = 14;
@@ -49,10 +68,10 @@ export function createDial(parent) {
     for (let i = 20; i >= 0; i--) { const a = a0 + ((a1 - a0) * i) / 20, q = r - w0 - ((w1 - w0) * i) / 20; g.lineTo(Math.sin(a) * q, -Math.cos(a) * q); }
     g.fill();
   }
-  function drawLocked(g, lit) {
+  function drawLocked(g, lit, venting) {
     g.fillStyle = 'rgba(112,24,4,.86)'; g.beginPath(); g.arc(0, 0, 2.66, 0, TAU); g.fill();
-    const step = (A1 - A0) / BLOCKS;
-    for (let i = 0; i < BLOCKS; i++) arc(g, 2.1, A0 + step * i + 0.045, A0 + step * (i + 1) - 0.045, 0.66, i < lit ? HOT : 'rgba(12,8,6,.6)');
+    const step = (A1 - A0) / BLOCKS, on = venting ? SUIT : HOT;
+    for (let i = 0; i < BLOCKS; i++) arc(g, 2.1, A0 + step * i + 0.045, A0 + step * (i + 1) - 0.045, 0.66, i < lit ? on : 'rgba(12,8,6,.6)');
     g.fillStyle = '#fff3d6'; g.fillRect(-0.95, -0.2, 1.9, 0.4);
   }
   return {
@@ -72,9 +91,11 @@ export function createDial(parent) {
       // At rest the linework dims, but the dark backing stays, so the dial can always be found.
       setOpacity(face, open || heat > 0.02 ? 1 : 0.72);
       setText(key, cap.length > 3 ? '' : cap);
-      setOpacity(cue, !open && (locked || heat > 0.8) ? 1 : 0);
-      setText(tag, locked ? 'Overheated' : open ? 'Venting' : banked > 0 ? `Banked +${Math.round(banked * BANK.gain * 100)}%` : '');
-      setClass(tag, 'bad', locked);
+      setOpacity(cue, !open && !locked && heat > BANK.from ? 1 : 0);
+      const bonus = Math.round(banked * BANK.gain * 100);
+      setText(tag, open ? 'Venting' : locked ? 'Overheated' : bonus ? `Banked +${bonus}%` : 'Banked');
+      setClass(tag, 'bad', locked && !open);
+      setClass(tag, 'cool', open);
       setOpacity(tag, locked || open || banked > 0 ? 1 : 0);
       const sig = `${locked ? `L${Math.ceil(heat * BLOCKS)}` : Math.round(heat * 120)}|${open}|${banked > 0}|${px}`;
       if (sig === shown) return;
@@ -82,17 +103,20 @@ export function createDial(parent) {
       const g = c.g;
       c.fit(px); c.clear();
       g.scale(DIAL_K, DIAL_K);
-      if (locked) { drawLocked(g, Math.ceil(heat * BLOCKS)); return; }
+      if (locked) { drawLocked(g, Math.ceil(heat * BLOCKS), open); return; }
       ticks(g, 2.5, 30, A0, A1, 0.16, 0.3, 5);
       wedge(g, angle(BANK.from), angle(BANK.full), 2.66, 0.1, 0.5, banked > 0 ? '#f0cf8e' : 'rgba(217,172,92,.62)');
       arc(g, 2.4, angle(BANK.full) + 0.05, A1, 0.5, EMBER);
+      thresholds(g, 2.45, 0.78);
       if (heat > 0.005) {
         const grad = g.createLinearGradient(-2, 1.5, 2, 1.5);
         grad.addColorStop(0, '#b9582a'); grad.addColorStop(1, HOT);
         // Cooling reads in the pale green of the suit, so an open vent never looks like rising heat.
         arc(g, 1.72, A0, angle(heat), 0.24, open ? '#b6d8c2' : grad);
       }
-      g.fillStyle = INK; g.beginPath(); g.arc(0, 0, 0.13, 0, TAU); g.fill();
+      arc(g, 0.25, 0, TAU, 0.1, '#080c0e');
+      arc(g, 0.2, -2.1, 1.7, 0.08, BRASS);
+      g.fillStyle = INK; g.beginPath(); g.arc(0, 0, 0.1, 0, TAU); g.fill();
     },
   };
 }
@@ -100,8 +124,8 @@ export function createDial(parent) {
 /** Radius of the arc at the reticle, in em. The damage arcs stay outside it. */
 const ARC_R = 4.3;
 /**
- * The hot part of the dial, drawn as a hairline round the reticle at the same angles, so heat can be read without looking
- * away. It has no backing and is gone below the Banked band. An overheated gun says under the reticle how to cool it; the word itself is on the dial.
+ * The same bonus band surrounds the reticle. Only warn here when one more
+ * pull would lock this specific gun, or when it is already locked.
  */
 export function createHeatArc(parent) {
   const root = el('div', 'heat', parent), c = canvas(root, '', 10), warn = el('div', 'hot', parent, '<b>Hold</b><i class="key"></i><b>to cool</b>'), key = warn.children[1];
@@ -111,30 +135,39 @@ export function createHeatArc(parent) {
     get words() { return telling ? half : 0; },
     scale(p) { px = p; sig = said = ''; },
     update(st, cap, hidden) {
-      const on = !hidden && st.heat > BANK.from;
+      const on = !hidden && (st.locked || st.heat > BANK.from);
       setOpacity(root, on ? 1 : 0);
-      setOpacity(warn, st.locked && !hidden ? 1 : 0);
+      const last = !st.locked && st.heat + (SPECS[st.weapon]?.heat || 0) >= 1;
+      telling = (st.locked || last) && !hidden && !st.vent;
+      setOpacity(warn, telling ? 1 : 0);
       setText(key, cap);
-      setText(warn.firstChild, st.vent ? 'Cooling' : 'Hold'); setClass(warn, 'venting', !!st.vent);
-      telling = st.locked && !hidden;
-      const now = `${cap}|${!!st.vent}`;
+      setText(warn.firstChild, last ? 'Next shot locks' : 'Hold');
+      setClass(warn, 'limit', last);
+      const now = `${cap}|${last}`;
       if (telling && now !== said) { said = now; half = warn.offsetWidth / 2 / px; }
       if (!on) return;
-      const s = `${Math.round(st.heat * 160)}|${st.locked}|${!!st.vent}|${px}`;
+      const s = `${st.locked ? Math.ceil(st.heat * BLOCKS) : Math.round(st.heat * 160)}|${st.locked}|${!!st.vent}|${px}`;
       if (s === sig) return;
       sig = s;
       const g = c.g, a0 = angle(BANK.from), a1 = angle(BANK.full), a = angle(st.heat), tone = st.vent ? '#b6d8c2' : st.locked || st.heat > BANK.full ? EMBER : HOT;
       c.fit(px); c.clear();
-      arc(g, ARC_R, a0 - 0.02, A1 + 0.02, 0.36, 'rgba(6,9,10,.78)');
-      arc(g, ARC_R, a0, a1, 0.09, 'rgba(240,207,142,.85)');
-      arc(g, ARC_R, a1 + 0.03, A1, 0.16, EMBER);
-      arc(g, ARC_R, a0, a, 0.18, tone);
-      // The hand: a short stroke across the line.
-      const s1 = Math.sin(a), c1 = -Math.cos(a);
-      for (const [w, style, q] of [[0.36, 'rgba(6,9,10,.9)', 0.46], [0.18, '#fff3d6', 0.36]]) {
-        g.lineWidth = w; g.strokeStyle = style;
-        g.beginPath(); g.moveTo(s1 * (ARC_R - q), c1 * (ARC_R - q)); g.lineTo(s1 * (ARC_R + q * 0.5), c1 * (ARC_R + q * 0.5)); g.stroke();
+      arc(g, ARC_R, a0 - 0.025, A1 + 0.025, 0.49, 'rgba(6,9,10,.88)');
+      // A locked gun has no bonus. Count down to cold in the same steps as its dial.
+      if (st.locked) {
+        const step = (A1 - a0) / BLOCKS;
+        for (let i = 0; i < Math.ceil(st.heat * BLOCKS); i++) arc(g, ARC_R, a0 + step * i + 0.02, a0 + step * (i + 1) - 0.02, 0.29, tone);
+        return;
       }
+      arc(g, ARC_R, a0, a1, 0.12, '#b79960');
+      arc(g, ARC_R, a1 + 0.03, A1, 0.21, EMBER);
+      arc(g, ARC_R, a0, a, 0.26, tone);
+      thresholds(g, ARC_R, 1);
+      // The hand travels inside the band, clear of the fixed stops.
+      g.save(); g.rotate(a); g.translate(0, -ARC_R + 0.27);
+      g.beginPath(); g.moveTo(0, -0.23); g.lineTo(0.29, 0.19); g.lineTo(0, 0.57); g.lineTo(-0.29, 0.19); g.closePath();
+      g.lineJoin = 'round'; g.lineWidth = 0.23; g.strokeStyle = BLACK; g.stroke();
+      g.fillStyle = st.vent ? SUIT : '#fff9e3'; g.fill();
+      g.restore();
     },
   };
 }

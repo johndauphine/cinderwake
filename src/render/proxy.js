@@ -81,8 +81,8 @@ function reduce({ p, index, part, radius, thick }, cell, smallest) {
   return out.slice(0, k);
 }
 
-/** Replaces the heavy casters under `root`. `levels`: one { cell, smallest } per cascade. */
-export function buildShadowProxies(root, levels) {
+/** Replaces the heavy casters under `root`, one after another with a pause between. `levels`: one { cell, smallest } per cascade. */
+export async function buildShadowProxies(root, levels) {
   const jobs = [];
   root.traverse((o) => {
     if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || !o.castShadow || o.customDepthMaterial || Array.isArray(o.material)) return;
@@ -113,5 +113,6 @@ export function buildShadowProxies(root, levels) {
     });
     o.castShadow = false;
     o.userData.cwProxied = true;
+    await new Promise((r) => setTimeout(r));
   }
 }

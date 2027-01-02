@@ -175,7 +175,7 @@ export function saint(e, dt, env) {
   const down = act.name === 'fall' ? topple(e, k) : null;
   if (!e.holds) {
     // First pose: stand it on footholds rather than on the plan.
-    e.holds = LEGS.map(() => ({ x: 0, y: 0, z: 0, atX: 0, atZ: 0, dx: 0, dz: 0, over: 0, again: false, rest: 0 }));
+    e.holds = LEGS.map(() => ({ x: 0, y: 0, z: 0, atX: 0, atZ: 0, dx: 0, dz: 0, over: 0, again: false, rest: 0, struck: -1 }));
     e.holds.forEach((h, i) => { const o = i * FOOT, x = e.feet[o], z = e.feet[o + 2]; saintGait.choose(i, x, z, 0, h); e.feet[o] = h.x; e.feet[o + 1] = h.y; e.feet[o + 2] = h.z; h.dx = h.x -= x; h.dz = h.z -= z; });
   } else if (act.name !== 'stamp' && !down) {
     // One planted leg a frame: if turning has dragged its shin into something, it steps again.
@@ -253,7 +253,31 @@ export function saint(e, dt, env) {
     e.tread[i * 3] = x; e.tread[i * 3 + 1] = y2; e.tread[i * 3 + 2] = z;
     p.limb(id[`hip${i}`], id[`limb${i}`], SA.upper, SA.lower, x, y2, z, px, py, pz);
     p.strut(id[`ram${i}`], id[`rod${i}`]);
-    p.rot(id[`tile${i}`], spring(e, 16 + i, (f[o + 6] >= 0 ? 0.16 : 0) + jolt * 0.12, 1.3, 0.16, dt) * Math.cos(a) - LEAN, 0, -e.springs[(16 + i) * 2] * Math.sin(a));
+    const swing = f[o + 6], lift = swing >= 0 ? Math.sin(swing * Math.PI) : 0;
+    const preload = e.pace * ease(((e.phase + saintGait.offsets[i]) % 1 - 1 + PRELOAD) / PRELOAD);
+    const thrust = (i === 0 || i === 3) ? rise : 0;
+    // With the sole planted, let the knee settle into the socket before the next step.
+    // Roll the shoe in the air, then square it up again for contact.
+    const shoe = id[`shoe${i}`], shin = id[`limb${i}`];
+    if (!down) {
+      const compression = 0.065 * preload + 0.06 * (i % 3 === 0 ? land : 0);
+      const joint = p.point(shin, 0, -SA.lower + 0.39, 0);
+      const tilt = lift * (0.25 - swing * 0.54) + thrust * 0.38;
+      p.root(shoe, mix(x, joint[0], lift), y2, mix(z, joint[2], lift), e.yaw + a, tilt);
+      p.shift(id[`axle${i}`], 0, -compression, 0);
+    }
+    // On collapse the shoe follows the flailing shin via its normal parent.
+    const tile = id[`tile${i}`], angle = a + 0.5, drag = spring(e, 16 + i,
+      -lift * 0.24 + preload * 0.10 + jolt * 0.12 + heave * 0.85 + land * 0.23,
+      1.45 + 0.14 * (i % 3), 0.24 + (i % 2) * 0.08, dt);
+    p.rot(tile, drag * Math.cos(angle) - LEAN, drag * 0.25, -drag * Math.sin(angle));
+    p.shift(tile, 0, drag * 0.40, 0);
+    // The sprung pin responds first. The clay kicks out a beat later,
+    // then rebounds against the seat. Shorter plates settle sooner.
+    const age = e.time - e.holds[i].struck;
+    const recoil = age < 0.85 ? 0.27 * Math.sin(age * (15 + i % 3)) * Math.exp(-age * 5.1) : 0;
+    const swingOut = -0.095 - recoil - 0.16 * ring - 0.08 * lift;
+    p.rot(id[`pendant${i}`], swingOut * Math.cos(angle), 0, -swingOut * Math.sin(angle));
   }
 }
 saint.homes = SAINT_HOMES;

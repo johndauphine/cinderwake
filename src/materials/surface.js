@@ -13,6 +13,9 @@ export const TANKS = 3;
 
 /** A pixel on a tank knows where it is on it: x along the axis, y up, z across, in metres from the centre. w is 1 there. */
 const TANK = /* glsl */`
+#if defined( MT_PATINA ) && defined( MT_ROWS )
+  varying vec2 vMtPipe;
+#endif
 #if defined( MT_CHIP ) || ( defined( MT_PATINA ) && defined( MT_ROWS ) )
   #define MT_TANK
   varying vec4 vMtTank; varying vec3 vMtSize; // half length, radius, bulge of the ends
@@ -21,6 +24,12 @@ const TANK = /* glsl */`
 
 const VERT_PARS = /* glsl */`
 ${TANK}
+#if defined( MT_PATINA ) && defined( MT_ROWS )
+  attribute vec2 pipeRun;
+#endif
+#ifdef MT_SEAMS
+  uniform vec3 mtFractureOffset;
+#endif
 #ifdef MT_TANK
   uniform vec4 mtTankAt[${TANKS}]; uniform vec3 mtTankBy[${TANKS}];
 #endif
@@ -47,6 +56,9 @@ const VERT_MAIN = /* glsl */`
   #endif
   vMtW = ( modelMatrix * mtW ).xyz;
   vMtWN = inverseTransformDirection( normalize( transformedNormal ), viewMatrix );
+  #if defined( MT_PATINA ) && defined( MT_ROWS )
+    vMtPipe = pipeRun;
+  #endif
   #ifdef MT_TANK
     vMtTank = vec4( 0.0 ); vMtSize = vec3( 1.0 );
     for ( int i = 0; i < ${TANKS}; i++ ) {
@@ -60,6 +72,10 @@ const VERT_MAIN = /* glsl */`
   #elif MT_MAP == 1
     // Rest pose in metres, so the pattern sticks to moving and skinned parts and ignores object scale.
     vMtP = position * mtS; vMtN = normal / mtS;
+    #ifdef MT_SEAMS
+      // Vary glaze fractures between firings. Piece and instance variation below stays in rest space.
+      vMtP += mtFractureOffset;
+    #endif
     #ifndef MT_CHIP
       vMtP += fract( piece * vec3( 7.549, 5.698, 3.247 ) ) * 9.0;
     #endif
@@ -307,6 +323,11 @@ void mtSurface( inout vec4 diffuseColor ) {
   float curve = mtCurve( normalize( MT_VIEW_N ), -vViewPosition );
   float bevel = smoothstep( 12.0, 75.0, curve ), rim = bevel, nook = 0.0, below = 0.0;
   vec2 fall = vec2( vMtP.x + vMtP.z, vMtP.y ); // the way water takes: across it, and down
+  #if defined( MT_PATINA ) && defined( MT_ROWS )
+    // On a horizontal main a thread of rain follows gravity around the pipe.
+    // Using x + z here would turn every trail into a diagonal stripe.
+    if ( vMtPipe.y > 0.01 ) fall.x = vMtPipe.x * vMtPipe.y + vMtP.y - vMtW.y;
+  #endif
   #ifdef MT_TANK
     // On a tank it runs round the shell and straight down the ends. Seams are the edges of the bands and the rims of the ends.
     vec3 tp = vMtTank.xyz; float onTank = step( 0.999, vMtTank.w ), ends = 0.0, seam = 9.0, rivet = 0.0;
@@ -454,6 +475,26 @@ void mtSurface( inout vec4 diffuseColor ) {
       + ( fine.r * 0.4 + fine.g * 0.25 ) * ( 1.0 - mtPatC.y ) * clamp( 0.6 + lo.b * 0.8, 0.2, 1.2 ) * chance + crumb.r * 0.16 + grain * 0.25 + mtTooth * 0.15 + mtPat.a - 1.0
       + nook * 0.24 + below * 0.3 - rim * mtPatC.z;
     float pale = 0.6;
+    #ifdef MT_ROWS
+      // A replacement length has its own age. Rain washes the bottom of a
+      // leaking collar, cutting narrow dark tracks through the powdery coat.
+      if ( abs( vMtPipe.y ) > 0.01 ) {
+        float span = floor( vMtPipe.x ), seed = floor( vMtP.y - vMtW.y + 0.01 ) * 4.83;
+        float age = mtHash( span + seed );
+        float flange = abs( fract( vMtPipe.x + 0.5 ) - 0.5 ) * abs( vMtPipe.y );
+        float lower = 1.0 - smoothstep( -0.89, 0.56, sky );
+        float leak = 1.0 - smoothstep( 0.045, 0.24 + 0.15 * lower, flange + mi.g * 0.1 + drip * 0.14 );
+        float smudge = smoothstep( 0.02, 0.28, drip + run * 0.46 + fine.r * 0.18 );
+        float trail = smudge * ( vMtPipe.y > 0.0 ? lower : 1.0 ) * (0.16 + 0.84 * leak);
+        f = 0.72 + 0.12 * (age - 0.5) + (f - 0.6) * 0.18 - 0.1 * lower
+          + 0.14 * mi.g + 0.06 * crumb.r - 0.23 * leak - trail * 0.44;
+        col = mix( col, vec3(0.089, 0.031, 0.012) * (0.75 + mi.r), leak * 0.73 );
+        col *= 1.0 - trail * vec3( 0.54, 0.66, 0.71 );
+        mtRough = mix( mtRough, 0.28, trail );
+        pale = 0.17 + age * 0.6;
+        s.m.g *= 0.54;
+      }
+    #endif
     #ifdef MT_TANK
       if ( onTank * mtPatC.w > 0.0 ) {
         // Worn brown beside the rivets, and two runs below the manhole that the rain keeps clean.
@@ -477,6 +518,28 @@ void mtSurface( inout vec4 diffuseColor ) {
     mtLift += pat * ( 0.35 + 0.35 * mid + 0.6 * old + mtTooth * 0.5 ) * mtPatC.x * near;
     mtMetal *= 1.0 - max( pat, stain * 0.5 ); mtRough = mix( mix( mtRough, 0.68, stain * 0.6 ), mtPatB.z + grain * 0.12 - ( 1.0 - mid ) * 0.12, pat );
     s.m.g *= 1.0 - 0.55 * pat;
+    #ifdef MT_EDGE
+      // Heavy scale flakes from iron edges. The new recess catches water and cuts the specular line.
+      float oxide = smoothstep( 0.0008, 0.0015, mtPatC.x ) * near;
+      float lip = oxide * smoothstep( 0.06, 0.62, max( bevel, rim * 0.61 ) );
+      float flake = fine.g + 0.57 * crumb.r + mi.r * 0.19 + mtTooth * 0.2 + grain * 0.1;
+      float edge = max( 0.021, fwidth( flake ) * 0.58 );
+      float nick = lip * smoothstep( 0.19 - edge, 0.19 + edge, flake );
+      // A rolled-up burr catches the sky. Oxide gathers just under its lip,
+      // with a scar of clean steel showing through at the deepest point.
+      float burr = lip * ( 1.0 - smoothstep( 0.004, 0.017 + edge * 0.8, abs( flake - 0.19 ) ) );
+      float steel = nick * smoothstep( 0.34, 0.53, flake + 0.12 * crumb.b );
+      float trail = oxide * ( 1.0 - abs( normalize( MT_WORLD_N ).y ) ) * smoothstep( 0.09, 0.32, drip + run * 0.65 ) * max( below, stain );
+      col = mix( col, mix( pc, vec3( 0.013, 0.009, 0.007 ), 0.77 ), nick );
+      float exposed = max( steel * 0.64, burr );
+      col = mix( col, mtWearC.rgb * (0.88 + crumb.r * 0.54), exposed );
+      col *= 1.0 - vec3( 0.18, 0.5, 0.6 ) * trail;
+      mtLift += 0.0011 * burr - nick * (0.0033 + 0.002 * crumb.g + 0.0026 * steel) - trail * 0.00035;
+      mtRough = mix( mix( mtRough, 0.92, nick ), 0.28 + 0.1 * fine.b, exposed );
+      mtMetal = mix( mtMetal * (1.0 - max( nick, 0.35 * trail )), 0.93, exposed );
+      float keepEdge = 1.0 - max( nick, burr );
+      s.m.g *= keepEdge; bevel *= keepEdge; rim *= keepEdge;
+    #endif
   }
   #endif
 
@@ -565,19 +628,22 @@ void mtSurface( inout vec4 diffuseColor ) {
     }
     float puddle = 0.0, wade = 0.0; // standing water, and how far it covers the relief of the stone: none at the shore, all where it is deep
     #ifdef MT_PUDDLE
-      // Broad smooth noise, blind to the slabs: water finds its own level, so a pool lies across joints and never frays.
+      // A broad basin sets the water table. Real slab heights, recessed mortar and riven relief cut into it.
       float bowl = lo.a + mi.a * 0.16 - mix( 0.9, -0.02, wet ), lies = smoothstep( 0.93, 0.985, wn.y ) * step( 0.02, wet );
       // Divided by its own slope the noise becomes metres from the shore, so margins keep one width everywhere.
       vec3 wx = dFdx( vMtW ), wy = dFdy( vMtW ); float bx = dFdx( bowl ), by = dFdy( bowl ), area = wx.x * wy.z - wx.z * wy.x;
       vec2 slant = vec2( bx * wy.z - by * wx.z, by * wx.x - bx * wy.x ) / ( abs( area ) < 1e-9 ? 1e-9 : area );
-      float shore = bowl / clamp( length( slant ), 0.08, 0.6 ) + ( 0.62 - h ) * 0.03, px1 = max( fwidth( shore ), 0.004 );
-      puddle = smoothstep( 0.0, max( 0.045, px1 ), shore ) * lies;
+      float drop = clamp( -0.006 - vMtW.y, -0.019, 0.036 ) * ( 1.0 - smoothstep( 0.065, 0.1, abs( vMtW.y ) ) );
+      float shore = bowl / clamp( length( slant ), 0.08, 0.6 ) + drop * 9.5 + ( 0.7 - h ) * 0.56 + ( s.m.b - 0.5 ) * 0.12;
+      float px1 = min( fwidth( shore ), 0.2 );
+      puddle = smoothstep( -0.095, 0.115 + px1, shore ) * lies;
       float deepness = smoothstep( 0.0, 0.45, shore ) * lies, damp = smoothstep( -0.8 - mi.r * 0.4, 0.03, shore + mi.b * 0.16 + ( 0.62 - h ) * 0.3 ) * lies;
       // The stone around it has drunk its fill. The bed starts as dark as that, so no line runs along the shore, and goes on darkening.
       float bed = clamp( 1.1 + dot( mtSlope.xz, vec2( 1.3, 0.9 ) ) + ( h - 0.7 ) * 4.0, 0.3, 2.0 ) * mix( 0.35, 1.0, mtAO );
-      col *= mix( 1.0 - 0.5 * damp, bed * mix( 0.33, 0.24, deepness ), puddle ); mtRough = mix( mtRough, 0.72, damp * 0.7 ); film = max( film, damp );
-      wade = smoothstep( 0.0, 0.2, shore + ( 0.62 - h ) * 0.25 ) * puddle; // high stone breaks the surface first
-      mtPool = puddle; mtSheen = mix( 0.12, 1.0, wade );
+      col *= mix( 1.0 - 0.27 * damp, mix( 0.7, bed * 0.32, deepness ), puddle );
+      mtRough = mix( mtRough, 0.64, damp * 0.72 ); film = max( film, damp );
+      wade = smoothstep( -0.065, 0.28, shore + ( 0.7 - h ) * 0.22 ) * puddle;
+      mtPool = wade; mtSheen = mix( 0.57, 1.0, wade );
     #endif
     // Splash zone above standing water: soaked dark, ragged along its top.
     float tide = 1.0 - smoothstep( 0.55, 1.0, ( vMtW.y - mtShore.x ) / max( mtShore.y * ( 1.0 + mi.r * 0.7 + mi.b * 0.3 ), 1e-3 ) );
@@ -592,7 +658,7 @@ void mtSurface( inout vec4 diffuseColor ) {
     mtSlope *= 1.0 - 0.3 * film * ( 1.0 - mtMisc.z );
     // Standing water: flat, smooth and dimpled by drops.
     mtSlope *= 1.0 - smoothstep( 0.0, 0.55, wade ) * 0.97; // flat first and smooth after, or every ridge along the shore would flash
-    mtRough = mix( mtRough, 0.045, smoothstep( 0.45, 0.95, wade ) );
+    mtRough = mix( mtRough, 0.062, smoothstep( 0.12, 0.95, wade ) );
     mtAO = mix( mtAO, 1.0, puddle * 0.3 );
     #ifdef MT_PUDDLE
       // Wind: slow, shallow waves, so the mirror image bends and never lies there as one even tone.
@@ -600,7 +666,7 @@ void mtSurface( inout vec4 diffuseColor ) {
     #endif
     if ( up > 0.8 && near > 0.0 ) {
       vec2 r = texture2D( mtRipple, vMtW.xz * 0.72 ).rg + 0.6 * texture2D( mtRipple, vMtW.zx * 1.17 + 0.37 ).gr;
-      mtSlope.xz += r * mix( 0.05 * film, 0.14, wade ) * mtRain * near;
+      mtSlope.xz += r * mix( 0.05 * film, 0.28, wade ) * mtRain * near;
     }
   }
   #endif
@@ -668,10 +734,7 @@ const POOL = /* glsl */`
     float land = 1.0 - smoothstep( 0.5, 0.7, -mr.z / max( length( mr.xz ), 1e-4 ) );
     float crest = mix( 1.0, smoothstep( mtRidge.y - 8.0, mtRidge.y + 8.0, vMtW.y + mr.y * ( mt + mtRidge.x ) ), land );
     vec3 sky = getIBLRadiance( geometryViewDir, geometryNormal, 0.05 ) * 0.75, seen = sky * mix( 0.2, mix( 0.35, 1.0, crest ), open );
-    // STOPGAP, remove once cwReflect leaves gas out: last frame holds the steam, which would turn a pool white. Bright grey light
-    // is cut down to a dull sky; fire and lamps have colour and stay.
-    vec3 found = cwHit.rgb - max( min( cwHit.r, min( cwHit.g, cwHit.b ) ) - 0.6 * max( sky.r, max( sky.g, sky.b ) ), 0.0 );
-    seen = mix( seen, found, cwHit.a );
+    seen = mix( seen, cwHit.rgb, cwHit.a );
     float mf = pow( 1.0 - saturate( dot( geometryNormal, geometryViewDir ) ), 5.0 );
     radiance = mix( radiance, seen * ( 0.024 + 0.976 * mf ) / ( 0.04 + 0.96 * mf ) * mtSheen, mtPool );
   }

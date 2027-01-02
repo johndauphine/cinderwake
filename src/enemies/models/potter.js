@@ -206,7 +206,7 @@ function arm(s, b, k, x) {
     { p: [0, -0.2, 0], w: 0.026, h: 0.038, e: 3.6 }, { p: [0, -0.27, 0], w: 0.03, h: 0.036, e: 3.2 }], { segs: 16 });
   s.use('brass').hoop(0.03, 0.044, -0.17, -0.145, { segs: 18 });
   cable(s, [[0.03 * x, -0.04, -0.035], [0.055 * x, -0.12, -0.055], [0.045 * x, -0.2, -0.05], [0.02 * x, -0.26, -0.035]], 0.0085);
-  b(`lowerArm${k}`, 'iron'); hinge(s, 0.04, 0.046);
+  b(`lowerArm${k}`, 'iron'); hinge(s, 0.04, 0.046, true);
   s.use('armature').loft([{ p: [0, -0.02, 0], w: 0.028, h: 0.03, e: 3 }, { p: [0, -0.15, 0], w: 0.024, h: 0.027, e: 3 }, { p: [0, -0.265, 0], w: 0.028, h: 0.024, e: 3 }], { segs: 14 });
   // Vambrace: folded round the outside of the arm and running past the elbow to a point.
   b(`sleeve${k}`).at({ s: [1.2 * x, 1, 1.15] }, () => {

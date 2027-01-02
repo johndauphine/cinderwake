@@ -207,7 +207,8 @@ export function createPrepass(ctx) {
         objects[count] = object; originals[count] = object.material; count++;
         object.material = m;
       } else object.layers.mask &= ~(PRE_BIT | LOOSE_BIT);
-    } else if (object.isLight) {
+    } else if (object.isPointLight) object.layers.mask = 0;
+    else if (object.isLight) {
       object.layers.mask |= LIGHT_BIT;
       if (object.castShadow && object.shadow) object.shadow.camera.layers.mask |= 1 << 30;
     }
@@ -259,7 +260,8 @@ let figures = null, lamps = null;
 function tag(object) {
   if (object.isSkinnedMesh && object.castShadow && !object.frustumCulled) figures.push(object);
   if (!object.isLight) return;
+  // Lamps go to the shaders by way of lamps.js, so no camera may see them as three's own.
+  if (object.isPointLight) { object.layers.mask = 0; lamps.push(object); return; }
   object.layers.mask |= LIGHT_BIT;
-  if (object.isPointLight) lamps.push(object);
   if (object.castShadow && object.shadow) object.shadow.camera.layers.mask |= 1 << 30;
 }

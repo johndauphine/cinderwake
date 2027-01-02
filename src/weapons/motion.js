@@ -76,6 +76,9 @@ export function createMotion() {
     update(gun, dt, heat, venting, trigger, interval) {
       const { parts, weapon } = gun.userData;
       st.shot += dt; st.strike += dt; st.bores[0] += dt; st.bores[1] += dt;
+      // Negative w is reflected muzzle light. Positive values are reserved for the flask's moving slag.
+      const flash = Math.max(0, 1 - Math.min(st.bores[0], st.bores[1]) / 0.072);
+      gun.userData.heat.w = -flash * flash;
       st.open += ((venting ? 1 : 0) - st.open) * Math.min(1, dt * 50);
       if (st.open < 0.002) st.open = 0;
       // They tremble in the blast, less and less as the pressure goes.
@@ -84,11 +87,19 @@ export function createMotion() {
       if (parts.trigger) parts.trigger.rotation.x = 0.32 * trigger;
       if (weapon === 'tidebreaker') {
         // Out fast on gas, back slower on the spring, which bunches up as the hammer comes.
-        const h = st.shot, k = h < 0.02 ? h / 0.02 : 1 - smooth(0.03, 0.092, h);
+        const h = st.shot, k = smooth(0, 0.017, h) * (1 - smooth(0.022, 0.082, h));
+        // The slide hits its stop before the stock loads her shoulder. The lighter
+        // spring leads the butt, and the muzzle dips slightly as the bolt seats.
+        const push = smooth(0.011, 0.046, h), tip = smooth(0.017, 0.053, h);
+        const lift = tip * (1 - smooth(0.053, 0.098, h));
+        const settle = smooth(0.078, 0.104, h) * (1 - smooth(0.104, 0.168, h));
+        kick.back = push * (quick.back + 0.038 * (1 - smooth(0.046, 0.094, h))) - 0.004 * settle;
+        kick.rise = tip * quick.rise + st.climb + 0.083 * lift - 0.013 * settle;
+        kick.roll = tip * quick.roll + 0.028 * lift - 0.005 * settle;
         parts.hammer.position.z = parts.hammer.userData.rest.z - 0.046 * k;
-        parts.recoilSpring.scale.z = 1 - 0.34 * k;
+        parts.recoilSpring.scale.z = 1 - 0.34 * smooth(0.003, 0.025, h) * (1 - smooth(0.03, 0.089, h));
         // The butt plate stays nearer to the shoulder than the gun does, and its coils take up the difference.
-        const give = Math.min(0.018, Math.max(0, quick.back) * 0.5);
+        const give = Math.min(0.018, Math.max(0, kick.back) * 0.38);
         parts.buttPlate.position.z = parts.buttPlate.userData.rest.z + give;
         parts.buttSpring.scale.z = 1 - give / 0.027;
         st.drum += (st.drumTo - st.drum) * Math.min(1, dt * 40);

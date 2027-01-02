@@ -8,16 +8,19 @@
  */
 import { el, setText, setClass, escapeHtml, play } from './dom.js';
 import { stamp } from './glyphs.js';
+import { etching } from './etchings.js';
 import { ROWS } from './settings.js';
 import { loadCredits, licenceName } from './credits.js';
 import { COLUMNS, FIXED } from './bindings.js';
 
-const LOGO = `<svg class="logo" viewBox="0 0 736 147" role="img" aria-label="CINDERWAKE">
-<defs><linearGradient id="cwl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2eee0"/><stop offset=".62" stop-color="#cfc9b4"/><stop offset="1" stop-color="#8c8a7c"/></linearGradient>
-<linearGradient id="cwe" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff5a14" stop-opacity="0"/><stop offset=".12" stop-color="#ff8436"/><stop offset=".6" stop-color="#ffc36b"/><stop offset="1" stop-color="#ff5a14" stop-opacity="0"/></linearGradient>
-<mask id="cwm"><rect width="736" height="147" fill="#fff"/><path d="M-10 92L96 84L128 95L248 78L300 90L398 74L452 86L560 70L610 80L750 66" stroke="#000" stroke-width="5.500" fill="none"/></mask></defs>
-<text x="0" y="112" textLength="730" lengthAdjust="spacingAndGlyphs" font-size="126" font-weight="700" fill="url(#cwl)" mask="url(#cwm)" style="font-family:Bahnschrift,'DIN Alternate','Segoe UI',sans-serif">CINDERWAKE</text>
-<path d="M-10 92L96 84L128 95L248 78L300 90L398 74L452 86L560 70L610 80L750 66" stroke="url(#cwe)" stroke-width="2.200" fill="none"/></svg>`;
+let logos = 0;
+/** The name. Its gradients need ids of their own, because the early title and the game's are on the page together. */
+const logo = (n = ++logos) => `<svg class="logo" viewBox="0 0 736 147" role="img" aria-label="CINDERWAKE">
+<defs><linearGradient id="cwl${n}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2eee0"/><stop offset=".62" stop-color="#cfc9b4"/><stop offset="1" stop-color="#8c8a7c"/></linearGradient>
+<linearGradient id="cwe${n}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff5a14" stop-opacity="0"/><stop offset=".12" stop-color="#ff8436"/><stop offset=".6" stop-color="#ffc36b"/><stop offset="1" stop-color="#ff5a14" stop-opacity="0"/></linearGradient>
+<mask id="cwm${n}"><rect width="736" height="147" fill="#fff"/><path d="M-10 92L96 84L128 95L248 78L300 90L398 74L452 86L560 70L610 80L750 66" stroke="#000" stroke-width="5.500" fill="none"/></mask></defs>
+<text x="0" y="112" textLength="730" lengthAdjust="spacingAndGlyphs" font-size="126" font-weight="700" fill="url(#cwl${n})" mask="url(#cwm${n})" style="font-family:Bahnschrift,'DIN Alternate','Segoe UI',sans-serif">CINDERWAKE</text>
+<path d="M-10 92L96 84L128 95L248 78L300 90L398 74L452 86L560 70L610 80L750 66" stroke="url(#cwe${n})" stroke-width="2.200" fill="none"/></svg>`;
 
 /** A gamepad button gets a key cap; a stick or a direction is written out. */
 const padName = (s) => (/^(..?|View|Menu)$/.test(s) ? `<i class="key pad">${s}</i>` : s);
@@ -92,7 +95,12 @@ export function createMenus(ctx, root, settings, binds, hooks) {
     const cap = (...ks) => ks.map((k) => `<i class="key ${onPad ? 'pad' : ''}">${k}</i>`).join(''), can = cur?._item, parts = [];
     parts.push(`${onPad ? cap('D-pad') : s.side ? cap('\u25c4', '\u25ba') : cap('\u25b2', '\u25bc')}Move`);
     if (can?.turn) parts.push(`${cap('\u25c4', '\u25ba')}Change`);
-    if (can?.act) parts.push(`${cap(onPad ? 'A' : 'Enter')}${can.turn ? 'Switch' : cur.tagName === 'A' ? 'Open link' : 'Select'}`);
+    const confirm = cap(onPad ? 'A' : 'Enter');
+    if (can?.act && cur !== again3) parts.push(`${confirm}${can.turn ? 'Switch' : cur.tagName === 'A' ? 'Open link' : 'Select'}`);
+    if (s === perk && !again3.hidden && !again3.classList.contains('off')) {
+      const down = cur === again3 ? '' : `${cap(onPad ? 'D-pad ▼' : '▼')}then `;
+      parts.push(`${down}${confirm}Reroll`);
+    }
     if (s.leave) parts.push(`${cap(onPad ? 'B' : 'Esc')}${s.leave}`);
     const box = s.e.querySelector('.scroll');
     if (box && (s.long || box.scrollHeight > box.clientHeight + 4)) parts.push(`${onPad ? cap('Right stick') : cap('Page down')}Scroll`);
@@ -139,7 +147,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
   // ---------------------------------------------------------------- title
   const title = screen('title', false);
   el('div', 'veil', title.e);
-  const cut = el('div', 'cut', title.e), col = el('div', 'col', title.e, LOGO);
+  const cut = el('div', 'cut', title.e), col = el('div', 'col', title.e, logo());
   el('p', 'sub', col, 'The sea took Hesper Deep. The kilns kept burning. Hold the Tidegate Foundry for twenty-five waves.');
   const nav = el('nav', 'plate', col);
   button(nav, 'Hold the foundry', () => hooks.start());
@@ -295,12 +303,12 @@ export function createMenus(ctx, root, settings, binds, hooks) {
     const h = horde();
     cards.replaceChildren();
     h.choices.forEach((p, i) => {
-      item(el('button', 'card', cards, `${stamp(p.glyph)}<b>${escapeHtml(p.name)}</b><p>${escapeHtml(p.text)}</p><em>${escapeHtml(p.group)}</em>`), () => hooks.perk(i));
+      item(el('button', 'card', cards, `${etching(p.group)}${stamp(p.glyph)}<b>${escapeHtml(p.name)}</b><p>${escapeHtml(p.text)}</p><em>${escapeHtml(p.group)}</em>`), () => hooks.perk(i));
     });
     const fresh = h.choices.some((p) => !p.take);
     setText(lead, fresh ? `Wave ${h.wave} is held. Perks last for the rest of the run.` : `Wave ${h.wave} is held. You have every perk, so take supplies.`);
     setText(purse, `${h.alloy} Alloy`);
-    setText(again3, h.alloy < h.rerollCost ? `Three others cost ${h.rerollCost} Alloy, ${h.rerollCost - h.alloy} more than you have` : `Show three others for ${h.rerollCost} Alloy`);
+    setText(again3, h.alloy < h.rerollCost ? `Reroll costs ${h.rerollCost} Alloy. You need ${h.rerollCost - h.alloy} more.` : `Reroll for ${h.rerollCost} Alloy`);
     setClass(again3, 'off', h.alloy < h.rerollCost);
     again3.hidden = !h.canReroll;
   }
@@ -361,7 +369,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
   };
   function onKey(e) {
     const s = top();
-    if (!s) return;
+    if (!s || api.asleep) return;
     e.stopPropagation();
     device(false);
     if (asking) { e.preventDefault(); if (!e.repeat) give(e.code); return; }
@@ -374,7 +382,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
     e.preventDefault();
   }
   const onMouse = (e) => {
-    if (!top()) return;
+    if (!top() || api.asleep) return;
     e.stopPropagation(); device(false);
     if (asking) { e.preventDefault(); swallow = e.button === 0; give(`Mouse${e.button}`); }
   };
@@ -390,7 +398,7 @@ export function createMenus(ctx, root, settings, binds, hooks) {
     raf = top() ? requestAnimationFrame(pad) : 0;
     const input = ctx.systems.input, s = top();
     const p = input?.gamepad ? input.gamepad() : [...(navigator.getGamepads?.() || [])].find(Boolean);
-    if (!p || !s) return;
+    if (!p || !s || api.asleep) return;
     const once = (i) => { const d = !!p.buttons[i]?.pressed, was = held[i]; held[i] = d; return d && was === false; };
     const south = once(0), east = once(1), menu = once(9);
     const x = (p.buttons[15]?.pressed ? 1 : 0) - (p.buttons[14]?.pressed ? 1 : 0) || (Math.abs(p.axes[0]) > 0.5 ? Math.sign(p.axes[0]) : 0);
@@ -407,6 +415,32 @@ export function createMenus(ctx, root, settings, binds, hooks) {
 
   const api = {
     screens, cut,
+    /** While true, keys, clicks and the gamepad belong to someone else: the early title lies on top. */
+    asleep: false,
+    /** True while a row waits for its new key. */
+    get asking() { return !!asking; },
+    /** The open screens from the bottom up, each with the number of its chosen item, and how far the top one is scrolled. */
+    get place() {
+      return { open: stack.map((s, i) => ({ name: s.name, item: itemsOf(s).indexOf(stack[i + 1] ? stack[i + 1].from : cur) })), scroll: top()?.e.querySelector('.scroll')?.scrollTop || 0 };
+    },
+    /** Goes to a place read from another menu, at once. */
+    go({ open, scroll }) {
+      sound = false;
+      for (const { name, item } of open) { this.open(name); focus(itemsOf(screens[name])[item] || itemsOf(screens[name])[0], false); }
+      sound = true;
+      const box = top()?.e.querySelector('.scroll');
+      if (box) box.scrollTop = scroll;
+      // Credits rebuild their links asynchronously, after the early menu has handed over.
+      if (top() === cred) credits?.then(() => {
+        if (top() !== cred) return;
+        const link = itemsOf(cred)[open[open.length - 1].item];
+        if (link) focus(link, false);
+        crb.scrollTop = scroll;
+      });
+      this.settle();
+    },
+    /** Ends every fade between screens. */
+    settle() { for (const s of Object.values(screens)) if (s.e._a?.playState === 'running') s.e._a.finish(); },
     /** Shows each screen for a few frames; see prepaint in index.js. */
     async prepaint(frames) {
       const card = `${stamp('flask')}<b>Backdraft</b><p>0123456789%, a line of text</p><em>Group</em>`;

@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { crease, fbm3, merge, noise3, rock } from './geo.js';
 import { M } from './kit.js';
 import { NOISE } from './fx.js';
+import { outcrop } from './foundry.js';
 
 const ease = (x) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
 
@@ -35,8 +36,8 @@ function headland(rng, { w, h, d, cols, layers, notch, slabs = 1 }) {
   const seed = rng() * 90, dip = rng.range(0.06, 0.2) * rng.pick([-1, 1]), list = beds(rng, layers), gap = rng.range(-0.3, 0.3) * w;
   /** The mass as a whole, before its edge broke. */
   const whole = (x) => {
-    const s = Math.abs(2 * x / w), horn = 1 - Math.abs(2 * noise3(x * 0.1 + seed, 1, seed) - 1);
-    return h * (1 - 0.6 * s ** 4) * (0.66 + 0.26 * ease(horn * 1.5 - 0.2) + 0.12 * noise3(x * 0.3, seed, 6)) * (1 - notch * Math.exp(-(((x - gap) / (w * 0.09)) ** 2)));
+    const s = Math.abs(2 * x / w), ridge = noise3(x * 0.052 + seed, 1, seed);
+    return h * (1 - 0.54 * s ** 3) * (0.69 + 0.38 * ridge + 0.08 * noise3(x * 0.21, seed, 6)) * (1 - notch * 0.7 * Math.exp(-(((x - gap) / (w * 0.14)) ** 2)));
   };
   // The crest breaks in runs along the beds: each ends in a sheer step, and here and there one has dropped out as a notch.
   const xs = [], tops = new Map(), unit = 30 / cols, runs = [];
@@ -55,17 +56,26 @@ function headland(rng, { w, h, d, cols, layers, notch, slabs = 1 }) {
     // Buttresses stand out between gullies that narrow as they climb; the face is broken into slabs, each set at its own depth.
     const gully = 1 - Math.abs(noise3(x * 0.1 + seed, y * 0.03, 7) - 0.5) * 2, rib = fbm3(x * 0.085, y * 0.05 + seed, 3, 2) - 0.5, slab = Math.floor(noise3(x * 0.42 + y * 0.12, y * 0.2, seed) * 5) / 5;
     // Depth is read from the unbroken mass, so the two sides of a step stay in one face.
-    return [x, y + step, back + d * 0.22 * t ** 1.3 + 5 * gully ** 2 - 12 * rib + 2.6 * slabs * (slab - 0.4) + 1.6 * (noise3(x * 0.8, y * 0.5, seed) - 0.5) + d * 0.8 * s ** 5];
+    const drift = t * (dip * h * 0.85 - 0.24 * x) + 2.1 * (noise3(x * 0.14, t * 4, seed) - 0.5);
+    const ledge = 0.55 + 0.9 * noise3(x * 0.19, seed, t * 4);
+    return [x + drift, y + step, back * ledge + d * 0.46 * Math.max(t, 0) ** 1.3 + 6 * gully ** 2 - 14 * rib + 3.4 * slabs * (slab - 0.4) + 1.6 * (noise3(x * 0.8, y * 0.5, seed) - 0.5) + d * 0.8 * s ** 5];
   };
   const rows = [xs.map((x) => at(x, -0.06, -1.5))];
   let back = 0;
   for (const [a, b, cut] of list) {
-    back += cut * 2.1;
-    rows.push(xs.map((x) => at(x, a + 0.012, back)), xs.map((x) => at(x, b - 0.02 - 0.07 * noise3(x * 0.5, a * 9, seed), back - 0.6)));
+    back += cut * 2.7;
+    rows.push(xs.map((x) => at(x, a + 0.012, back)), xs.map((x) => at(x, b - 0.012 - 0.036 * noise3(x * 0.5, a * 9, seed), back - 0.9)));
   }
-  // The crown tips away from the arena.
+  // Weathering rounds exposed teeth. Average across the crest, keeping the
+  // offset faces of each bed below it and a broken edge on the skyline.
   const top = rows[rows.length - 1];
-  rows.push(top.map(([x, y, z]) => [x, y - 0.3 - 0.9 * noise3(x * 0.2, seed, 9), z + d * 0.16]), top.map(([x, y, z]) => [x, y * 0.55, z + d * 0.7]));
+  const crest = top.map(([x, y, z], i) => {
+    const at = (j) => top[Math.max(0, Math.min(top.length - 1, j))][1];
+    const rounded = (at(i - 2) + 2 * at(i - 1) + 3 * y + 2 * at(i + 1) + at(i + 2)) / 9;
+    return [x, rounded + 1.3 * (noise3(x * 0.76, seed, 9) - 0.5), z];
+  });
+  rows[rows.length - 1] = crest;
+  rows.push(crest.map(([x, y, z]) => [x + dip * 7, y - 0.3 - 0.9 * noise3(x * 0.2, seed, 9), z + d * 0.16]), crest.map(([x, y, z]) => [x, y * 0.55, z + d * 0.7]));
   // Only the lips of the ledges stay sharp; the faces between them are one rounded surface.
   return skin(rows, 1.15);
 }
@@ -76,9 +86,12 @@ export const STACK_H = [12, 6.5, 15, 7.5, 3.6, 9.5, 4.2, 5.5, 16, 5, 11];
 const SUNK = 2.6;
 
 /** One sea stack about the origin: undercut at the tide line, leaning, its head sheared off on a slant. Returns [geometry, radius]. */
-function stack(rng, h) {
+function stack(rng, h, split) {
   const R = 2.3 + h * 0.2 + rng.range(0, 1.4), seed = rng() * 90, N = h > 8 ? 24 : 16, list = beds(rng, h > 8 ? 4 : 2), lean = [rng.range(-0.16, 0.16), rng.range(-0.1, 0.05)];
   const to = rng() * 6.283, shear = rng.range(0.18, 0.42), long = rng.range(0.6, 0.85), cleft = h > 8 ? rng.range(0.1, 0.34) : 0, turn = rng() * 3.14;
+  // The stack directly off the quay has split into a group of buttresses.
+  // Retain the sampled footprint so the surf still breaks over its apron.
+  if (split) return [outcrop().scale(R / 6.5, h / 16, R / 6.5), R];
   const ring = (t, k) => Array.from({ length: N + 1 }, (_, i) => {
     const a = ((i % N) / N) * 6.283, c = Math.cos(a), s = Math.sin(a), broken = Math.floor(noise3(c * 1.9 + seed, 5, s * 1.9) * 4) / 4;
     const H = SUNK + h * (1 - shear * (0.5 + 0.5 * Math.cos(a - to)) - 0.3 * broken - cleft * Math.exp(-((Math.sin(a - to) / 0.3) ** 2))), y = t * H;
@@ -91,6 +104,16 @@ function stack(rng, h) {
   for (const [a, b, cut] of list) { k *= 1 - 0.17 * cut; rows.push(ring(Math.max(0.04, a + 0.015), k * 1.1), ring(b - 0.02, k * 1.05)); }
   const head = ring(1, k * 0.72), mid = head.slice(0, N).reduce((m, p) => m.map((v, k) => v + p[k] / N), [0, 0, 0]);
   rows.push(head.map((p, i) => [p[0], p[1] + 1.1 * (noise3((i % N) * 0.9, seed, 2) - 0.35), p[2]]), head.map(() => [mid[0], mid[1] + 0.3, mid[2]]));
+  // A tilted abrasion platform beneath the stack. The surf has eaten the softer bed above it.
+  const shelf = (level, spread) => rows[0].map(([x, , z], i) => {
+    const ledge = noise3(x * 0.38 + seed, z * 0.42, 5), tip = Math.sin((i % N) / N * Math.PI * 2 + seed);
+    const size = 0.55 + spread * (0.16 + 0.56 * ledge + tip * 0.23);
+    return [x * size, level + 0.52 * tip + 0.44 * (ledge - 0.5), z * size];
+  });
+  const platform = [shelf(-1.85, 1.1), shelf(0.62, 0.9), shelf(0.87, 0.8), shelf(1.15, 0.05)];
+  // Preserve the existing rows higher up the spire, where only the hard beds remain.
+  const shoulder = rows.findIndex((row) => row.reduce((a, p) => a + p[1], 0) / row.length > 1.4);
+  if (shoulder > 0) rows.splice(1, shoulder - 1, ...platform);
   return [skin(rows), R];
 }
 
@@ -218,17 +241,18 @@ export function createCliffs(ctx, group, { uniforms, haze, seaY, scan }) {
     for (let i = 0; i < count; i++) {
       const t = (i + 0.5) / count, end = ease(Math.min(t, 1 - t) / 0.2), a = from + t * sweep + rng.range(-0.03, 0.03), r = r0 + rng.range(-2, 6), k = size * rng.range(0.92, 1.16);
       // Local +Z runs away from the arena; a mirrored copy reads as another rock.
-      add(set[(i * 3 + off + (i >> 2)) % 4], M(Math.cos(a) * r, seaY - 1.5, Math.sin(a) * r, Math.PI / 2 - a + rng.range(-0.28, 0.28)).scale(new THREE.Vector3(k, k * (0.45 + 0.55 * end) * rng.range(0.78, 1.08) * (1 + 0.3 * Math.max(0, Math.sin(a))), k)));
+      add(set[(i + off + (i >> 2)) % 4], M(Math.cos(a) * r, seaY - 1.5, Math.sin(a) * r, Math.PI / 2 - a + rng.range(-0.34, 0.34)).scale(new THREE.Vector3(k * 1.16, k * (0.45 + 0.55 * end) * rng.range(0.78, 1.08) * (1 + 0.3 * Math.max(0, Math.sin(a))), k)));
     }
   }
   // Scree from the foot of the headlands to the back of the foundry walls, with fallen blocks in drifts.
-  const N = 64, R = [50, 57, 65, 75], lie = (a, k) => {
+  const N = 91, R = [39, 47, 55, 66, 78], lie = (a, k) => {
     const x = Math.cos(a) * R[k], z = Math.sin(a) * R[k];
-    return [x, seaY - 0.5 + k * 2.2 + 3 * (noise3(x * 0.14, k, z * 0.14) - 0.3) * (k ? 1 : 0), z];
+    const bank = ease((Math.sin(a) + 0.55) * 1.5);
+    return [x, seaY - 0.5 + k * (1.7 + bank * 4.6) + (3 + 7 * bank) * (noise3(x * 0.093, k, z * 0.093) - 0.39) * (k ? 1 : 0), z];
   };
   const parts = [{ g: skin(R.map((_, k) => Array.from({ length: N + 1 }, (__, i) => lie(from - 0.1 + (i / N) * (sweep + 0.2), k))), 1) }];
-  for (let i = 0; i < 46; i++) {
-    const a = from + rng() * sweep, k = rng.int(0, 2), p = lie(a, k), size = rng.range(0.9, 2.6);
+  for (let i = 0; i < 116; i++) {
+    const a = from + rng() * sweep, k = rng.int(1, 3), p = lie(a, k), size = rng.range(1.2, 4.6);
     if (noise3(a * 7, 2, k) > 0.42) parts.push({ g: rock(rng, size, 0, 0.8), m: M(p[0], p[1] + size * 0.2, p[2], rng() * 6.283, rng.range(-0.4, 0.4)) });
   }
   add(merge(parts));
@@ -236,7 +260,7 @@ export function createCliffs(ctx, group, { uniforms, haze, seaY, scan }) {
   // Sea stacks in one mesh, with the blocks they shed lying in the surf.
   const place = ctx.rng.fork(33), rocks = [];
   STACK_H.forEach((h, i) => {
-    const x = -50 + i * 10 + place.range(-3.5, 3.5), z = -52 - place.range(0, 30), [g, r] = stack(place, h);
+    const x = -50 + i * 10 + place.range(-3.5, 3.5), z = -52 - place.range(0, 30) - [0, 0, 6, 22, -3, 13, 3, 24, 0, 9, 0][i], [g, r] = stack(place, h, i === 8);
     rocks.push({ g, m: M(x, seaY, z) });
     for (let n = 0; n < 3; n++) { const a = place.range(0.2, 2.9), q = r * place.range(1.1, 1.6), size = place.range(0.8, 1.9); rocks.push({ g: rock(place, size, 0, 0.8), m: M(x + Math.cos(a) * q, seaY - 0.1, z + Math.sin(a) * q, place() * 6.283, place.range(-0.5, 0.5)) }); }
     uniforms.stacks.value[i].set(x, z, r);

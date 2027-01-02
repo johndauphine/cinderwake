@@ -8,6 +8,7 @@
  */
 import * as G from '../geo.js';
 import { LOOK, MARK } from '../finish.js';
+import { hawser, pendant } from '../tooling.js';
 
 const AXIS = 0.125;
 /** Centre of the reel, and the height the line runs at along the top. */
@@ -36,7 +37,7 @@ export function deepline(kit) {
   /** Straight member between two points: a bevelled bar w wide and h high. */
   const bar = (a, b, w, h, mat, o = {}) => {
     const d = b.map((x, i) => x - a[i]), len = Math.hypot(...d);
-    K(plate(rect(-w / 2, -h / 2, w / 2, h / 2, 0.001), len, { plane: 'front', bevel: 0.0011, lo: true }), mat, { at: a.map((x, i) => x + d[i] / 2), dir: d, ...o });
+    K(plate(rect(-w / 2, -h / 2, w / 2, h / 2, 0.00145), len, { plane: 'front', bevel: 0.00145, lo: true }), mat, { at: a.map((x, i) => x + d[i] / 2), dir: d, wear: 0.42, look: LOOK.jib, ...o });
   };
 
   kit.bone('harpoon', [0, AXIS, 0.2]);
@@ -85,7 +86,8 @@ export function deepline(kit) {
     }
     harpoonParts(K, [0, AXIS, 0.2], { bone: 'harpoon' });
     // The line's last run, off the sheave to an eye behind the barbs. It belongs to the harpoon and leaves with it.
-    K(tube([[0, LINE - 0.004, 0.859], [0, 0.168, 0.8735], [0, 0.148, 0.8755], [0, 0.1365, 0.874]], 0.0032, { segs: 7, rows: 8 }), 'rubber', { bone: 'harpoon', look: LOOK.rope, wear: 0 });
+    K(kit.lod ? tube([[0, LINE - 0.004, 0.859], [0, 0.168, 0.8735], [0, 0.148, 0.8755], [0, 0.1365, 0.874]], 0.0032, { segs: 7, rows: 8 })
+      : G.tooling(pendant), 'rubber', { bone: 'harpoon', look: kit.lod ? LOOK.rope : LOOK.yarn, wear: 0 });
     K(turn([[-0.0035, 0.0062], [-0.0035, 0.0118], [0.0035, 0.0118], [0.0035, 0.0062]], { segs: 20 }), 'brass', { at: [0, AXIS, 0.874], bone: 'harpoon' });
   }
 
@@ -137,7 +139,7 @@ export function deepline(kit) {
       }
       for (let i = 1; i < N; i++) {
         const z = at(i), y = i % 2 ? hi(z) : lo(z), k = i % 2 ? -1 : 1;
-        K(plate([[z - 0.021, y - k * 0.003, 0.002], [z + 0.021, y - k * 0.003, 0.002], [z + 0.01, y + k * 0.0165, 0.003], [z - 0.01, y + k * 0.0165, 0.003]], 0.0024, { bevel: 0.0008, lo: true }), 'blackIron', { at: [s * (X(z) + 0.0044), 0, 0], tone: 0.65 });
+        K(plate([[z - 0.021, y - k * 0.003, 0.002], [z + 0.021, y - k * 0.003, 0.002], [z + 0.01, y + k * 0.0165, 0.003], [z - 0.01, y + k * 0.0165, 0.003]], 0.0024, { bevel: 0.0008, lo: true }), 'blackIron', { at: [s * (X(z) + 0.0044), 0, 0], tone: 0.24, look: LOOK.jib });
         for (const dz of [-0.012, 0.012]) K(G.rivet(0.0024), 'brass', { at: [s * (X(z) + 0.0056), y + k * 0.0015, z + dz], dir: [s, 0, 0], micro: true });
       }
     }
@@ -159,7 +161,7 @@ export function deepline(kit) {
       K(G.hexBolt(0.0044), 'brass', { at: [s * 0.0215, 0.151, 0.87], dir: [0, 0, 1], micro: true });
       K(G.hexBolt(0.0044), 'brass', { at: [s * 0.0215, 0.1, 0.87], dir: [0, 0, 1], micro: true });
     }
-    K(turn([[-0.0078, 0], [-0.0078, 0.0142], [-0.0058, 0.0148], [-0.002, 0.0092, 0.002], [0.002, 0.0092, 0.002], [0.0058, 0.0148], [0.0078, 0.0142], [0.0078, 0]], { segs: 28 }), 'brass', { at: [0, 0.1755, 0.8535], dir: [1, 0, 0] });
+    K(turn([[-0.0078, 0], [-0.0078, 0.0142], [-0.0058, 0.0148], [-0.002, 0.0092, 0.002], [0.002, 0.0092, 0.002], [0.0058, 0.0148], [0.0078, 0.0142], [0.0078, 0]], { segs: 28 }), 'brass', { at: [0, 0.1755, 0.8535], dir: [1, 0, 0], look: LOOK.sheave, wear: 0.53 });
   }
 
   function receiver() {
@@ -188,7 +190,17 @@ export function deepline(kit) {
     for (let i = 0; i < 9; i++) { const x = -0.0252 + i * 0.0056; wraps.push([x, 0.0385], [x + 0.0028, 0.0432, 0.0026]); }
     wraps.push([0.0255, 0.024]);
     K(turn(wraps, { segs: 24, round: 0 }), 'rubber', { at: REEL, dir: [1, 0, 0], look: LOOK.rope, wear: 0, ...on });
-    K(tube([[0, ry + 0.041, rz + 0.004], [0, 0.163, -0.13], [0, 0.178, -0.07], [0, LINE, -0.014], [0, LINE + 0.0006, 0.1], [0, LINE - 0.0005, 0.45], [0, LINE + 0.0012, 0.82], [0, LINE + 0.0025, 0.8495], [0, LINE - 0.004, 0.859]], 0.0032, { segs: 7, rows: 34 }), 'rubber', { look: LOOK.rope, wear: 0 });
+    const run = [[0, ry + 0.041, rz + 0.004], [0, 0.163, -0.13], [0, 0.178, -0.07], [0, LINE, -0.014], [0, LINE + 0.0006, 0.1], [0, LINE - 0.0005, 0.45]];
+    if (kit.lod) run.push([0, LINE + 0.0012, 0.82], [0, LINE + 0.0025, 0.8495], [0, LINE - 0.004, 0.859]);
+    else run.push([0, LINE + 0.0009, 0.784]);
+    K(tube(run, 0.0032, { segs: 7, rows: 34 }), 'rubber', { look: LOOK.rope, wear: 0 });
+    if (!kit.lod) {
+      K(G.tooling(hawser), 'rubber', { look: LOOK.yarn, wear: 0 });
+      // The eye splice sits under a short swaged brass sleeve.
+      K(turn([[0.777, 0.0028], [0.7775, 0.0044], [0.78, 0.0044], [0.7807, 0.0038],
+        [0.787, 0.0038], [0.7877, 0.0044], [0.79, 0.0044], [0.7905, 0.0028]],
+      { segs: 10, round: 0.0002, fade: false }), 'brass', { at: [0, LINE + 0.0009, 0], wear: 0.82 });
+    }
     // Pressed flanges with lightening holes, so the line shows from the side as well.
     const holes = Array.from({ length: 6 }, (_, i) => { const a = (i / 6) * Math.PI * 2; return circle(Math.cos(a) * 0.032, Math.sin(a) * 0.032, 0.0092, 10); });
     for (const s of [-1, 1]) {

@@ -86,13 +86,13 @@ export function sculpt(s) {
   // Hoops: square iron bar, both snapped, facing forwards, with shards still clamped to them that stream back.
   const hoop = (r, bar, a0, a1, shards) => s.at({ r: [-HALF, 0, 0] }, () => {
     const pts = [], n = Math.round((a1 - a0) / 0.22);
-    for (let i = 0; i <= n; i++) { const a = a0 + ((a1 - a0) * i) / n, k = i === 0 || i === n ? 0.35 : 1; pts.push({ p: [Math.sin(a) * r, 0, Math.cos(a) * r], w: bar * k, h: bar * 0.8 * k, e: 6 }); }
-    s.use('iron').loft(pts, { segs: 8, steps: 2, up: [0, 1, 0] });
+    for (let i = 0; i <= n; i++) { const a = a0 + ((a1 - a0) * i) / n, k = i === 0 || i === n ? 0.35 : 1; pts.push({ p: [Math.sin(a) * r, 0, Math.cos(a) * r], w: bar * (s.fine ? 1.32 : 1) * k, h: bar * (s.fine ? 1.26 : 0.8) * k, e: 6 }); }
+    s.use(r > 0.5 ? 'brass' : 'iron').loft(pts, { segs: 8, steps: 2, up: [0, 1, 0] });
     s.use('brass'); for (const a of [0, Math.PI]) s.at({ p: [Math.sin(a) * r, 0, Math.cos(a) * r], r: [HALF, 0, 0] }, () => s.drum(0.026, -0.032, 0.032, { segs: 10, bevel: 0.004 }));
     for (const [a, w, up, down, mat] of shards) s.at({ r: [0, a, 0] }, () => s.use(mat).slab([
       [[-w * 0.4, -down, r + 0.02], [w * 0.1, -down * 1.2, r + 0.035], [w * 0.5, -down * 0.7, r + 0.01]],
       [[-w, 0, r + 0.012], [0, 0, r + 0.045], [w, 0, r + 0.0]],
-      [[-w * 0.7, up * 0.8, r - 0.02], [-w * 0.1, up, r + 0.0], [w * 0.4, up * 0.6, r - 0.03]]], { ...slab, t: 0.013, snap: { t: 0.03, b: 0.03 } }));
+      [[-w * 0.7, up * 0.8, r - 0.02], [-w * 0.1, up, r + (s.fine ? 0.105 : 0)], [w * 0.4, up * 0.6, r - 0.03]]], { ...slab, t: 0.013, snap: { t: 0.03, b: 0.03 } }));
   });
   b('ringA'); hoop(0.45, 0.028, -0.5, 4.1, [[HALF, 0.11, 0.3, 0.05, 'white'], [3.5, 0.08, 0.2, 0.06, 'celadon']]);
   b('ringB'); hoop(0.58, 0.031, 0.0, 3.3, [[0.5, 0.14, 0.36, 0.06, 'white'], [2.7, 0.1, 0.27, 0.06, 'celadon']]);

@@ -10,8 +10,8 @@ import { HALF_X, HALF_Z } from '../world/layout.js';
 const CELL = 0.125, WET = 0.75;   // metres per texel; the floor's share of the rain (basaltFloor in materials/index.js)
 const W = Math.round(2 * HALF_X / CELL), H = Math.round(2 * HALF_Z / CELL);
 
-/** Returns depth(point): above 0 in a puddle, rising to 1 well inside it; 0 on wet stone. Needs the materials' value noise. */
-export function readPuddles(renderer, noise) {
+/** Resolves to depth(point): above 0 in a puddle, rising to 1 well inside it; 0 on wet stone. Needs the materials' value noise. */
+export async function readPuddles(renderer, noise) {
   const target = new THREE.WebGLRenderTarget(W, H, { depthBuffer: false });
   const material = new THREE.ShaderMaterial({
     uniforms: { uNoise: { value: noise } }, depthTest: false, depthWrite: false, toneMapped: false,
@@ -25,7 +25,8 @@ export function readPuddles(renderer, noise) {
       }`,
   });
   const quad = new FullScreenQuad(material), before = renderer.getRenderTarget(), raw = new Uint8Array(W * H * 4), depth = new Uint8Array(W * H);
-  renderer.setRenderTarget(target); quad.render(renderer); renderer.readRenderTargetPixels(target, 0, 0, W, H, raw); renderer.setRenderTarget(before);
+  renderer.setRenderTarget(target); quad.render(renderer); renderer.setRenderTarget(before);
+  await renderer.readRenderTargetPixelsAsync(target, 0, 0, W, H, raw);
   for (let i = 0; i < depth.length; i++) depth[i] = raw[i * 4];
   quad.dispose(); material.dispose(); target.dispose();
   // The shader skews the plan by the height, so the noise differs from deck to deck.

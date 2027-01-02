@@ -1,6 +1,6 @@
 /** Beyond the broken wall: storm sea, drowned city, caldera cliffs and the lighthouse. Unlit shaders with their own haze. */
 import * as THREE from 'three';
-import { chamferBox, faces, lathe, merge, noise3, sift } from './geo.js';
+import { chamferBox, faces, lathe, merge, noise3, sift, tube } from './geo.js';
 import { M } from './kit.js';
 import { NOISE } from './fx.js';
 import { STACK_H, createCliffs } from './cliffs.js';
@@ -146,7 +146,9 @@ export function createSea(ctx, group, scan) {
   // Arched viaduct crossing the bay side-on to the breach, so its arches show; two spans are down and the broken ends still stand.
   const SPAN = 19.1, arch = (broken) => {
     const s = new THREE.Shape().moveTo(0, -8).lineTo(1.7, -8).lineTo(1.7, 7);
-    if (broken) s.absarc(SPAN / 2, 7, SPAN / 2 - 1.7, Math.PI, Math.PI * 0.68, true).lineTo(5.6, 15.1).lineTo(4.1, 15.5).lineTo(4.4, 16.4).lineTo(2.6, 16.7).lineTo(2.7, 17.4).lineTo(0, 17.4);
+    if (broken) s.absarc(SPAN / 2, 7, SPAN / 2 - 1.7, Math.PI, Math.PI * 0.68, true)
+      .lineTo(5.1, 14.4).lineTo(6.5, 14.95).lineTo(3.8, 15.52).lineTo(4.08, 15.9)
+      .lineTo(2.4, 16.04).lineTo(2.55, 16.78).lineTo(3.36, 16.63).lineTo(2.95, 17.62).lineTo(1.1, 17.18).lineTo(0, 17.4);
     else s.absarc(SPAN / 2, 7, SPAN / 2 - 1.7, Math.PI, 0, true).lineTo(SPAN - 1.7, -8).lineTo(SPAN, -8).lineTo(SPAN, 17.4).lineTo(0, 17.4);
     const g = new THREE.ExtrudeGeometry(s, { depth: 4.6, bevelEnabled: false, curveSegments: 12 }).translate(0, 0, -2.3);
     return g.setIndex(Array.from({ length: g.attributes.position.count }, (_, k) => k));
@@ -157,6 +159,15 @@ export function createSea(ctx, group, scan) {
     if (i === 3) put(stub, M(x, y, z, way), 0.5, rng());
     else if (i === 4) put(stub, M(u, y, w, way + Math.PI), 0.5, rng());
     else put(whole, M(x, y, z, way), 0.5, rng());
+    if (i === 3 || i === 4) {
+      const atEnd = i === 3 ? M(x, y, z, way) : M(u, y, w, way + Math.PI);
+      for (let j = 0; j < 5; j++) {
+        const d = j * 0.93 - 1.9, l = 4.5 + 5.1 * noise3(i, j, 2);
+        const rebar = [[1.8, 16.8], [4.3, 16.5], [l, 16 - j * 0.54], [l + 0.8, 15 - j * 0.93]];
+        put(tube(rebar.map(([a, b]) => new THREE.Vector3(a, b, d)), 0.1, 4), atEnd, 0.1, 0.45);
+      }
+      put(chamferBox(8.2, 0.56, 2.1, 0.1), atEnd.clone().multiply(M(5.1, 15.8, 0.9, -0.06, 0.18, -0.41)), 0.9, 0.31);
+    }
     // Cutwaters and a string course stop the piers reading as slabs.
     if (i !== 4) { put(chamferBox(4.6, 9, 6.4, 0.9), M(x, y - 1.5, z, way), 0.5, rng()); put(chamferBox(4, 0.7, 5.4, 0.15), M(x, y + 7, z, way), 0.5, rng()); }
   }

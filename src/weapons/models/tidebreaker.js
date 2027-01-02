@@ -8,7 +8,8 @@
  * hull plates.
  */
 import * as G from '../geo.js';
-import { MARK } from '../finish.js';
+import { LOOK, MARK } from '../finish.js';
+import { shoe } from '../tooling.js';
 
 const BORE = 0.118, RAM = 0.036;
 
@@ -34,6 +35,7 @@ export function tidebreaker(kit) {
   kit.contact([0, 0.08, -0.38], 0.07);
   kit.contact([0, -0.075, -0.025], 0.03);
   kit.contact([-0.035, 0.12, 0.09], 0.034, 0.9);
+  kit.contact([-0.032, 0.082, 0.006], 0.024, 0.78);
   kit.contact([0, BORE, 0.69], 0.045);
   kit.contact([0, 0.225, 0.02], 0.024, 0.8);
   kit.contact([0, 0.155, 0.51], 0.04, 0.8);
@@ -80,7 +82,16 @@ export function tidebreaker(kit) {
     // Reciprocating hammer: brass head, sprung guide rods, and a cocking lug through the window.
     K(turn([[-0.05, 0], [-0.05, 0.012], [-0.012, 0.012], [-0.012, 0.0165], [-0.004, 0.0165], [-0.004, 0.0145], [0.004, 0.0145], [0.004, 0.0165], [0.026, 0.0165], [0.031, 0.011], [0.031, 0]], { segs: 24 }), 'brass', { at: [0, BORE, 0.085], bone: 'hammer' });
     K(plate(rect(-0.01, -0.006, 0.01, 0.006, 0.0025), 0.022, { bevel: 0.0016 }), 'blackIron', { at: [-0.026, BORE + 0.001, 0.106], bone: 'hammer' });
-    for (let i = 0; i < 3; i++) K(plate(rect(-0.0012, -0.0052, 0.0012, 0.0052, 0.0004), 0.0015, { bevel: 0.0004 }), 'blackIron', { at: [-0.0374, BORE + 0.001, 0.1015 + i * 0.0045], bone: 'hammer', micro: true });
+    // A thumb spur stands clear of the slot so its stroke reads over the shoulder.
+    K(plate([[-0.009, -0.008], [0.009, -0.008], [0.008, 0.019], [0.003, 0.027], [-0.013, 0.027], [-0.013, 0.017]],
+      0.014, { bevel: 0.002 }), 'brass', { at: [-0.043, BORE, 0.106], bone: 'hammer', wear: 0.8 });
+    for (let i = 0; i < 3; i++) K(plate(rect(-0.001, -0.007, 0.001, 0.007, 0.0004), 0.0015, { bevel: 0.0004 }), 'blackIron', { at: [-0.0502, BORE + 0.016, 0.098 + i * 0.005], bone: 'hammer', micro: true });
+    // The polished shoe and its two brass witness bands travel with the lug above the deflector.
+    const slide = { at: [-0.045, 0, 0], bone: 'hammer', look: LOOK.slide };
+    K(kit.lod ? plate([[0.073, 0.144], [0.139, 0.144], [0.148, 0.154], [0.139, 0.16], [0.08, 0.16], [0.073, 0.154]],
+      0.021, { bevel: 0.002, lo: true }) : G.tooling(shoe), 'blackIron', slide);
+    for (const z of [0.083, 0.0935]) K(plate(rect(z, 0.143, z + 0.0048, 0.1621, 0.001), 0.0224,
+      { bevel: 0.001, lo: true }), 'brass', { at: slide.at, bone: 'hammer', wear: 0.92 });
     for (const y of [-0.013, 0.013]) {
       K(turn([[0.04, 0], [0.04, 0.003], [0.14, 0.003], [0.14, 0]], { segs: 12, round: 0.0004 }), 'blackIron', { at: [-0.0125, BORE + y, 0] });
       K(G.spring(0.0046, 0.001, 0.036, 6, 5), 'brass', { at: [-0.0125, BORE + y, 0.112], micro: true });
@@ -88,18 +99,23 @@ export function tidebreaker(kit) {
 
     // Top cover: ribbed heat guard with a carrying channel for the pressure line. Its ribs and the trunnion draw heat back from
     // the breech, and they face the shooter, who reads the gun's heat from them.
-    const drawn = (x, y, z) => 0.42 + 0.46 * Math.max(0, Math.min(1, (z - 0.05) / 0.14));
+    const drawn = (x, y, z) => 0.16 + 0.79 * Math.max(0, Math.min(1, (z - 0.05) / 0.14));
     K(plate([[-0.03, 0.158, 0.002], [0.2, 0.158, 0.002], [0.2, 0.17, 0.004], [0.188, 0.175, 0.004], [-0.014, 0.175, 0.004], [-0.03, 0.166, 0.004]], 0.036, { bevel: 0.002 }), 'blackIron');
-    for (let i = 0; i < 11; i++) K(plate(rect(-0.0022, -0.0022, 0.0022, 0.0022, 0.0009), 0.028, { bevel: 0.0009 }), 'blackIron', { at: [0, 0.1765, 0.052 + i * 0.0125], micro: true, glow: drawn });
+    const slots = Array.from({ length: 11 }, (_, i) => rect(0.051 + i * 0.0125, -0.0125, 0.059 + i * 0.0125, 0.0125, 0.0015));
+    K(plate(rect(0.047, -0.017, 0.188, 0.017, 0.003), 0.004, { plane: 'top', holes: slots, bevel: 0.0008, lo: true }), 'blackIron',
+      { at: [0, 0.1765, 0], micro: true, glow: (x, y, z) => drawn(x, y, z) * 0.35 });
+    const rib = plate(rect(-0.0024, -0.003, 0.0024, 0.003, 0.001), 0.021, { bevel: 0.0009 });
+    for (let i = 0; i < slots.length; i++) K(rib, 'verdigrisCopper', { at: [0, 0.177, 0.055 + i * 0.0125], micro: true,
+      glow: (x, y, z) => drawn(x, y, z) * (0.94 + 0.06 * Math.sin(i * 2.2)), look: LOOK.rail });
     // Trunnion.
-    K(plate([[0.196, 0.066, 0.004], [0.232, 0.076, 0.004], [0.232, 0.158, 0.006], [0.196, 0.165, 0.005]], 0.064, { bevel: 0.0035 }), 'blackIron', { glow: (x, y) => 0.4 + 0.45 * Math.max(0, Math.min(1, (y - 0.08) / 0.07)) });
+    K(plate([[0.196, 0.066, 0.004], [0.232, 0.076, 0.004], [0.232, 0.158, 0.006], [0.196, 0.165, 0.005]], 0.064, { bevel: 0.0035 }), 'blackIron', { glow: (x, y) => 0.21 + 0.46 * Math.max(0, Math.min(1, (y - 0.08) / 0.07)) });
     kit.fasten(G.hexBolt(0.0052), 'brass', [[-0.032, 0.088, 0.214], [-0.032, 0.146, 0.214]], [-1, 0, 0]);
     kit.fasten(G.hexBolt(0.0052), 'brass', [[0.032, 0.088, 0.214], [0.032, 0.146, 0.214]], [1, 0, 0]);
     // Weld where the trunnion meets the core.
     K(tube([[-0.026, 0.074, 0.197], [-0.0262, 0.11, 0.197], [-0.0262, 0.152, 0.197]], G.bead(0.0021), { rows: 24, segs: 4 }), 'blackIron', { both: true, micro: true });
 
     // Pressure selector, left side.
-    K(turn([[0, 0.01], [0.004, 0.01], [0.0045, 0.0075], [0.007, 0.0072], [0.007, 0]], { segs: 22 }), 'brass', { at: [-0.03, 0.083, 0.004], dir: [-1, 0, 0] });
+    K(turn([[0, 0.01], [0.004, 0.01], [0.0045, 0.0075], [0.007, 0.0072], [0.007, 0]], { segs: 22 }), 'brass', { at: [-0.03, 0.083, 0.004], dir: [-1, 0, 0], wear: 1.07 });
     K(plate([[-0.004, -0.0032, 0.002], [0.024, -0.002, 0.0018], [0.024, 0.002, 0.0018], [-0.004, 0.0032, 0.002]], 0.0034, { bevel: 0.001 }), 'brass', { at: [-0.0385, 0.083, 0.006], rot: [0.5, 0, 0] });
 
     // Trigger group.
@@ -181,7 +197,7 @@ export function tidebreaker(kit) {
     // Spine: raised strip with vent slots, stencilled.
     K(plate(rect(0.224, -0.026, 0.51, 0.026, 0.008), 0.0045, { plane: 'top', bevel: 0.0016, holes: Array.from({ length: 7 }, (_, i) => slot(0.253 + i * 0.038, -0.013, 0.253 + i * 0.038, 0.013, 0.007, 3)) }), 'paintedSteel', { at: [0, 0.1595, 0], tone: 0.6, glow: (x, y, z) => 0.62 * hot(x, y, z) });
     // Hot core just under the slots: from behind they are seen at a low angle, where anything deeper would be hidden by their edges.
-    K(plate(rect(0.24, -0.0215, 0.494, 0.0215, 0.001), 0.006, { plane: 'top', bevel: 0.0006, lo: true }), 'verdigrisCopper', { at: [0, 0.1575, 0], glow: (x, y, z) => Math.min(0.9, 0.4 + 0.54 * hot(x, y, z)) });
+    K(plate(rect(0.24, -0.0215, 0.494, 0.0215, 0.001), 0.006, { plane: 'top', bevel: 0.0006, lo: true }), 'verdigrisCopper', { at: [0, 0.1575, 0], look: LOOK.rail, glow: (x, y, z) => Math.min(0.9, 0.4 + 0.54 * hot(x, y, z)) });
     kit.fasten(G.slotScrew(0.0034), 'brass', [[-0.02, 0.1617, 0.234], [0.02, 0.1617, 0.234], [-0.02, 0.1617, 0.501], [0.02, 0.1617, 0.501]], [0, 1, 0]);
 
     // Muzzle: a rivet-setting anvil. Hex collar, thrust ports between three rings, and a plain rounded nose.

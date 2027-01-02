@@ -245,8 +245,13 @@ float folds(out vec2 bend, out float away){
   vec2 roll = q * (1.0 - run * 0.5);
   vec4 s = texture(uNoise, vec3(roll * 0.80, vCard.x * 5.0 - run * 0.4)), m = texture(uNoise, vec3(roll * 2.1 + (s.gb - 0.5) * 0.45, vCard.x * 5.0 + 0.61 - run * 0.7));
   vec4 t = texture(uNoise, vec3(turn * 0.55 + (s.g - 0.5) * 0.9, away * 0.85 - run + (m.b - 0.5) * 0.25, vCard.x * 5.0 + 0.37));
-  bend = (s.gb - 0.5) * 0.15 + (m.gb - 0.5) * 0.07;
-  return s.r * 0.36 + m.r * 0.38 + t.r * 0.26;
+  // Advect fine, curling flame fronts with each lobe instead of tracing the outline of the coarse clip.
+  vec2 flow = roll + vec2(s.g - m.b, t.g - s.b) * 0.093 - vec2(0.0, run * 0.26);
+  vec4 curl = texture(uNoise, vec3(flow * 5.6, vCard.x * 3.0 - run * 0.64));
+  vec4 lace = texture(uNoise, vec3(flow * 11.0 + (curl.gb - 0.5) * 0.42, vCard.x + 0.36 - run * 0.52));
+  bend = (s.gb - 0.5) * 0.10 + (m.gb - 0.5) * 0.061 + (curl.rg - 0.5) * 0.021;
+  return 0.5 + (s.r - 0.5) * 0.27 + (m.r - 0.5) * 0.33 + (t.r - 0.5) * 0.27
+    + (curl.b - 0.5) * 0.33 + (lace.r - 0.5) * 0.26;
 }
 /** Where a frame of loose gas lies: layer in z, its quarter of the picture in xy. The inset keeps neighbours out of the small mips. */
 vec3 tile(vec2 uv, float at){
@@ -263,6 +268,9 @@ void looseGas(){
   vec2 dx = dFdx(vUv) * 0.5, dy = dFdy(vUv) * 0.5;
   vec4 b = mix(textureGrad(uB, t0, dx, dy), textureGrad(uB, t1, dx, dy), vFrame.z);
   float rim = min(min(vUv.x, 1.0 - vUv.x), min(1.0 - vUv.y, vUv.y + vCard.y)), edge = smoothstep(0.0, 0.08 + 0.10 * n.b, rim);
+  // Anchored steam is narrower at its source. Feather the short end so a jet seen from
+  // the side never exposes the rectangular base of its atlas tile.
+  edge *= mix(1.0, smoothstep(0.0, 0.075, vUv.y), vCard.y);
   float deep = -log(1.0 - min(b.a, 0.985)) * ${(1 / 0.35).toFixed(3)} * edge, keep = n.r * 0.55 + n.b * 0.45;
   // Thickness is scaled down with age, then cut into where the noise says so: holes grow from the thin parts inwards.
   float cut = vTear.x * (0.25 + 1.3 * smoothstep(0.62, 0.36, keep)); deep *= vFx.y * mix(1.0, 0.25 + 1.5 * smoothstep(0.30, 0.70, keep), min(vTear.x * 1.6, 1.0));
@@ -275,6 +283,9 @@ void looseGas(){
   if (alpha + hot * soft < 0.003) discard;
   vec4 a = mix(textureGrad(uA, t0, dx, dy), textureGrad(uA, t1, dx, dy), vFrame.z);
   vec3 lit = vL0 * a.r + vL1 * a.g + vL2 * a.b + vL3 * a.a + vL4 * b.r + vL5 * b.g;
+  // Condensate transmits skylight through the fine outer spray.
+  float mist = smoothstep(0.52, 0.72, vTint.g) * (1.0 - smoothstep(0.55, 2.5, deep));
+  lit += mist * vec3(0.24, 0.27, 0.29) * (0.82 + n.b * 0.44);
   vec3 col = lit * (0.78 + 0.44 * n.g) * mix(1.15, 0.58, smoothstep(0.5, 5.0, deep)) * vTint.rgb * alpha + heatColor(hot * vFrame.w) * vFx.x * soft;
   gl_FragColor = vec4(col * vFog.a + vFog.rgb * alpha, alpha);
 }
@@ -303,11 +314,20 @@ void main(){
   }
   if (blaze) {
     vec2 mass = textureLod(uB, vec3(uv0, vFrame.x), coarse).ba;
-    float body = smoothstep(0.02, 0.66, mass.x + (fold - 0.5) * 1.3), soot = smoothstep(0.52, 0.38, fold) * smoothstep(0.02, 0.30, vTear.z);
-    // White-hot only low in the middle; orange over most of the body, red at its thin outer folds.
-    float fire = body * mix(0.22, 0.96, smoothstep(0.40, 0.66, fold)) * (1.02 - 0.72 * smoothstep(0.08, 0.58, away)) * (1.0 - 0.85 * soot);
+    // The hot front rolls up through a slower, cooler layer. The large lobes set
+    // the temperature first, so fine wrinkles cannot heat a whole smoke pocket.
+    vec3 cloud = texture(uNoise, vGas * 1.55 + vec3(0.0, -0.25 * vTear.z, vCard.x)).rgb;
+    float pocket = 0.62 * cloud.r + 0.38 * cloud.g;
+    float heart = 1.0 - smoothstep(0.09, 0.43, away + (0.53 - pocket) * 0.32);
+    float body = smoothstep(0.02, 0.62, mass.x + (fold - 0.5) * 1.02);
+    float soot = (1.0 - smoothstep(0.35, 0.63, 0.6 * pocket + 0.4 * fold))
+      * smoothstep(0.05, 0.33, vTear.z) * (1.0 - heart * 0.59);
+    float fire = body * mix(0.32, 1.02, smoothstep(0.33, 0.66, fold))
+      * (0.44 + 0.75 * heart) * (1.0 - 0.94 * soot);
     b.b = mix(b.b * mix(0.55, 1.0, fold), fire, young);
-    b.a = mix(b.a, smoothstep(0.06, 0.58, mass.y + (fold - 0.5) * 1.2), young);
+    float density = smoothstep(0.04, 0.63, mass.y + (fold - 0.5) * 0.86);
+    b.a = mix(b.a, density * mix(0.45, 1.0, max(soot, body)), young);
+    a *= 1.0 - 0.36 * soot;
   }
   vec4 n = vec4(0.5);
   if (vTear.x > 0.0 && b.a + b.b > 0.004) n = texture(uNoise, vGas);
@@ -327,7 +347,7 @@ void main(){
     hot *= mix(left, 1.0, 0.25) * (1.0 - smoothstep(0.25, 0.85, vTear.z) * smoothstep(0.60, 0.40, n.g * 0.6 + n.r * 0.4));
     tone = (0.70 + 0.62 * n.g) * mix(1.10, 0.68, smoothstep(0.25, 1.0, cover));   // bright rims, dark heart
   }
-  float soft = softness(vViewZ, vFx.z) * smoothstep(0.0, 1.0, blaze ? vRise + (fold - 0.5) * 1.6 : vRise) * mix(1.0, smoothstep(0.8, 2.5, -vViewZ), vCard.z);
+  float soft = softness(vViewZ, vFx.z) * smoothstep(0.0, 1.0, blaze ? vRise + (fold - 0.55) * 1.23 + (n.b - 0.5) * 0.7 : vRise) * mix(1.0, smoothstep(0.8, 2.5, -vViewZ), vCard.z);
   vec3 lit = vL0 * a.r + vL1 * a.g + vL2 * a.b + vL3 * a.a + vL4 * b.r + vL5 * b.g;
   if (vCard.z > 0.0 && vTear.x > 0.0) soft *= mix(1.0, aimed(), vCard.z);
   float alpha = cover * vTint.a * soft;
@@ -387,7 +407,8 @@ export class ParticleCore {
       transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+      // Keep the transmitted background fraction in HDR alpha. RGB stays premultiplied.
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     });
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.name = 'vfx-particles';

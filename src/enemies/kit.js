@@ -2,7 +2,7 @@
  * Sculpting kit for the Kilnborn: broken slabs of fired armour, turned metal, cast struts and cables.
  * Every primitive is written in the local space of the bone it belongs to, so a bone's world matrix is all the
  * vertex shader needs. Vertex data:
- *   aPaint  x edge wear (on slag: how far its rim has cooled), y ambient occlusion, z per-part seed in 0..1 plus the piece's ware (0 clean glaze, 1 smoked), w inside face (1), or up to 0.5 how hard escaping heat has scorched it
+ *   aPaint  x edge wear (on slag: how far its rim has cooled), y ambient occlusion, z per-part seed in 0..1 plus the piece's ware (0 clean glaze, 1 smoked, +2 on furnace walls, 4 fractured lip), w inside face (1), or up to 0.5 how hard escaping heat has scorched it
  *   aBone   bone index
  *   aMark   coordinates inside a maker's mark (0..1), or -9 where there is none
  */

@@ -93,7 +93,11 @@ export async function lab(ctx, api) {
       api.emitter('spray', { pos: V(0, 0.15, -1), dir: OUT, radius: 0.8 }); api.emitter('haze', { pos: V(0, 0, 0), radius: 10 });
     } },
     heavy: { cam: [[2.4, 1.8, 10], [0, 1.5, -2], 62], stream: true, go: () => { VIEWS.ambient.go(); api.emitter('gout', { pos: V(-5, 1.4, -0.5), dir: V(1, -0.05, 0.25) }); battle = 1; } },
-    breaker: { cam: [[0, 1.8, 9], [0, 1.2, -1], 56], go: () => { api.emitter('breaker', { pos: V(0, -0.1, -2), dir: OUT, radius: 4 }); } },
+    breaker: { cam: [[0, 1.8, 9], [0, 1.2, -1], 56], stream: true, go: () => {
+      // Stage the first crest immediately. The emitter schedules subsequent waves as in play.
+      const wave = api.emitter('breaker', { pos: V(0, -0.1, -2), dir: OUT, radius: 4 });
+      if (wave) { wave.due = 0; wave.told = true; }
+    } },
     atlas: { cam: [[0, 1.5, 6], [0, 1.5, 0], 45], go: () => {} },
   };
 

@@ -13,6 +13,8 @@
 import * as THREE from 'three';
 import { composeWave, rulesFor, clearPay, payScale, isBossWave, FOES, ACTIVE_CAP, GOAL_WAVE, hotPayFor, AIR } from './composer.js';
 import { createPerkSet } from './perks.js';
+import { breath } from '../core/breath.js';
+import { prepare } from './models.js';
 import { createForts, gainsOf, FORTS, FORT_TYPES, foePos, foeDead } from './forts.js';
 import { FLASK } from '../weapons/specs.js';
 import { createPress } from './press.js';
@@ -142,6 +144,10 @@ export async function create(ctx) {
   });
 
   // ---------------------------------------------------------------- fortifications and the Press
+  // Shaping the first models takes about 150 ms in all, so the page gets a turn in between.
+  const first = FORT_TYPES.map((type) => [type, 1]);
+  while (!prepare(first, 50)) await breath();
+  await breath();
   const forts = createForts(ctx, {
     palette, group, perks, near, hurt,
     lastTarget: () => (lastHit && !foeDead(lastHit) ? lastHit : null),
@@ -151,6 +157,7 @@ export async function create(ctx) {
     onBuilt: () => { stats.built++; },
   });
   for (const s of S.world?.fortSpots || []) forts.addSpot(s);
+  await breath();
   const press = createPress(ctx, { palette, group });
 
   // Warning ring for lightning, kept in the scene so its program is compiled up front.

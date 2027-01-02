@@ -197,20 +197,37 @@ export function createBaker(renderer) {
     await done;
   }
 
-  async function noise() {
+  /** The textures exist at once; `done` resolves when they are drawn. */
+  function noise() {
     const out = {}, rts = {}, mats = {}, sizes = { value: 1024, worley: 1024, curl: 512 };
     for (const k in NOISE_FRAG) {
       mats[k] = material(PERIODIC + NOISE_FRAG[k]);
       rts[k] = target(sizes[k], { type: THREE.HalfFloatType });
     }
-    await warm(Object.values(mats), rts.value);
-    for (const k in mats) { draw(mats[k], rts[k]); mats[k].dispose(); out[k] = rts[k].texture; }
+    for (const k in mats) out[k] = rts[k].texture;
     out.blue = blueNoise(64);
-    return out;
+    const done = (async () => {
+      await renderer.caughtUp();
+      await warm(Object.values(mats), rts.value);
+      for (const k in mats) { draw(mats[k], rts[k]); mats[k].dispose(); await renderer.caughtUp(); }
+    })();
+    return { out, done };
   }
 
-  /** recipes: { name: { size, res, depth, height, shade } } -> { sets: { name: { a, n, m } }, bytes }; scans: { id: { diff, nor_gl, arm } } */
-  async function bake(recipes, nz, scans = {}) {
+  /** recipes: { name: { size, res, depth, height, shade } } -> { sets: { name: { a, n, m } }, bytes, draw(scans) }; scans: { id: { diff, nor_gl, arm } } */
+  function bake(recipes, nz) {
+    const sets = {}, targets = {};
+    let bytes = 0;
+    for (const [name, r] of Object.entries(recipes)) {
+      const main = target(r.res, { count: 2, srgb: true }), masks = target(r.res / 2);
+      targets[name] = [main, masks];
+      sets[name] = { a: main.textures[0], n: main.textures[1], m: masks.texture };
+      bytes += r.res * r.res * 4 * 2.25 * 4 / 3;
+    }
+    return { sets, bytes, draw: (scans) => drawSets(recipes, nz, scans, targets) };
+  }
+
+  async function drawSets(recipes, nz, scans, targets) {
     const jobs = Object.entries(recipes).map(([name, r]) => {
       const defs = `#define SIZE ${FLT(r.size)}\n#define DEPTH ${FLT(r.depth)}\n#define RES ${FLT(r.res)}\n`;
       const base = { nA: { value: nz.value }, nB: { value: nz.worley } };
@@ -230,25 +247,21 @@ export function createBaker(renderer) {
     const scratch = {};
     for (const { r } of jobs) scratch[r.res] ||= target(r.res, { type: THREE.HalfFloatType, aniso: 1 });
     await warm(jobs.flatMap((j) => [j.hm, j.sm]), Object.values(scratch)[0]);
-    const sets = {};
-    let bytes = 0;
     for (const { name, r, hm, sm } of jobs) {
       const H = scratch[r.res];
       draw(hm, H);
-      const main = target(r.res, { count: 2, srgb: true }), masks = target(r.res / 2);
+      const [main, masks] = targets[name];
       sm.uniforms.uH.value = H.texture;
       draw(sm, main);
       sm.uniforms.uPass.value = 1;
       draw(sm, masks);
-      sets[name] = { a: main.textures[0], n: main.textures[1], m: masks.texture };
-      bytes += r.res * r.res * 4 * 2.25 * 4 / 3;
       hm.dispose(); sm.dispose();
+      await renderer.caughtUp();
     }
     for (const k in scratch) scratch[k].dispose();
-    return { sets, bytes };
   }
 
-  return { material, target, draw, noise, bake };
+  return { material, target, draw, warm, noise, bake };
 }
 
 /** Void-and-cluster dither mask; the four channels are the same mask shifted. */

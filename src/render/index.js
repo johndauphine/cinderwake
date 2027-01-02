@@ -44,7 +44,6 @@
  *       dof: null follows the camera (on when the field of view narrows below 56 degrees), or 0 to 1 to force it.
  *   prewarm(object3D) compiles an object's materials for this pipeline. Call it while loading for anything that
  *       appears later in play; it does not need to be in the scene.
- *   compiled() resolves once every program asked for so far is ready, so that drawing does not wait for it.
  *   cut() drops temporal history. Call it on a camera cut or a respawn.
  *   captureSky() rebuilds the environment after moving the sun. Slow (about 10 ms); never call it in play.
  *   stats.gpu holds milliseconds per pass and stats.tris triangles per pass when the page has ?gpu.
@@ -58,6 +57,7 @@ import { createPrepass, PRE_BIT, LOOSE_BIT, LIGHT_BIT } from './prepass.js';
 import { createSky } from './sky.js';
 import { createLamps } from './lamps.js';
 import { holdStill } from './cull.js';
+import { createShaders } from './shaders.js';
 import * as P from './passes.js';
 
 const TIERS = {
@@ -78,7 +78,7 @@ const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i
 const JITTER = Array.from({ length: 16 }, (_, i) => [halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5]);
 
 export async function create(ctx) {
-  const { renderer, scene, camera, q } = ctx;
+  const { renderer, scene, camera, q } = ctx, shaders = createShaders(renderer, scene);
   const tier = TIERS[q.tier] || TIERS.high;
 
   // The last pass encodes sRGB, so three must never add a transfer curve. This also makes programs compiled by
@@ -99,11 +99,11 @@ export async function create(ctx) {
   }
 
   U.cwNoise.value = blueNoise(ctx.rng.fork(11));
+  // A breath between long steps, so that the loading screen keeps moving.
+  await shaders.caughtUp();
   const haze = hazeNoise(ctx.rng.fork(12));
   const sun = createSun(ctx, tier.wide);
-  renderer.autoClear = false;
-  const sky = createSky(ctx, blit);
-  renderer.autoClear = true;
+  const sky = await createSky(ctx, (m, t) => { renderer.autoClear = false; blit(m, t); renderer.autoClear = true; }, shaders);
   const pre = createPrepass(ctx), lamps = createLamps(renderer);
   const timer = createTimer(renderer, ctx.params.has('gpu'));
 
@@ -121,7 +121,8 @@ export async function create(ctx) {
     hdr: color({ depthBuffer: true, depthTexture: new THREE.DepthTexture(4, 4, THREE.FloatType) }),
     hist: [color(), color()],
     post: [color(), color()],
-    half: color({ generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }),
+    half: color(),
+    reflection: color({ generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }),
     down: Array.from({ length: tier.bloom - 1 }, () => color()),
     up: Array.from({ length: tier.bloom - 1 }, () => color()),
     meter: [color(nearest), color(nearest)],
@@ -133,9 +134,12 @@ export async function create(ctx) {
   const ao = tier.slices ? P.ao(tier.slices, tier.steps) : null, screen = P.screen(tier), vol = P.volume(Math.round((q.volumetricSteps || 24) * 0.75), tier.haze);
   const fog = P.fogQuad(tier.haze), taa = P.taa(), down = P.down(), up = P.up(), meter = P.meter();
   const dof = P.dof(), motion = P.motion(), final = P.final(), copy = P.copy();
-  await compileTogether([ao, screen, vol, fog, taa, down, up, meter, dof, motion, final, copy, sky.mesh.material]);
   vol.uniforms.tHaze.value = haze;
-  U.cwPrev.value = T.half.texture;
+  const reflection = P.reflection();
+  reflection.uniforms.tOpaque.value = T.half.texture;
+  reflection.uniforms.tLit.value = T.hdr.texture;
+  dof.uniforms.tLit.value = T.hdr.texture;
+  U.cwPrev.value = T.reflection.texture;
   U.cwScreen.value = T.screen.texture;
   const ssr = q.ssr ? tier.ssr : 0;
 
@@ -144,6 +148,13 @@ export async function create(ctx) {
   fogMesh.frustumCulled = false;
   fogMesh.renderOrder = -1e9;
   fogMesh.visible = false;
+  // Borrow the half-size bloom target until the transparent pass finishes. Save the scene
+  // just after haze, before smoke and steam cover the surfaces that should be reflected.
+  fogMesh.onAfterRender = () => {
+    copy.uniforms.tSrc.value = T.hdr.texture;
+    blit(copy, T.half);
+    renderer.setRenderTarget(T.hdr);
+  };
   scene.add(fogMesh);
 
   // ---- state
@@ -154,7 +165,7 @@ export async function create(ctx) {
   const viewProj = new THREE.Matrix4(), invViewProj = new THREE.Matrix4(), sunView = new THREE.Vector3();
   const keepPos = new THREE.Vector3(), keepQuat = new THREE.Quaternion(), twist = new THREE.Quaternion(), euler = new THREE.Euler();
   const axis = new THREE.Vector3(), size = new THREE.Vector2();
-  let arena = null, frame = 0, reset = true, resized = false, drawn = false, clock = 0, aim = 0, hazeNow = 1, width = 0, height = 0;
+  let frame = 0, reset = true, resized = false, drawn = false, clock = 0, aim = 0, hazeNow = 1, width = 0, height = 0;
 
   /** Safe to call at any time and as often as needed: the picture and the exposure carry over to the new size. */
   function setSize(w, h) {
@@ -171,7 +182,7 @@ export async function create(ctx) {
     const hw = Math.ceil(width / 2), hh = Math.ceil(height / 2);
     if (drawn) T.hist[last] = color();
     for (const t of [T.pre, T.screen, T.hdr, ...T.hist, ...T.post]) t.setSize(width, height);
-    for (const t of [T.ao, T.half]) t.setSize(hw, hh);
+    for (const t of [T.ao, T.half, T.reflection]) t.setSize(hw, hh);
     for (const t of T.vol) t.setSize(Math.ceil(width / tier.haze), Math.ceil(height / tier.haze));
     for (let i = 0; i < T.down.length; i++) {
       const dw = Math.max(1, hw >> (i + 1)), dh = Math.max(1, hh >> (i + 1));
@@ -245,14 +256,6 @@ export async function create(ctx) {
     // Reflections read last frame's half-size picture, which a resize has just thrown away.
     U.cwSsr.value = reset || resized ? 0 : ssr;
 
-    // The arena is complete by the first real frame, which still belongs to loading.
-    if (!arena && ctx.systems.world?.group?.children.length) {
-      arena = ctx.systems.world.group;
-      buildShadowProxies(arena, proxyLevels(sun));
-      // The merged pieces hang directly under the arena, have a fixed matrix, and only shadow proxies under them.
-      for (const o of arena.children) if (o.isMesh && !o.matrixAutoUpdate && o.children.every((c) => !c.matrixAutoUpdate)) { o.children.forEach(holdStill); holdStill(o); }
-    }
-
     // ---- camera: shake, jitter, matrices
     keepPos.copy(camera.position); keepQuat.copy(camera.quaternion);
     const shaken = shake(raw);
@@ -277,6 +280,16 @@ export async function create(ctx) {
     U.cwInvProj.value.copy(camera.projectionMatrixInverse);
     U.cwInvView.value.copy(camera.matrixWorld);
     U.cwTime.value = ctx.time.t;
+    const bounds = U.cwBlast.value;
+    for (const b of bounds) b.w = 0;
+    ctx.systems.vfx?.fireBounds?.(bounds);
+    for (const b of bounds) {
+      if (b.w <= 0) break;
+      const radius = b.w;
+      b.w = 1;
+      b.applyMatrix4(camera.matrixWorldInverse);
+      b.w = radius;
+    }
     U.cwFrame.value = frame % 64;
     // Wave rules thicken the haze; it rolls in over a few seconds.
     hazeNow += (THREE.MathUtils.clamp(grade.haze, 0, 6) - hazeNow) * (1 - Math.exp(-raw * 0.8));
@@ -364,8 +377,11 @@ export async function create(ctx) {
     }
     timer.end();
 
-    // ---- temporal resolve
+    // Complete the reflection for the next frame before bloom reuses T.half.
     renderer.autoClear = false;
+    blit(reflection, T.reflection);
+
+    // ---- temporal resolve
     timer.begin('taa');
     taa.uniforms.tNow.value = T.hdr.texture;
     taa.uniforms.tHist.value = T.hist[old].texture;
@@ -376,7 +392,7 @@ export async function create(ctx) {
     timer.end();
     let image = T.hist[cur].texture;
 
-    // ---- bloom chain; its first level doubles as next frame's reflection source
+    // ---- bloom chain
     timer.begin('bloom');
     down.uniforms.tSrc.value = image; down.uniforms.uFirst.value = 1;
     down.uniforms.uPx.value.set(1 / width, 1 / height);
@@ -458,25 +474,15 @@ export async function create(ctx) {
     m.uniforms.uNF.value.set(camera.near, camera.far);
   }
 
-  /** One program at a time would leave the driver's compiler threads idle. */
-  function compileTogether(materials) {
-    const all = new THREE.Scene();
-    for (const m of materials) if (m) all.add(new THREE.Mesh(tri.geometry, m));
-    return renderer.compileAsync(all, flat);
+  /** Asks for every program that the scene needs so far, in every pass, without waiting for any. `hidden` takes in what is not visible yet. */
+  async function ask(hidden = false) {
+    await shaders.caughtUp();
+    const cover = hidden ? uncover() : null;
+    try { shaders.rehearse(hidden ? everyPass : () => render(0)); } finally { cover?.(); unseen(); }
   }
 
-  /** Asks for every program the scene needs so far, main pass and prepass, without waiting for any. */
-  function ask() {
-    renderer.compile(scene, camera);
-    const target = renderer.getRenderTarget();
-    pre.begin(frame, camera);
-    try { renderer.setRenderTarget(T.pre); renderer.compile(scene, camera); } finally { pre.end(); pre.show(); renderer.setRenderTarget(target); }
-  }
-
-  /** Resolves once every program asked for so far can be used without a wait. Each question stalls the page, so ask few. */
-  async function compiled() {
-    for (const p of [...renderer.info.programs]) while (!p.isReady()) await new Promise((r) => setTimeout(r, 30));
-  }
+  /** Nothing drawn so far is worth keeping, so a resize must not show it and the next frame starts afresh. */
+  function unseen() { drawn = false; reset = true; }
 
   function prewarm(object) {
     const target = renderer.getRenderTarget();
@@ -485,11 +491,26 @@ export async function create(ctx) {
     renderer.setRenderTarget(target);
   }
 
-  /**
-   * Draw one of each kind of object so that no pipeline shader is left to compile during play. Their own material is
-   * the cheapest there is: only the prepass and shadow programs they bring along are wanted.
-   */
-  function warm() {
+  /** Two frames: the second has a history, which brings in the motion blur. */
+  function everyPass() { blit(copy, T.tiny); render(1 / 60); render(1 / 60); unseen(); }
+
+  let extra = null;
+  /** Shows everything there is, and one object of each kind. Returns what puts it back. */
+  function uncover() {
+    const undo = [], holdsLight = (o) => { let f = false; o.traverse((c) => { f = f || c.isLight; }); return f; };
+    extra ||= kinds(); // its programs live as long as its materials, so it stays until everything has been drawn
+    scene.add(extra);
+    scene.traverse((o) => {
+      // A lamp that is off must stay off.
+      if (!o.visible && !holdsLight(o) && o !== fogMesh) { o.visible = true; undo.push(() => { o.visible = false; }); }
+      if (o.geometry && o.frustumCulled) { o.frustumCulled = false; undo.push(() => { o.frustumCulled = true; }); }
+    });
+    grade.dof = 1;
+    return () => { undo.forEach((f) => f()); grade.dof = null; scene.remove(extra); };
+  }
+
+  /** One small object of each kind, for the prepass and shadow programs that play will need. The main pass leaves them out. */
+  function kinds() {
     const g = new THREE.Group(), geo = new THREE.BoxGeometry(0.2, 0.2, 0.2);
     const n = geo.attributes.position.count;
     geo.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(n * 4), 4));
@@ -503,43 +524,53 @@ export async function create(ctx) {
       tinted.setColorAt(0, new THREE.Color(1, 1, 1));
       g.add(new THREE.Mesh(geo, m), skin, inst, tinted);
     }
-    g.traverse((o) => { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; });
+    g.traverse((o) => { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; if (o.isMesh) o.layers.mask = 1 << 30; });
     g.position.set(0, 0, -3).applyMatrix4(camera.matrixWorld);
-    scene.add(g);
-    grade.dof = 1;
-    blit(copy, T.tiny);
-    render(1 / 60);
-    grade.dof = null;
-    scene.remove(g);
-    g.traverse((o) => { o.material?.dispose?.(); o.skeleton?.dispose?.(); });
-    geo.dispose();
-    timer.clear();
-    reset = true;
-    // Nothing worth keeping is on screen yet, so a resize must not draw the half-loaded scene.
-    drawn = false;
+    return g;
   }
 
   /**
    * The first picture, with everything in it: what is hidden, and what is behind the camera. The driver finishes a program
-   * only when it is first drawn with a given vertex layout, so guns and effects that appear later must be drawn here.
+   * only when it is first drawn with a given vertex layout, so guns and effects that appear later must be drawn here. A few
+   * at a time, so that the loading screen keeps moving. `step(part)` reports progress from 0 to 1.
    */
-  function drawAll() {
-    warm();
-    const undo = [], holdsLight = (o) => { let f = false; o.traverse((c) => { f = f || c.isLight; }); return f; };
-    scene.traverse((o) => {
-      // The number of visible lamps is part of every program, so those stay as they are.
-      if (!o.visible && !holdsLight(o)) { o.visible = true; undo.push(() => { o.visible = false; }); }
-      if (o.geometry && o.frustumCulled) { o.frustumCulled = false; undo.push(() => { o.frustumCulled = true; }); }
-    });
-    try { render(0); } finally { undo.forEach((f) => f()); }
-    reset = true;
+  async function drawAll(step) {
+    const arena = ctx.systems.world.group;
+    await prepareShadows(arena);
+    // The merged pieces hang directly under the arena, have a fixed matrix, and only shadow proxies under them.
+    for (const o of arena.children) if (o.isMesh && !o.matrixAutoUpdate && o.children.every((c) => !c.matrixAutoUpdate)) { o.children.forEach(holdStill); holdStill(o); }
+    const cover = uncover();
+    try {
+      await ctx.systems.materials.baked;
+      await shaders.caughtUp();
+      shaders.rehearse(everyPass);
+      await shaders.ready(undefined, (done, of) => step?.(0.7 * done / of));
+      for (let left = Infinity, most = 0; left > 0;) {
+        left = shaders.drawSome(everyPass, 20);
+        most = Math.max(most, left);
+        await shaders.caughtUp();
+        step?.(1 - 0.3 * (most ? left / most : 0));
+      }
+    } finally {
+      cover();
+      extra.traverse((o) => { o.material?.dispose?.(); o.skeleton?.dispose?.(); o.geometry?.dispose(); });
+      extra = null;
+      timer.clear();
+      unseen();
+    }
+  }
+
+  // Start as soon as the arena exists. Work on one caster at a time, between sprite uploads.
+  let shadows;
+  function prepareShadows(arena) {
+    return shadows ||= buildShadowProxies(arena, proxyLevels(sun));
   }
 
   const api = {
     sun, sky, grade, targets: T, stats: { gpu: timer.ms, tris: timer.tris },
-    render, drawAll, setSize, prewarm, ask, compiled,
+    render, drawAll, setSize, prewarm, ask, prepareShadows,
     cut() { reset = true; },
-    captureSky() { syncSunNow(); sky.capture(); },
+    captureSky() { syncSunNow(); return sky.capture(); },
     addShake(amp = 0.5, dur = 0.4) {
       let s = shakes[0];
       for (const c of shakes) if (c.dur - c.t < s.dur - s.t) s = c;
@@ -566,7 +597,7 @@ export async function create(ctx) {
     },
     dispose() {
       Object.values(T).flat().forEach((t) => { t.depthTexture?.dispose(); t.dispose(); });
-      [ao, screen, vol, fog, taa, down, up, meter, dof, motion, final, copy].forEach((m) => m?.dispose());
+      [ao, screen, vol, fog, taa, down, up, meter, dof, motion, final, copy, reflection].forEach((m) => m?.dispose());
       scene.remove(fogMesh, sky.mesh, sun, sun.target);
       lamps.dispose();
     },
@@ -580,7 +611,7 @@ export async function create(ctx) {
 
   setSize(innerWidth, innerHeight);
   syncSunNow();
-  sky.capture();
+  await sky.capture();
   camera.position.set(0, 2, 6);
   return api;
 }

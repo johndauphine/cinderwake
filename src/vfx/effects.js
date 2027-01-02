@@ -18,10 +18,10 @@ const WIND = [0.75, 0.40];
 const BLAST_PACE = 1 / 1.8, ROLL_PACE = 1 / 1.5, BURST_PACE = 1 / 2;
 /** Smoke without fire joins the rolling clip here: before that it is still one tight ball. */
 const TORN = 8;
-const SPLASHES = [S.splash0, S.splash1, S.splash2, S.splash3], CROWN = 0, SPOUT = 1, SLAP = 2, BURST = 3;
+const SPLASHES = [S.splash0, S.splash1, S.splash2, S.splash3], CROWN = 0, SLAP = 2, BURST = 3;
 const CERAMIC = [0.80, 0.78, 0.70], CELADON = [0.42, 0.55, 0.45];
 
-export function createEffects({ camera, jets, ribbons, surges, slag, pours, core, debris, decals, lights, rng, floorAt, puddleAt, swell, scale }) {
+export function createEffects({ water, camera, jets, ribbons, surges, slag, pours, core, debris, decals, lights, rng, floorAt, puddleAt, swell, scale }) {
   // Scratch direction frame and cone sample.
   let nx = 0, ny = 1, nz = 0, ax = 1, ay = 0, az = 0, bx = 0, by = 0, bz = 1, cx = 0, cy = 0, cz = 0;
   const r = (a, b) => a + (b - a) * rng(), chest = { x: 0, y: 0, z: 0 };
@@ -130,8 +130,12 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
       P.vx = WIND[0] + Math.cos(a) * 0.5 * k; P.vz = WIND[1] + Math.sin(a) * 0.5 * k; P.vy = (2.4 + h * 1.7) * Math.sqrt(k); P.drag = 1.1; P.grav = -0.35; P.turb = 0.30 * k;
       roll(P); P.s0 = r(1.2, 1.8) * k; P.s1 = r(3.0, 4.4) * k; P.grow = 2.2; P.life = (h < 0.28 ? 1.5 : 6.6 + 3.2 * h) * r(0.9, 1.2) * Math.sqrt(k);
       // Soot only, darkest at the foot where the cloud shades itself: floor dust in here would stand before the fire as one pale ball.
-      kindle(P, fire); P.r = SMOKE[0] * s * 1.3; P.g = SMOKE[1] * s * 1.3; P.b = SMOKE[2] * s * 1.3;
-      P.op = r(0.72, 0.95) * (0.28 + 0.72 * h); P.fin = h < 0.28 ? 0.10 : 0.03; P.fout = 0.7; P.erode = 0.18;
+      kindle(P, fire > 1.5 ? fire * (0.76 - 0.44 * h) : fire); P.r = SMOKE[0] * s * 1.3; P.g = SMOKE[1] * s * 1.3; P.b = SMOKE[2] * s * 1.3;
+      P.op = r(0.70, 0.94) * (0.32 + 0.62 * h); P.fin = h < 0.28 ? 0.10 : 0.03; P.fout = 0.7; P.erode = 0.23;
+      // Shear the upper billows in the wind as their buoyancy falls off.
+      P.stretch = 1.0 + h * (0.25 + 0.17 * Math.cos(a));
+      P.vx += h * h * k * 0.85;
+      P.turb += h * 0.18 * k;
       // The few billows of a small furnace would stand apart as balls: wide, thin and torn they merge into one wisp.
       if (fire < 1.5) { P.s1 *= 1.5; P.stretch = 2.4; P.op *= 0.30; P.erode = 0.15; P.fout = 1.2; P.life *= 0.45; } P.spin = r(-0.14, 0.14); P.soft = 0.9 * k; P.floor = f; P.delay = delay + 0.25 * rng();
       core.emit();
@@ -281,19 +285,21 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
     const c = camera.matrixWorld.elements, ex = c[12] - p.x, ey = c[13] - p.y, ez = c[14] - p.z;
     const facing = Math.abs(ex * nx + ey * ny + ez * nz) / (Math.hypot(ex, ey, ez) || 1), face = 0.42 + 0.68 * facing;
     const x = p.x, y = p.y, z = p.z, vary = r(0.75, 1.2) * k;
-    star(x + jx * 0.06, y + jy * 0.06, z + jz * 0.06, g.star * vary * face * 0.8, g.heat, 0.030, 1.9);
+    star(x + jx * 0.06, y + jy * 0.06, z + jz * 0.06, g.star * vary * face * 0.64, g.heat, 0.024, 1.6);
     // A second, smaller one fills the gaps between the tongues, so the middle is a round body of fire.
-    star(x + jx * 0.10, y + jy * 0.10, z + jz * 0.10, g.star * vary * face * 0.48, g.heat * 1.15, 0.034, 2.6);
-    jetFlame(x, y, z, jx, jy, jz, g.len * vary * r(0.8, 1.15), g.wide * k, g.heat, 0.034);
-    glow(p.x + jx * 0.1, p.y + jy * 0.1, p.z + jz * 0.1, g.star * 2.2 * k, g.heat * 0.62, 0.045, 0.5);
+    star(x + jx * 0.10, y + jy * 0.10, z + jz * 0.10, g.star * vary * face * 0.38, g.heat * 1.08, 0.020, 2.2);
+    jetFlame(x, y, z, jx, jy, jz, g.len * vary * r(0.72, 1.04), g.wide * k, g.heat, 0.026);
+    glow(p.x + jx * 0.1, p.y + jy * 0.1, p.z + jz * 0.1, g.star * 1.8 * k, g.heat * 0.59, 0.032, 0.46);
     // Side vents, canted up and forward.
     if (g.vents) for (let s = -1; s <= 1; s += 2) {
       jetFlame(p.x - jx * 0.02, p.y - jy * 0.02, p.z - jz * 0.02, sx * s + ux * 0.35 + jx * 0.35, sy * s + uy * 0.35 + jy * 0.35, sz * s + uz * 0.35 + jz * 0.35,
         g.vents * k * r(0.8, 1.3), g.vents * 0.5 * k, g.heat * 0.85, 0.028);
     }
-    // Smoke stays tied to the bore: a run thrown forward by the shot, and a thread that keeps curling off the steel.
-    cone(0.15); plume(S.roll, g.smoke + 1, x, y, z, g.len * r(1.1, 1.7), 0.42 * k * (g.star > 0.5 ? 1.6 : 1), r(0.8, 1.4), 0.32 * (g.haze || 1), [0.34, 0.34, 0.34], 0, 7, 0.5, 0.02);
-    if ((shot & 1) || g.star > 0.5) { cx = jx * 0.5 + r(-0.15, 0.15); cy = 1; cz = jz * 0.5 + r(-0.15, 0.15); const T = stand(S.jet, x, y, z, 0.20 * k, 1.7, r(0.7, 1.1), 0.30 * (g.haze || 1), [0.42, 0.42, 0.42], -0.7, 0.03); T.s0 = 0.12 * k; T.s1 = 0.34 * k; T.fin = 0.2; T.soft = 0.03; core.emit(); }
+    // Gas peels up and sideways, revealing the target between shots.
+    cone(0.12);
+    cx += sx * 0.32 + ux * 0.41; cy += sy * 0.32 + uy * 0.41; cz += sz * 0.32 + uz * 0.41;
+    plume(S.roll, g.smoke + 1, x, y, z, g.len * r(1.0, 1.5), 0.35 * k * (g.star > 0.5 ? 1.6 : 1), r(0.65, 1.1), 0.20 * (g.haze || 1), [0.29, 0.30, 0.31], 0, 7, 0.82, 0.02);
+    if ((shot & 1) || g.star > 0.5) { cx = jx * 0.5 + r(-0.15, 0.15); cy = 1; cz = jz * 0.5 + r(-0.15, 0.15); const T = stand(S.jet, x, y, z, 0.20 * k, 1.7, r(0.57, 0.91), 0.19 * (g.haze || 1), [0.42, 0.42, 0.42], -0.7, 0.03); T.s0 = 0.12 * k; T.s1 = 0.34 * k; T.fin = 0.2; T.soft = 0.03; core.emit(); }
     frame(jx, jy, jz);
     sparks(g.sparks, p.x + jx * 0.1, p.y + jy * 0.1, p.z + jz * 0.1, g.spread || 0.22, 9, 24, 0.22, 1.1, 0.006);
     if (g === GUNS.deepline) {
@@ -308,7 +314,7 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
     // Falls with the flash and is gone by 50 ms; far enough ahead of the bore that the gun itself does not bleach.
     // Hardly any of it goes into the haze, or a shot would tint the whole yard. The second bore of a pair adds little.
     const pair = g === GUNS.hullgate && core.now - boom < 0.12 ? 0.35 : 1; if (g === GUNS.hullgate) boom = core.now;
-    lights.flash(p.x + jx * 0.5, p.y + jy * 0.5 + 0.08, p.z + jz * 0.5, o.weapon === 'potter' ? FURNACE : AMBER, g.light * k * pair * r(0.8, 1.15), g.range, 0.018, 0.007, 0, 0, 0.08);
+    lights.flash(p.x + jx * 0.5, p.y + jy * 0.5 + 0.08, p.z + jz * 0.5, o.weapon === 'potter' ? FURNACE : AMBER, g.light * k * pair * r(0.64, 1.0), g.range, 0.015, 0.006, 0, 0, 0.08);
     shot++;
   }
 
@@ -420,11 +426,21 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
     },
     water(x, y, z, k) {
       // A crown opens, a jet springs up out of it as it falls shut, and the rings run on after both are gone.
-      splash(x, y, z, 1.10 * k, 0.36, 0.9, CROWN); splash(x, y, z, 1.45 * k, 0.50, 0.9, SPOUT, 0.07);
+      water.add(x, y, z, k);
       frame(0, 1, 0);
-      drops(34 * k, x, y + 0.03, z, 0.62, 1.8, 5.4, 0.016, 0.9); drops(10 * k, x, y + 0.05, z, 0.16, 3.5, 6.5, 0.024, 1.1);
-      for (let i = 0; i < 3; i++) ripple(x, y, z, r(1.5, 1.9) * k, 1.0 + 0.2 * i, 0.15 * i, 0.5);
-      decals.add(x, y, z, 0, 1, 0, 'damp', r(1.3, 1.7) * k, 16, 0.8);
+      drops(34 * k, x, y + 0.03, z, 0.62, 1.8, 4.0, 0.017, 0.9); drops(14 * k, x, y + 0.05, z, 0.18, 2.6, 4.4, 0.022, 0.9);
+      drops(21 * k, x, y + 0.03, z, 0.77, 1.0, 3.0, 0.010, 0.65);
+      // The rim sheds beads before it collapses. Start them around the lip, not at its centre.
+      for (let i = some(31); i--;) {
+        const a = i * 2.4, dx = Math.cos(a), dz = Math.sin(a), v = r(0.45, 1.23) * k;
+        const P = at(core.begin(), x + 0.055 * dx * k, y + 0.025, z + 0.055 * dz * k);
+        P.vx = v * dx; P.vz = v * dz; P.vy = r(1.86, 3.18) * Math.sqrt(k);
+        P.sprite = S.drop; P.variant = i & 1; P.mode = STREAK; P.stretch = r(0.002, 0.009);
+        P.s0 = r(0.009, 0.028) * k; P.s1 = P.s0 * 0.65; P.delay = r(0.012, 0.068);
+        P.grav = 9.8; P.life = P.vy / 4.9; P.fout = 0.13; P.soft = 0.016;
+        P.r = 0.99 + 0.28 * Math.sin(a); P.g = 1.14; P.b = 1.28; core.emit();
+      }
+      decals.add(x, y, z, 0, 1, 0, 'damp', r(0.96, 1.32) * k, 6, 0.34);
     },
     wood(x, y, z, k) {
       throwDust(x, y, z, 0.6 * k, WOODY);
@@ -462,6 +478,20 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
 
   // ---- explosion -----------------------------------------------------------------------------------------------
 
+  // Opaque depth cannot represent hot gas. A short-lived bound lets rays
+  // test the current blast before they reach the wall behind the plume.
+  const plumes = Array.from({ length: 3 }, () => ({ x: 0, y: 0, z: 0, k: 0, start: 0 }));
+  let nextPlume = 0;
+  function fireBounds(out) {
+    let used = 0;
+    for (const p of plumes) {
+      const age = core.now - p.start;
+      if (!p.k || age < 0 || age > 0.97) continue;
+      const radius = p.k * (0.34 + 2.5 * (1 - Math.exp(-age * 6.3)));
+      out[used++].set(p.x, p.y + p.k * (0.7 + age * 1.6), p.z, radius);
+    }
+  }
+
   /** kind 'debris' is a slam or a collapse, 'heat' a small splash of slag or hot air; anything else is a full blast. */
   function explosion(p, o) {
     const kind = o && o.kind, k = Math.min(Math.max(((o && o.radius) || 4.5) / 4.5, 0.4), 1.7), f = floorAt(p.x, p.z);
@@ -469,6 +499,10 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
     if (kind === 'debris') { slam(x, y, z, f, k); return; }
     if (kind === 'heat') { flare(x, y, z, f, k); return; }
 
+    const plumeHit = plumes[nextPlume];
+    nextPlume = (nextPlume + 1) % plumes.length;
+    plumeHit.x = x; plumeHit.y = y; plumeHit.z = z;
+    plumeHit.k = k; plumeHit.start = core.now;
     // The flash is small and very short: it must not wash out the fire that follows.
     glow(x, y + 0.4 * k, z, 4.6 * k, 1.5, 0.05, 0.8); star(x, y + 0.25 * k, z, 2.4 * k, 1.8, 0.045, 2);
     // Two lights set well above the floor and apart, so wet stone shows a broad sheen and not one hot dot.
@@ -479,16 +513,16 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
     // Three large simulated blasts of different size, lean and age make the fireball. Each burns out into its own soot.
     const turn = rng() * 6.2832, root = low ? f - 0.4 * k : y - 2.2 * k;
     for (let i = 0; i < 3; i++) {
-      const a = turn + i * 2.6, w = i ? r(0.5, 0.9) * k : 0, lean = i ? 0.16 : 0.04;
+      const a = turn + i * 2.6, w = i ? r(0.48, 0.98) * k : 0, lean = i ? 0.23 : 0.05;
       cx = Math.cos(a) * lean; cy = 1; cz = Math.sin(a) * lean;
       const P = stand(i & 1 ? S.blastB : S.blast, x + Math.cos(a) * w, root, z + Math.sin(a) * w, (i ? r(5.8, 7.2) : 8.0) * k, r(0.94, 1.12), i ? r(1.6, 2.1) : 2.3, 1, SOOT, BLAST_PACE, i && 0.02 + i * 0.03);
-      P.heat = i ? r(1.5, 1.85) : 2.0; P.cool = i ? 3.0 : 3.5; P.gain = 1.1; P.fout = 1.0; P.erode = 0.45; P.soft = 0.7 * k; if (low) P.floor = f; core.emit();
+      P.heat = i ? r(1.5, 1.85) : 2.0; P.cool = i ? 3.0 : 3.5; P.gain = 1.1; P.fout = 1.0; P.erode = 0.45; P.soft = 0.97 * k; if (low) P.floor = f; core.emit();
     }
-    column(x, y, z, f, k, 16);
+    column(x, y, z, f, k, 16, 0.03);
     // A crown of wet grit goes up with it.
     if (low) for (let i = 0; i < 5; i++) { frame(r(-0.7, 0.7), 1, r(-0.7, 0.7)); dustJet(x, f, z, r(2.4, 3.6) * k, r(1.3, 1.8) * k, SLATE, 0.85, r(0.8, 1.15)); }
     // Licks along the floor hide the straight line where the fireball meets it.
-    for (let i = some(9), a0 = rng() * 6.28; i--;) { const a = a0 + i * 0.7; cx = Math.cos(a); cy = r(0.15, 0.5); cz = Math.sin(a); const L = stand(S.flame, x + cx * r(0.8, 2.2) * k, f - 0.1, z + cz * r(0.8, 2.2) * k, r(1.2, 2.0) * k, 1.1, r(0.45, 0.8), 0.3, SOOT, -1.2, r(0.02, 0.12)); L.heat = 1.9; L.cool = 1.2; L.gain = 1.2; L.fin = 0.1; core.emit(); }
+    for (let i = some(9), a0 = rng() * 6.28; i--;) { const a = a0 + i * 0.7; cx = Math.cos(a); cy = r(0.15, 0.5); cz = Math.sin(a); const L = stand(S.flame, x + cx * r(0.8, 2.2) * k, f - 0.035, z + cz * r(0.8, 2.2) * k, r(1.2, 2.0) * k, 1.1, r(0.45, 0.8), 0.3, SOOT, -1.2, r(0.02, 0.12)); L.heat = 1.90; L.cool = 1.25; L.gain = 1.06; L.fin = 0.10; L.soft = 0.46 * k; core.emit(); }
     frame(0, 1, 0);
     for (let i = some(10); i--;) {
       cone(1);
@@ -499,7 +533,7 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
     for (let i = some(8); i--;) {
       cone(0.85);
       const v = r(6, 12) * Math.sqrt(k), vx = cx * v, vy = cy * v + 1.5, vz = cz * v, D = debris.begin('stone');
-      D.x = x; D.y = y; D.z = z; D.vx = vx; D.vy = vy; D.vz = vz; D.size = r(0.045, 0.10); D.floor = f; D.life = r(4, 7); D.spin = r(10, 24); D.r = D.g = D.b = 0.14; D.heat = 1.1; D.cool = 1.6;
+      D.x = x; D.y = y; D.z = z; D.vx = vx; D.vy = vy; D.vz = vz; D.size = r(0.065, 0.15); D.floor = f; D.life = r(4, 7); D.spin = r(10, 24); D.r = D.g = D.b = 0.14; D.heat = i % 3 ? 0.42 : 1.13; D.cool = 1.9;
       debris.emit();
       const land = (vy + Math.sqrt(vy * vy + 19.6 * (y - f))) / 9.81;
       // The strip starts inside the fireball and ends at the chunk, so nothing hangs in the air by itself.
@@ -882,25 +916,58 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
      * break up 2 m out, which is as far as the steam bites; the middle stays open for the reticle.
      */
     vent: {
-      rate: 120, light: [FURNACE, 3, 2.6, -0.22],
+      rate: 120, light: [AMBER, 0.63, 1.4, -0.22],
       emit(e, i) {
-        const p = e.pos, k = Math.min(e.level, 1), reach = 1.75 + 0.35 * k, thick = (0.55 + 0.45 * k) * e.ramp, s = i & 1 ? 1 : -1;
+        const p = e.pos, k = Math.min(e.level, 1), s = i & 1 ? 1 : -1;
+        const surge = 0.70 + 0.19 * Math.sin(core.now * 34 + s) + 0.11 * Math.sin(core.now * 18.3);
+        const reach = (1.44 + 0.72 * k) * (0.68 + 0.46 * surge), thick = (0.38 + 0.62 * k) * e.ramp;
         frame(e.dir.x, e.dir.y, e.dir.z);
+        // Separate exhaust ports flank the bore. Clear steam becomes visible just downstream.
+        const x = p.x + bx * s * 0.056, y = p.y + by * s * 0.056, z = p.z + bz * s * 0.056;
         const dx = nx + bx * s * 0.62 - ax * 0.20, dy = ny + by * s * 0.62 - ay * 0.20, dz = nz + bz * s * 0.62 - az * 0.20;
         frame(dx, dy, dz);
-        if (i % 20 < 2) {
-          // The jet moves with the gun, so it is relayed by short sprites that all show the same moment of one clip.
-          cx = nx; cy = ny; cz = nz; const J = stand(S.jet, p.x, p.y, p.z, 1.9, reach * 1.6 / 1.9, 0.42, 0.9 * thick, STEAM, -0.42 / 0.36);
-          J.phase = (core.now / 0.36) % 1; J.fin = 0.45; J.fout = 0.8; J.soft = 0.10; core.emit();
+        // The nozzle flows continuously. Pair the two outlets even during pressure troughs.
+        if (i % 8 < 2) {
+          cx = nx; cy = ny; cz = nz;
+          const J = stand(S.jet, x, y, z, 1.15, reach * 1.38 / 1.15, 0.18, 0.56 * thick * surge, STEAM, -0.18 / 0.36);
+          J.phase = (core.now / 0.36) % 1; J.fin = 0.13; J.fout = 0.85; J.soft = 0.08;
+          J.r = 0.63; J.g = 0.72; J.b = 0.77; core.emit();
         }
-        // Travelling gas carries the jet when it is seen end on. The pressure surges, so it comes in gusts with gaps between
-        // them; each gust flies out, slows at the reach, curls up and is torn away by the wind.
-        const gust = Math.sin(core.now * 41 + s) + 0.6 * Math.sin(core.now * 17.3);
-        if (gust > 0.15) {
-          cone(0.13); const P = roll(go(at(core.begin(), p.x, p.y, p.z), reach * r(0.55, 1.15) * 6)); P.stretch = 5; P.s0 = 0.12; P.s1 = r(0.7, 1.25); P.grow = 2.6; P.life = r(0.45, 0.85); P.delay = -rng() * 0.017; P.drag = 6; P.grav = -1.6; P.turb = 0.22; P.floor = floorAt(p.x, p.z) + 0.15;
-          P.vx += WIND[0]; P.vz += WIND[1]; P.op = 0.62 * thick * Math.min(gust, 1); P.fin = 0; P.fout = 1.6; P.erode = 0.36; P.spin = r(-1.2, 1.2); P.soft = 0.15; P.r = STEAM[0]; P.g = STEAM[1]; P.b = STEAM[2]; core.emit();
+        // Fast, narrow parcels join the root to a slower rolling outer layer. Only the latter rises.
+        const inner = i % 4 < 2;
+        cone(inner ? 0.052 : 0.19);
+        // Vapour entrains air at the outside of each stream and rolls upward as it slows.
+        const curl = 0.5 + 0.5 * Math.sin(i * 0.51 + s);
+        if (!inner) {
+          const lift = 0.05 + 0.19 * curl, side = s * (0.18 - 0.25 * curl);
+          cx += ax * lift + bx * side; cy += ay * lift + by * side; cz += az * lift + bz * side;
         }
-        if (i % 10 === 0) drops(1, p.x, p.y, p.z, 0.2, 4, 8, 0.008, 0.4);
+        const P = roll(go(at(core.begin(), x, y, z), inner ? reach * 6.5 : reach * r(3.6, 6.0)));
+        P.life = inner ? 0.18 : r(0.32, 0.52);
+        P.stretch = inner ? 3.75 : 2.3; P.s0 = inner ? 0.068 : 0.105;
+        P.s1 = inner ? 0.35 : r(0.65, 0.97); P.grow = inner ? 1.1 : 1.8;
+        P.drag = inner ? 3.7 : 5.15; P.grav = inner ? -0.2 : -4.4;
+        P.turb = inner ? 0.034 : 0.19; P.delay = -rng() * 0.012;
+        P.floor = floorAt(x, z) + 0.10;
+        P.op = thick * (inner ? 0.56 * surge : 0.28 * surge); P.fin = inner ? 0.09 : 0.08;
+        P.fout = 1.4; P.erode = inner ? 0.12 : 0.24; P.spin = s * r(0.4, 2.5); P.soft = 0.11;
+        P.r = 0.73; P.g = 0.80; P.b = 0.86; core.emit();
+        if (i % 6 < 2) {
+          // Condensation becomes visible just beyond the mouth of the vent.
+          cone(0.10);
+          const C = roll(go(at(core.begin(), x + cx * 0.065, y + cy * 0.065, z + cz * 0.065), 4.3));
+          C.s0 = 0.071; C.s1 = 0.31; C.stretch = 3.1; C.grow = 1.8;
+          C.life = 0.12; C.fout = 0.7; C.op = 0.56 * thick * surge; C.erode = 0.16; C.soft = 0.06;
+          C.r = 0.77; C.g = 0.86; C.b = 0.91; core.emit();
+          // Small pressure changes send waves of vapour out through the cooler edges.
+          cone(0.16);
+          const mist = roll(go(at(core.begin(), x, y, z), reach * (3.2 + surge)));
+          mist.vy += 0.51; mist.s0 = 0.097; mist.s1 = 0.66; mist.stretch = 2.8;
+          mist.life = 0.46; mist.op = 0.25 * thick; mist.grow = 2.2; mist.drag = 5.25;
+          mist.grav = -3.7; mist.spin = -s * 1.45; mist.erode = 0.21; mist.fin = 0.11; mist.fout = 1.1;
+          mist.r = 0.7; mist.g = 0.78; mist.b = 0.82; mist.soft = 0.095; core.emit();
+          drops(2, x, y, z, 0.28, 4, 8, 0.009, 0.39);
+        }
       },
     },
     slag: {
@@ -988,7 +1055,11 @@ export function createEffects({ camera, jets, ribbons, surges, slag, pours, core
   const warm = () => { for (const s of Object.values(S)) { const P = at(core.begin(), 0, -60, 0); P.sprite = s; P.life = 0.05; core.emit(); } };
 
   /** Forgets earlier blasts and pools, after everything on screen has been cleared. */
-  const reset = () => { crowd = 0; for (const q of pools) q.until = -1; };
+  function reset() {
+    crowd = nextPlume = 0;
+    for (const p of plumes) p.k = 0;
+    for (const q of pools) q.until = -1;
+  }
 
-  return { reset, muzzle, tracer, impact, explosion, ember, shatter, coreBurst, melee, ventCold, footstep, stamp, spawn, slagMark, slagAt, STREAMS, warm };
+  return { reset, fireBounds, muzzle, tracer, impact, explosion, ember, shatter, coreBurst, melee, ventCold, footstep, stamp, spawn, slagMark, slagAt, STREAMS, warm };
 }

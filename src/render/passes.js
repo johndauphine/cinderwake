@@ -45,7 +45,12 @@ void main() {
   float d = lin(z);
   vec2 uv = (vec2(px) + 0.5) * cwRes.zw;
   vec3 P = vpos(uv, d) * 0.998, V = normalize(-P), N = unoct(texelFetch(tPre, px, 0).rg);
-  float R = 1.9, rp = min(R * cwProj[1][1] * 0.5 * cwRes.y / d, 0.2 * cwRes.y);
+  // A near floor should pick up tread contact, not a projected silhouette
+  // of the entire leg. Keep the broad radius for distant masonry.
+  float up = (mat3(cwInvView) * N).y;
+  float floorWeight = smoothstep(0.76, 0.98, up) * (1.0 - smoothstep(4.8, 11.0, d));
+  float R = mix(1.9, 0.38, floorWeight);
+  float rp = min(R * cwProj[1][1] * 0.5 * cwRes.y / d, 0.2 * cwRes.y);
   float vis = 0.0;
   float n1 = cwBlue(gl_FragCoord.xy, 0.0), n2 = cwBlue(gl_FragCoord.xy, 1.0);
   for (int s = 0; s < SLICES; s++) {
@@ -397,7 +402,7 @@ void main() {
  */
 export const dof = () => pass(/* glsl */`
 #include <cw_scene>
-uniform sampler2D tSrc, tMeter; uniform float uAmount;
+uniform sampler2D tSrc, tMeter, tLit; uniform float uAmount;
 varying vec2 vUv;
 float coc(float d, float f) {
   float px = cwRes.y / 1080.0, far = smoothstep(1.7, 5.5, d / (f + 2.0)) * 6.0, near = (1.0 - smoothstep(1.1, 1.7, d)) * 2.5;
@@ -406,7 +411,11 @@ float coc(float d, float f) {
 void main() {
   float f = exp2(clamp(texelFetch(tMeter, ivec2(0), 0).g, -1.0, 7.0)), d = cwSceneDepth(gl_FragCoord.xy);
   float r = coc(d, f), big = max(r, 5.0 * uAmount * cwRes.y / 1080.0);
-  vec3 c = textureLod(tSrc, vUv, 0.0).rgb; float w = 1.0;
+  // The depth buffer sees the opaque surface behind a plume. Only blur the portion
+  // transmitted by the particles, so the same flame stays in focus as it crosses the sky.
+  vec3 sharp = textureLod(tSrc, vUv, 0.0).rgb;
+  float transmission = smoothstep(0.35, 0.99, textureLod(tLit, vUv, 0.0).a);
+  vec3 c = sharp; float w = 1.0;
   for (int i = 0; i < 22; i++) {
     vec2 o = cwVogel(i, 22.0, 0.0) * big, uv = vUv + o * cwRes.zw;
     float sd = textureLod(cwScreen, uv, 0.0).b, sr = coc(sd, f);
@@ -414,8 +423,22 @@ void main() {
     float k = clamp(sr - length(o) + 1.0, 0.0, 1.0) * smoothstep(0.5, 1.5, sr);
     c += textureLod(tSrc, uv, 0.0).rgb * k; w += k;
   }
-  gl_FragColor = vec4(c / w, 1.0);
-}`, { tSrc: null, tMeter: null, uAmount: 0 });
+  gl_FragColor = vec4(mix(sharp, c / w, transmission), 1.0);
+}`, { tSrc: null, tMeter: null, tLit: null, uAmount: 0 });
+
+// Let transparent fire light up wet ground without copying pale steam into the reflections.
+// Test the light added over the opaque scene, so a grey wall behind steam stays unaltered.
+export const reflection = () => pass(/* glsl */`
+uniform sampler2D tOpaque, tLit;
+varying vec2 vUv;
+void main() {
+  vec3 base = textureLod(tOpaque, vUv, 0.0).rgb;
+  vec3 added = max(textureLod(tLit, vUv, 0.0).rgb - base, vec3(0.0));
+  float warmth = (added.r - added.b) / max(added.r, 0.01);
+  float fire = smoothstep(0.33, 0.67, warmth) * smoothstep(0.13, 0.85, added.r);
+  // The mip chain also carries hot coverage. Steam and smoke stay out.
+  gl_FragColor = vec4(base + fire * added, fire);
+}`, { tOpaque: null, tLit: null });
 
 /** Plain copy, used to carry the picture over to targets of another size. */
 export const copy = () => pass('uniform sampler2D tSrc; varying vec2 vUv; void main() { gl_FragColor = textureLod(tSrc, vUv, 0.0); }', { tSrc: null });

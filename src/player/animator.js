@@ -38,6 +38,7 @@ const CARRY = {
   cover: { p: [-0.14, -0.08, 0.27], e: [-0.2, 0.95, 0.15] },
   wall: { p: [-0.15, -0.06, 0.27], e: [-0.36, 0.92, 0.25] },
   tuck: { p: [-0.22, 0.06, 0.27], e: [-0.12, 1.4, 0.1] },
+  roll: { p: [-0.23, 0.117, 0.312], e: [-0.045, 1.57, 0.15] },
   low: { p: [-0.24, -0.3, 0.2], e: [0.75, 0.35, 0.2] },
   crouch: { p: [-0.37, -0.06, 0.17], e: [0.1, -0.42, 0.1] },
   brace: { p: [-0.25, -0.16, 0.17], e: [-1.16, 0.12, 0.1] },
@@ -86,6 +87,7 @@ export function createAnimator(ctx, rig, clips) {
   let bar = 0, venting = false;
   const w = { hip: 1, near: 0, brace: 0, low: 0, run: 0, aim: 0, cover: 0, blind: 0, vent: 0, tuck: 0, left: 1, head: 1, move: 0, press: 0, kneel: 0 };
   const spring = {
+    elbow: new Spring(4.8, 0.68),
     dip: new Spring(2.6, 0.62), leanF: new Spring(1.8, 0.8), leanS: new Spring(1.8, 0.8), kick: new Spring(7.5, 0.6), rise: new Spring(6, 0.55), side: new Spring(6, 0.55),
     hitP: new Spring(3.2, 0.5), hitY: new Spring(3.2, 0.5), hitR: new Spring(3.2, 0.5), swayX: new Spring(2.2, 0.55), swayY: new Spring(2.2, 0.55), headY: new Spring(3.4, 0.7), headP: new Spring(3.4, 0.7),
   };
@@ -343,7 +345,10 @@ export function createAnimator(ctx, rig, clips) {
     const s = side === 'L' ? 1 : -1, iU = B[`upperArm${side}`], iL = B[`lowerArm${side}`], iH = B[`hand${side}`];
     get(F, `upperArm${side}`, M[iU]); get(F, `lowerArm${side}`, M[iL]); get(F, `hand${side}`, M[iH]);
     if (weight < 0.001) return;
-    pole.set(s * mix(0.62, 0.42, w.aim), -0.9, -0.4).applyQuaternion(M[B.chest]);
+    // Let the firing elbow swing out and recover a beat behind the stock. Only the
+    // bend direction changes, so the hand targets stay locked to both grips.
+    const lag = clamp(spring.elbow.x, 0, 0.17) * (side === 'R' ? 1 : 0.36);
+    pole.set(s * (mix(0.62, 0.42, w.aim) + lag), -0.9 + lag * 0.44, -0.4).applyQuaternion(M[B.chest]);
     // Bent over a blow, the elbow still hangs under the gun and does not ride up in front of it.
     if (side === 'R' && action?.name === 'melee') pole.lerp(v.set(-0.1, -1, 0), smooth(0, 0.2, action.t) * (1 - smooth(0.6, 0.9, action.t)));
     limb[`arm${side}`].solve(shoulder[side], wrist[side], pole, upQ, loQ, joint, 0.02);
@@ -709,7 +714,10 @@ export function createAnimator(ctx, rig, clips) {
       get(F, `clavicle${side}`, M[i]).slerp(chest, own);
       // Both shoulders come forward and up around a shouldered gun.
       // The right one further, wrapped round the butt, which also keeps a bend in that elbow.
-      M[i].multiply(euler(q, 0, -sg * mix(0.064, side === 'R' ? 0.36 : 0.16, w.aim) * own, sg * ((side === 'R' ? 0.16 : 0.1) * w.aim * own + shrug)));
+      // The stock impulse reaches the collar a beat after the elbow. Work upstream of IK so neither grip slips.
+      const recoil = clamp(spring.elbow.x, 0, 0.16) * (side === 'R' ? 1.15 : 0.2);
+      const reach = mix(0.064, side === 'R' ? 0.36 : 0.16, w.aim) * own - recoil;
+      M[i].multiply(euler(q, 0, -sg * reach, sg * ((side === 'R' ? 0.16 : 0.1) * w.aim * own + shrug + recoil * 0.42)));
       shoulder[side].copy(O[side].arm).applyQuaternion(M[i]).add(v.copy(O[side].clav).applyQuaternion(chest)).add(P[2]);
     }
 
@@ -755,6 +763,7 @@ export function createAnimator(ctx, rig, clips) {
     const landing = (action?.name === 'vault' && action.t > 0.66) || (action?.name === 'kneel' && (s.aim || s.firing)), carry = action?.carry;
     to3('tuck', carry && carry !== 'hold' && !landing ? 1 : 0, landing || !(carry || s.aim || s.firing) ? 11 : carry ? 14 : 30, dt);
     pose(carry === 'low' || carry === 'drop' ? 'low' : 'tuck', w.tuck);
+    if (action?.name === 'roll') pose('roll', w.tuck * smooth(0.07, 0.27, action.at) * (1 - smooth(0.6, 0.8, action.at)));
     if (throwing) pose('low', throwing.w * 0.85);
 
     // With the lens close beside her she brings the gun up in front, on that side, so the picture never loses both.
@@ -838,6 +847,7 @@ export function createAnimator(ctx, rig, clips) {
       if (swap.side > 0 && swap.from && !throwing) rightArm = 1 - smooth(0, 0.25, t) * (1 - smooth(0.72, 0.96, t));
       last.pos.copy(gun.pos); last.quat.copy(gun.quat);
     }
+    spring.elbow.step(dt, Math.max(0, jolt.back + spring.kick.x) * 3.4);
     gun.quat.multiply(euler(q, -jolt.rise, 0, -jolt.roll));
     gun.pos.addScaledVector(v.set(0, 0, 1).applyQuaternion(gun.quat), -spring.kick.x - jolt.back);
     if (on.cheek && w.aim > 0.01 && away < 1) {
@@ -936,12 +946,17 @@ export function createAnimator(ctx, rig, clips) {
 
   function write(dt, s) {
     rig.root.position.copy(s.pos); rig.root.rotation.y = s.facing;
+    rig.tilt.position.y = 0;
     bones.hips.position.copy(P[0]);
     BONES.forEach((name, i) => {
       const b = bones[name];
       if (PARENT[i] < 0) b.quaternion.copy(M[i]); else b.quaternion.copy(M[PARENT[i]]).invert().multiply(M[i]);
     });
     rig.root.updateMatrixWorld(true);
+    if (action?.name === 'roll') {
+      rig.tilt.position.y = rig.rollLift();
+      if (rig.tilt.position.y > 0) rig.tilt.updateMatrixWorld(true);
+    }
     settle(dt); hangTails(dt, s.pos.y);
     // Cut short, she unfolds no faster than the next pose takes over.
     balled = Math.max(action?.name === 'roll' ? smooth(0, 0.2, action.at) * (1 - smooth(0.6, 0.85, action.at)) : 0, balled - dt / 0.25);

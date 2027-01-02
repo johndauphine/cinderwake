@@ -22,25 +22,136 @@ export function createFx(ctx, group, kit, f, props, out) {
 
   // ---------------------------------------------------------------- sluices
 
-  // The falling water itself is drawn by src/vfx/gates.js; here only the spray it throws up is placed.
+  // The main curtains are drawn by src/vfx/gates.js. Mist hangs above their foot.
   for (const s of out.falls) emitters.push({ kind: 'spray', pos: s.pos.clone().addScaledVector(s.in, 0.6).add(v3(0, 0.15, 0)), dir: s.in.clone(), radius: s.w * 0.45, rate: 1 });
   // Waves breaking on the footings of the collapsed north wall.
   emitters.push({ kind: 'breaker', pos: v3(2, -2.6, -25.2), dir: v3(0, 0, 1), radius: 4, rate: 1 });
   emitters.push({ kind: 'breaker', pos: v3(-9.5, -2.6, -25.4), dir: v3(0, 0, 1), radius: 3, rate: 1 });
 
-  // Wash spreading over the paving at the foot of the west gate.
-  const w = out.falls.find((s) => s.pos.y === 0), wash = new THREE.PlaneGeometry(w.w + 3, 4.6);
-  wash.rotateX(-Math.PI / 2); wash.rotateY(w.yaw); wash.translate(w.pos.x + w.in.x * 1.9, 0.035, w.pos.z + w.in.z * 1.9);
-  const washMesh = new THREE.Mesh(wash, shader('varying vec2 vUv; varying vec3 vP; void main() { vUv = uv; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', /* glsl */`
-#include <cw_scene>
-    uniform float t; varying vec2 vUv; varying vec3 vP; ${NOISE}
+  // West gate. A parcel accelerates from the lip, frays into strands and
+  // falls through the spray. Its wake feeds the same drain as its neighbours.
+  const w = out.falls.find((s) => s.pos.y === 0), wash = new THREE.BufferGeometry();
+  const jets = [[-1.48, 0.79, 0.11], [-1.18, 1.05, 0.28], [-0.84, 0.9, 0.075], [-0.36, 0.76, 0.16],
+    [0.47, 0.86, 0.11], [0.91, 1.21, 0.38], [1.41, 0.81, 0.19]].map((p) => v3(...p));
+  const pos = [], uv = [], flow = [], idx = [];
+  const strip = (jet, seed, rows, cols = 1) => {
+    const start = pos.length / 3;
+    for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+      const u = j / rows, side = i * 2 / cols - 1;
+      if (!jet) pos.push(side * 3.3, 0.025, u * 4.6 - 0.4);
+      else if (seed) pos.push(jet.x, 0.047, jet.y);
+      else pos.push(jet.x, (w.h - 0.6) * (1 - u * u) + 0.035, 0.015 + (jet.y - 0.015) * u);
+      uv.push(side, u); flow.push(jet?.z ?? 0, seed);
+      if (j && i) {
+        const a = start + (j - 1) * (cols + 1) + i - 1, b = a + cols + 1;
+        idx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+  };
+  strip(null, 0, 18, 29);
+  jets.forEach((jet, i) => {
+    strip(jet, 0, 14, 4);
+    for (let k = 0; k < 18 + jet.z * 82; k++) {
+      const seed = 1 + k + 53 * i;
+      strip(jet, seed, 1); strip(jet, -seed, 1);
+    }
+  });
+  wash.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  wash.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  wash.setAttribute('flow', new THREE.Float32BufferAttribute(flow, 2));
+  wash.setIndex(idx);
+  const washMesh = new THREE.Mesh(wash, shader(/* glsl */`
+    uniform float t; attribute vec2 flow; varying vec2 vUv, vQ, vFlow; varying vec3 vP;
+    ${NOISE}
     void main() {
-      float x = abs(vUv.x - 0.5) * 2.0, y = vUv.y;
-      vec2 q = vec2((vUv.x - 0.5) * 6.6, y * 4.6);
-      float n = wf(q * vec2(1.6, 1.1) - vec2(sin(q.y) * 0.3, t * 1.1)), fine = wf(q * 6.0 - vec2(0.0, t * 2.2));
-      float near = 1.0 - smoothstep(0.0, 0.75 + (n - 0.5) * 0.9, length(vec2(x * 0.8, 1.0 - y)));
-      float a = near * (smoothstep(0.42, 0.75, n * 0.6 + fine * 0.5) * 0.7 + 0.12);
-      gl_FragColor = vec4(cwApplyFog(mix(vec3(0.02, 0.03, 0.032), vec3(0.1, 0.125, 0.125), fine), vP, 1.0, 0.0), clamp(a, 0.0, 0.8)); ${OUT} }`));
+      vec3 p = position;
+      vFlow = flow; vUv = uv; vQ = p.xz;
+      vec2 stretch = vec2(0.0);
+      if (flow.y != 0.0) {
+        float seed = abs(flow.y), speed = 1.45 + fract(seed * 0.754) * 2.6;
+        float age = fract(t * speed + seed * 0.419);
+        vec2 spread = vec2(sin(seed * 7.3), cos(seed * 8.1));
+        float size = 0.005 + 0.016 * pow(fract(seed * 0.377), 2.0);
+        if (flow.y < 0.0) {
+          // Drops peel off the sides of the fall with its outward velocity.
+          float fall = 0.54 + 0.46 * age;
+          p.y += 2.6 * (1.0 - fall * fall);
+          p.xz = vec2(p.x, p.z * fall) + spread * vec2(flow.x + 0.13 * age, 0.14 * age);
+          vFlow.x = smoothstep(0.04, 0.68, age);
+          stretch = vec2(size, size + 0.026 * age);
+        } else {
+          float reach = age * (0.4 + 0.49 * fract(seed * 0.12));
+          p.y += (4.9 / (speed * speed)) * age * (1.0 - age);
+          p.xz += spread * vec2(flow.x, 0.15) + (spread * vec2(0.82, 0.76) + vec2(0.0, 0.61)) * reach;
+          vFlow.x = 1.0 - age * age;
+          stretch = vec2(size, size * (1.0 + 0.81 * abs(2.0 * age - 1.0)));
+        }
+      } else if (flow.x > 0.0) {
+        float u = uv.y, phase = 7.7 * (t - u * 0.73) + p.x * 9.0;
+        float swell = sin(phase) * 0.15 + cos(phase * 2.37) * 0.085;
+        p.x += flow.x * (uv.x * (1.0 + 0.45 * u * u + swell) + 1.8 * swell * u);
+        p.z += flow.x * (0.22 * cos(phase + uv.x * 3.0) - 0.23 * uv.x * uv.x) * u;
+      } else {
+        // Turbulence lifts the froth unevenly off the paving.
+        float boil = wn(p.xz * 4.0 - vec2(1.8, 3.8) * t);
+        float raised = (1.0 - smoothstep(0.05, 0.92, abs(p.z - 1.12))) * (1.0 - smoothstep(1.5, 2.2, abs(p.x)));
+        p.y += raised * (0.01 + 0.17 * boil * boil);
+      }
+      vec4 world = modelMatrix * vec4(p, 1.0);
+      vP = world.xyz;
+      vec4 eye = viewMatrix * world;
+      eye.xy += vec2(uv.x, uv.y * 2.0 - 1.0) * stretch;
+      gl_Position = projectionMatrix * eye;
+    }`, /* glsl */`
+#include <cw_scene>
+    uniform float t; uniform vec3 jets[${jets.length}]; varying vec2 vUv, vQ, vFlow; varying vec3 vP; ${NOISE}
+    void main() {
+      vec3 foam = vec3(0.26, 0.35, 0.36), c = foam;
+      float a;
+      if (vFlow.y != 0.0) {
+        vec2 r = vec2(vUv.x, vUv.y * 2.0 - 1.0);
+        c *= 0.6 + 0.75 * smoothstep(0.0, 0.72, r.y - r.x);
+        a = vFlow.x * (1.0 - smoothstep(0.16, 0.95, dot(r, r)));
+      } else if (vFlow.x > 0.0) {
+        float tau = t - vUv.y * 0.73, u = vUv.y, x = vUv.x * vFlow.x + vQ.x;
+        float n = wf(vec2(x * 9.0, tau * 5.0));
+        float strand = wn(vec2(x * 43.0 + n * 2.8, tau * 14.0));
+        float mist = wn(vec2(x * 81.0 + strand * 0.8, tau * 60.0));
+        float torn = smoothstep(0.33, 1.0, u) * (0.5 + 0.69 * abs(vUv.x));
+        float f = 0.54 * n + 0.46 * strand + torn * (mist - 0.76) - 0.32 * vUv.x * vUv.x;
+        float light = smoothstep(0.28, 0.69, f + 0.31 * torn) * (0.42 + 0.75 * mist);
+        c = mix(vec3(0.018, 0.047, 0.058), foam, light);
+        c += vec3(0.25, 0.31, 0.31) * smoothstep(0.73, 0.92, strand + 0.2 * (n - 0.5));
+        a = smoothstep(0.14, 0.57, f) * 0.71 * (1.0 - smoothstep(0.68, 1.0, abs(vUv.x)));
+      } else {
+        vec2 q = vQ;
+        // Draw the froth inwards as it runs down the trench. Each wake
+        // widens and shears, then joins the streams spilling onto the grate.
+        float advect = q.y - t * 1.1, narrow = smoothstep(1.0, 3.65, q.y);
+        float n = wf(vec2(q.x * (4.2 + 6.0 * narrow), advect * 2.6));
+        float lace = wf(vec2(q.x * 14.7, advect * 8.3) + 2.2 * n);
+        float hit = 0.0, wake = 0.0;
+        for (int i = 0; i < ${jets.length}; i++) {
+          vec3 jet = jets[i];
+          float dx = q.x - jet.x * (1.0 - narrow * 0.87) + (n - 0.5) * 0.39;
+          float dz = q.y - jet.y + (lace - 0.5) * 0.26;
+          float r = jet.z + 0.12, d = length(vec2(dx, dz * 0.84));
+          hit += 1.0 - smoothstep(0.04, r + 0.19, d);
+          wake += (1.0 - smoothstep(0.0, r + 0.27, abs(dx))) * smoothstep(-0.36, 0.31, dz) * (1.0 - smoothstep(0.0, 2.94, dz));
+        }
+        float boil = smoothstep(0.1, 1.1, hit + 0.16 * wake + 0.91 * (lace - 0.5));
+        float froth = smoothstep(0.53, 0.72, n * 0.57 + lace * 0.54 + 0.11 * wake);
+        float film = smoothstep(0.09, 1.14, wake + 0.4 * hit) * (1.0 - narrow * 0.69);
+        float ridge = 1.0 - smoothstep(0.01, 0.17, abs(lace - 0.5));
+        c = mix(vec3(0.019, 0.042, 0.046), foam, min(1.0, boil * (0.6 + 0.56 * n) + 0.54 * froth));
+        c *= 0.43 + 0.7 * ridge + 0.13 * n;
+        a = 0.63 * boil + film * (0.09 + 0.49 * froth);
+      }
+      gl_FragColor = vec4(cwApplyFog(c, vP, 1.0, 0.0), clamp(a, 0.0, 0.83)); ${OUT} }`, {
+    uniforms: { jets: { value: jets } }, set: { forceSinglePass: true },
+  }));
+  washMesh.position.copy(w.pos);
+  washMesh.rotation.y = w.yaw;
   washMesh.renderOrder = 2;
   group.add(washMesh);
 

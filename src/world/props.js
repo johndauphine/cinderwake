@@ -8,6 +8,7 @@ import { M, along, facing } from './kit.js';
 import { IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, v3 } from './fittings.js';
 import { ruinSteps } from './layout.js';
 import { BLOWER, blowerScroll, ropeFill, tankKeel } from './solids.js';
+import { fireBrick, brokenBrick, halfBrick } from './foundry.js';
 
 export function createProps(kit, f) {
   const { rng } = kit;
@@ -100,7 +101,7 @@ export function createProps(kit, f) {
   }
   /** What the trams carry. */
   const ORE = { coke: SOOT, ore: [1, 0.55, 0.4], slag: [0.62, 0.7, 0.72] };
-  const brick = new THREE.BoxGeometry(0.34, 0.11, 0.17);
+  const brick = fireBrick(), split = brokenBrick(), half = halfBrick();
   const FIRED = [[1, 0.56, 0.38], [0.86, 0.5, 0.36], [1, 0.68, 0.48], [0.5, 0.4, 0.36]], CRUST = [0.42, 0.44, 0.48];
   const heaps = {
     wall({ l, h, d, y = 0 }) {
@@ -123,21 +124,85 @@ export function createProps(kit, f) {
     },
     /** Part of a furnace lining: slumped curved panels with their courses still together, and loose brick. */
     brick({ l, h, d }) {
-      const one = (m, tint) => kit.add('rubble', brick, m, { tint: tint || rng.pick(FIRED), vary: 0.4, grime: 0.5 });
-      for (let i = 0; i < 4; i++) f.stone(0.8, 0.62, 0.72, (i / 3 - 0.5) * (l - 0.85), 0.28, rng.range(-0.08, 0.08), rng.range(-0.5, 0.5), { chip: 1, cuts: 3, seg: 0.3, tint: [0.5, 0.36, 0.3], rz: rng.range(-0.2, 0.2) });
-      for (const [x, y, z, ry, rx, rz, cols, rows] of [[-0.78, 0.5, 0.34, 0.12, -0.5, 0.1, 4, 8], [0.62, 0.48, 0.36, -0.22, -0.62, -0.14, 4, 7], [0.05, 0.62, -0.3, 3.2, -0.55, 0.16, 5, 8], [-0.1, h - 0.16, 0.04, 0.5, -1.36, 0.08, 4, 4]]) kit.in(M(x, y, z, ry, rx, rz), () => {
+      const frame = kit.top.clone().invert(), supports = [], mortar = [0.53, 0.49, 0.46];
+      const chips = rng.fork(539 + Math.round(kit.top.elements[12] * 10));
+      const slag = extrude([[-0.13, -0.06], [0.1, -0.06], [0.04, 0.08], [-0.11, 0.025]], 0.14);
+      const ray = new THREE.Ray(), hit = v3(), point = v3();
+      const one = (m, loose = false, g = brick) => {
+        if (!g.boundingBox) g.computeBoundingBox();
+        const { min, max } = g.boundingBox;
+        if (loose) {
+          // Drop the rotated lower corners and centre onto the courses already
+          // laid. Sloping faces leave a small amount embedded in the mortar.
+          const e = m.elements, limit = e[13] + 0.14;
+          e[13] = 0;
+          let base = 0;
+          for (const x of [min.x, 0, max.x]) for (const z of [min.z, max.z]) {
+            point.set(x, min.y, z).applyMatrix4(m);
+            const slope = 0.8 * (0.98 - Math.hypot(point.x / (l * 0.57), point.z / (d * 0.58)));
+            base = Math.max(base, Math.max(0, Math.min(0.61, slope)) - point.y);
+            for (const { local, inv, bounds } of supports) {
+              const p = local.elements;
+              if (Math.abs(p[12] - point.x) > 0.21 || Math.abs(p[14] - point.z) > 0.21) continue;
+              ray.origin.set(point.x, 2, point.z); ray.direction.set(0, -1); ray.applyMatrix4(inv);
+              if (ray.intersectBox(bounds, hit)) {
+                const y = hit.applyMatrix4(local).y - point.y;
+                if (y < limit) base = Math.max(base, y);
+              }
+            }
+          }
+          e[13] = base - 0.018;
+        }
+        const local = frame.clone().multiply(kit.top).multiply(m);
+        supports.push({ local, inv: local.clone().invert(), bounds: g.boundingBox });
+        kit.add('rubble', g, m, { tint: rng.pick(FIRED), vary: 0.4, grime: 0.5, shadow: g !== slag });
+      };
+      for (let i = 0; i < 4; i++) {
+        const a = i / 3 - 0.5;
+        f.stone(0.74, 0.62, 0.72, a * (l - 0.97), 0.33 - 0.41 * Math.abs(a), rng.range(-0.08, 0.08), rng.range(-0.5, 0.5), {
+          chip: 1, cuts: 3, seg: 0.3, tint: [0.5, 0.36, 0.3], wear: 0.16, amp: 0.056, round: 0.145, rz: rng.range(-0.2, 0.2) - 0.86 * a, rx: a * 0.47,
+        });
+      }
+      for (const [x, y, z, ry, rx, rz, cols, rows] of [[-0.78, 0.49, 0.34, 0.12, -0.82, 0.38, 4, 8], [0.62, 0.43, 0.36, -0.25, -0.44, -0.48, 4, 7], [0.05, 0.56, -0.33, 3.2, -0.69, 0.17, 5, 8], [-0.1, h - 0.22, 0.04, 0.5, -1.24, 0.08, 4, 4]]) kit.in(M(x, y, z, ry, rx, rz), () => {
+        // Each section fell with its mortar bed still bonded to the back.
+        kit.add('rubble', chamferBox((cols - 1.35) * 0.35, rows * 0.091, 0.22, 0.055), M(0, 0, -0.146), { tint: mortar, still: true });
+        const hinge = chips.range(-0.22, 0.04);
         for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
           // The torn edge steps in from both ends.
           const edge = Math.min(c + (r % 2) * 0.5, cols - 1 - c + 0.5 - (r % 2) * 0.5);
           if (edge < 1 && rng() < 0.3 + 0.4 * (r / rows)) continue;
           const u = (c - (cols - 1) / 2 + (r % 2 ? 0.25 : -0.25)) * 0.35;
-          one(M(u, (r - (rows - 1) / 2) * 0.118, -u * u * 0.22 + rng.range(-0.012, 0.012), u * 0.44, 0, rng.range(-0.02, 0.02)));
+          // A diagonal fault split each panel. The upper part slewed aside
+          // and most of the unsupported edge crumbled into the mortar.
+          const v = (r - (rows - 1) / 2) * 0.118, crack = u - hinge + 0.48 * v;
+          const depth = -u * u * 0.22 + rng.range(-0.012, 0.012), lean = rng.range(-0.02, 0.02);
+          if (Math.abs(crack) < 0.14 || edge < 0.7 || chips() < 0.18) {
+            one(M(u, v - 0.021, depth + 0.033, chips.range(-0.61, 0.61), chips.range(-0.42, 0.27), chips.range(-0.55, 0.57)), false, chips() < 0.49 ? half : slag);
+          } else if (crack > 0) one(M(u + 0.04, v - 0.29 * u + 0.05, depth + 0.026, u * 0.48, 0.15, lean - 0.27), false, split);
+          else one(M(u, v + u * 0.08, depth, u * 0.44, 0, lean + 0.08));
         }
       });
-      for (let i = 0; i < 26; i++) { const x = rng.range(-0.46, 0.46) * l, z = rng.range(-0.3, 0.3) * d; one(M(x, h * (0.68 + 0.2 * rng()) - Math.abs(x) * 0.13, z, rng() * 6, rng.range(-0.6, 0.6), rng.range(-0.6, 0.6))); }
-      for (let i = 0; i < 30; i++) { const a = rng() * 6.283, q = rng.range(0.92, 1.2); one(M(Math.cos(a) * l * 0.5 * q, 0.06, Math.sin(a) * d * 0.5 * q, rng() * 6, rng() < 0.3 ? Math.PI / 2 : rng.range(-0.1, 0.1), rng.range(-0.1, 0.1))); }
+      for (let i = 0; i < 26; i++) {
+        const x = rng.range(-0.46, 0.46) * l, z = rng.range(-0.3, 0.3) * d;
+        one(M(x, h * (0.68 + 0.2 * rng()) - Math.abs(x) * 0.13, z, rng() * 6, rng.range(-0.6, 0.6), rng.range(-0.6, 0.6)), true, chips.pick([half, slag, split]));
+      }
+      for (let i = 0; i < 30; i++) {
+        const a = rng() * 6.283, q = rng.range(0.92, 1.2);
+        one(M(Math.cos(a) * l * 0.5 * q, 0.06, Math.sin(a) * d * 0.5 * q, rng() * 6, rng() < 0.3 ? Math.PI / 2 : rng.range(-0.1, 0.1), rng.range(-0.1, 0.1)), true, chips.pick([half, slag, slag, split]));
+      }
+      kit.add('rubble', lathe([[1.12, -0.03], [0.96, 0.07], [0.72, 0.245], [0.5, 0.43], [0, 0.56]], 18, { wobble: 0.16, seed: 11 }), M(0, 0, 0, 0, 0, 0, l * 0.57, 1, d * 0.58), { tint: mortar, still: true });
+      for (let i = 0; i < 88; i++) {
+        const a = i * 2.4, q = chips.range(0.68, 1.38), scale = chips.range(0.18, 1.18) / (q * q);
+        const y = Math.max(0, (1.03 - q) * 0.71) + 0.012 * scale;
+        kit.add('rubble', slag, M(Math.cos(a) * l * 0.56 * q, y, Math.sin(a) * d * 0.58 * q, chips() * 6, chips.range(-0.42, 0.42), 0, scale), { tint: i % 3 ? mortar : chips.pick(FIRED), still: true, shadow: false });
+      }
+      for (let i = 0; i < 50; i++) {
+        const a = chips() * Math.PI * 2, q = chips.range(1, 1.53), s = chips.range(0.11, 0.44) / q;
+        const x = Math.cos(a) * l * 0.56 * q, z = Math.sin(a) * d * 0.58 * q;
+        if (f.grounded(x, z)) kit.add('rubble', slag, M(x, 0.04 * s, z, a * 4, i, 0, s), { tint: i % 2 ? mortar : chips.pick(FIRED), still: true, shadow: false });
+      }
       // One fire bar that came down with it.
-      kit.add('blackIron', tube([v3(-l * 0.34, 0.16, d * 0.52), v3(l * 0.2, h + 0.08, -d * 0.08)], 0.045, 8), null, { tint: RUST });
+      kit.add('blackIron', tube([v3(-l * 0.34, 0.16, d * 0.52), v3(0.11, 0.71, 0), v3(l * 0.14, h - 0.03, -d * 0.19), v3(l * 0.2, h, -d * 0.32)], 0.038, 8), null, { tint: RUST });
     },
     /** The floor of an old spill, levered up and thrown in a pile: thick glassy plates, broken across, lying every way. */
     slag({ l, h, d }) {
@@ -685,6 +750,20 @@ export function createProps(kit, f) {
       // The bands parted with the shell, a little short of the crack.
       for (const [y, r] of c.bands) {
         kit.add('rivetPlate', lathe([[r - 0.08, y - 0.13], [r + 0.03, y - 0.12], [r + 0.03, y + 0.12], [r - 0.08, y + 0.13]], 64, { arc: arc - 0.24 }), M(0, 0, 0, 1.3), { tint: RUST });
+        // The straps tore through their last bolt, then peeled away from the hot lining.
+        for (const side of [-1, 1]) {
+          const k = noise3(y * 5.3, side, 2), len = 0.33 + 0.23 * k;
+          const hole = Array.from({ length: 10 }, (_, i) => [0.185 + 0.057 * Math.cos(-i * 0.6283), 0.042 * Math.sin(-i * 0.6283)]);
+          const strap = extrude([[-0.035, -0.12], [0.18, -0.12], [len - 0.04, -0.13], [len - 0.13, -0.04],
+            [len, -0.062], [len - 0.09, 0.024], [len + 0.03, 0.11], [0.18, 0.12], [-0.035, 0.12]], 0.056, [hole]);
+          const p = strap.attributes.position;
+          for (let j = 0; j < p.count; j++) {
+            const x = p.getX(j), t = x / len, h = p.getY(j), arc = 0.27 - (x - 0.085 * t ** 3) / r;
+            const radius = r + 0.001 + side * p.getZ(j) + t * t * (0.13 + 0.2 * k + h * side * 0.58);
+            p.setXYZ(j, side * radius * Math.sin(arc), y + h + (k - 0.47) * 0.56 * t * t, -radius * Math.cos(arc));
+          }
+          kit.add('rivetPlate', crease(strap, 0.96), null, { tint: RUST, still: true });
+        }
         for (let i = 0; i < 44; i++) { const a = -1.3 + ((i + 0.5) / 44) * (arc - 0.24), d = v3(Math.cos(a), 0, Math.sin(a)); f.rivets(d.clone().multiplyScalar(r + 0.028).setY(y), v3(), 1, d, 0.036); }
       }
       // Hot core behind the crack. It lies against the wall to both sides and falls back into a cleft where the melt ran out.
@@ -726,6 +805,14 @@ export function createProps(kit, f) {
       kit.add('slagCrust', crease(g, 0.8), null, { tint: [0.16, 0.15, 0.15], grime: 0, streak: 0, vary: 0, shadow: false });
     };
     const mouth = -Math.PI / 2 - 0.12;
+    // Overflow piles across the top flange, then cools into separate tongues down its front.
+    sheet(10, 22, (t, v) => {
+      const u = v * 2 - 1, foot = Math.max(0, t - 0.62) / 0.38;
+      const radius = 2.22 + 0.98 * Math.min(1, t / 0.62) + 0.08 * noise3(u * 7, t * 6, 5) - 0.1 * foot ** 5;
+      const a = mouth + u * (0.13 + 0.038 * noise3(t * 5, u * 6, 3));
+      const y = 1.625 + (1 - u ** 4) * (0.055 + 0.076 * noise3(u * 6, t * 8, 3)) - foot * (0.12 + 0.42 * noise3(u * 9, 4, 6));
+      return [Math.cos(a) * radius, y, Math.sin(a) * radius];
+    });
     const fall = subdivide([[1.95, 2.35], [2.35, 2.08], [2.56, 1.82], [2.63, 1.45], [2.68, 1.05]], 0.05);
     sheet(fall.length - 1, 14, (t, v) => {
       const [r, y] = fall[Math.round(t * (fall.length - 1))], u = v * 2 - 1, d = 0.1 * (1 - u * u) * (0.5 + 0.9 * noise3(t * 7, u * 3, 1));

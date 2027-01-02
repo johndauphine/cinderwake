@@ -6,25 +6,32 @@ const CELL = 0.5, X0 = -36, Z0 = -28, NX = 144, NZ = 112, N = NX * NZ;
 const AGENT = 0.42, STEP_UP = 0.36, BODY = 1.7;
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
-/** Distance in plan from a point to a yawed box. */
-function boxDistance(c, x, z) {
-  const dx = x - c.center.x, dz = z - c.center.z, cos = Math.cos(c.yaw), sin = Math.sin(c.yaw);
-  const u = Math.abs(dx * cos - dz * sin) - c.half.x, w = Math.abs(dx * sin + dz * cos) - c.half.z;
+/** Distance in plan from a point to a yawed box, as left by `plan` below. */
+function boxDistance(b, x, z) {
+  const dx = x - b.x, dz = z - b.z;
+  const u = Math.abs(dx * b.cos - dz * b.sin) - b.hx, w = Math.abs(dx * b.sin + dz * b.cos) - b.hz;
   return Math.hypot(Math.max(u, 0), Math.max(w, 0)) + Math.min(Math.max(u, w), 0);
 }
 
+/** What the grid asks of a box, worked out once. `reach` is no less than the distance from its centre to a corner. */
+const plan = (c) => ({ x: c.center.x, z: c.center.z, hx: c.half.x, hz: c.half.z, cos: Math.cos(c.yaw), sin: Math.sin(c.yaw),
+  low: c.center.y - c.half.y, top: c.center.y + c.half.y, reach: Math.hypot(c.half.x, c.half.z) + 0.01 });
+
 export function buildNav(colliders) {
   const height = new Float32Array(N), clear = new Float32Array(N), blocks = new Uint8Array(N), region = new Int16Array(N).fill(-1);
-  const solids = colliders.filter((c) => !c.ground && c.solid !== false);
+  const solids = colliders.filter((c) => !c.ground && c.solid !== false).map(plan);
   const cx = (i) => X0 + (i % NX) * CELL, cz = (i) => Z0 + Math.floor(i / NX) * CELL;
 
   /** Metres of free space around a point for a standing body, capped at 3; also stops at drops. */
   function clearance(x, z) {
     const h = heightAt(x, z);
     let d = 3;
-    for (const c of solids) {
-      if (c.center.y - c.half.y > h + BODY || c.center.y + c.half.y < h + STEP_UP) continue;
-      d = Math.min(d, boxDistance(c, x, z));
+    for (const b of solids) {
+      if (b.low > h + BODY || b.top < h + STEP_UP) continue;
+      // Too far away to be the nearest, whatever its turn.
+      const far = Math.max(d, 0) + b.reach, dx = x - b.x, dz = z - b.z;
+      if (dx * dx + dz * dz > far * far) continue;
+      d = Math.min(d, boxDistance(b, x, z));
     }
     for (let r = 0.25; r < d && r <= 1.5; r += 0.25) {
       for (let k = 0; k < 12; k++) {

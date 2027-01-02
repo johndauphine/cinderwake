@@ -94,6 +94,7 @@ export async function create(ctx) {
     const far = _foot.distanceToSquared(ctx.camera.position);
     if (e.type === 'saint') {
       // Felt from about 15 m, and more with every step nearer.
+      e.holds[i].struck = e.time;
       const close = Math.max(0, 1 - Math.sqrt(far) / 18), pace = Math.min(1, Math.hypot(e.vel.x, e.vel.z) / 5);
       S.audio.play?.('saint_slam', { pos: _foot.clone(), gain: 0.35 + 0.15 * pace }); if (close) S.render.addShake?.(0.04 + 0.12 * close, 0.28); kick(e, 8, -1.2); kick(e, 24, -0.55 - 0.35 * pace);
       if (S.vfx.stamp) S.vfx.stamp(_foot, { radius: 0.5, strength: 0.5 + 0.25 * pace }); else { S.vfx.footstep?.(_foot, { strength: 2.2 + pace, dry: true }); S.vfx.footstep?.(_foot, { strength: 1.8 }); }

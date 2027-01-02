@@ -17,7 +17,7 @@ const SHAPES = {
   foe: '<path d="M3 5h18L12 21z"/><path class="solid" d="M9 8.500h6L12 14z"/>',
   saint: '<path d="M12 1a11 11 0 1 0 .01 0z"/><path class="solid" d="M5.500 7.500h13L12 19z"/>',
   brand: '<path d="M12 1L20 12L12 23L4 12z"/><path d="M12 6.500L16 12L12 17.500L8 12z"/>',
-  gate: '<path d="M3 22V11a9 9 0 0 1 18 0v11z"/><path class="solid" d="M8 12h8l-4 6z"/>',
+  gate: '<path d="M3 22V11a9 9 0 0 1 18 0v11z"/><path class="solid" d="M7 11h2v7H7zM11 8h2v10h-2zM15 11h2v7h-2z"/>',
   strike: '<path d="M12 2L22 20H2z"/><path class="solid" d="M11 8h2v6h-2zM11 15.500h2v2h-2z"/>',
 };
 /** Threats, drawn in the colour of danger. */
@@ -139,6 +139,8 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
     let sx = (px * W) / 2, sy = (-py * H) / 2;
     const out = back || Math.abs(sx) > hx || Math.abs(sy) > H / 2 - 2.4 * em;
     if (!out && edgeOnly) return;
+    // Preserve the projected bearing even when the icon must move to clear a neighbour.
+    const turn = out ? Math.atan2(sx, -sy) : 0;
     if (out) {
       const hy = H / 2 - (sy < 0 ? 13 : 14.5) * em, k = Math.min(hx / Math.max(1e-3, Math.abs(sx)), hy / Math.max(1e-3, Math.abs(sy)));
       sx *= k; sy *= k;
@@ -165,8 +167,11 @@ export function createMarkers(ctx, parent, crosses = () => false, size = 20) {
     }
     setTransform(m.h, `translate(${Math.round((W / 2 + sx) * 2) / 2}px,${Math.round((H / 2 + sy) * 2) / 2}px)`);
     setOpacity(m.h, alpha);
-    setOpacity(m.arrow, out ? 1 : 0);
-    if (out) setTransform(m.arrow, `rotate(${Math.atan2(sx, -sy).toFixed(2)}rad)`);
+    // The wedge itself points at the threat. Leave names and grouped counts level.
+    const wedge = kind === 'foe' || big;
+    setTransform(m.sh, out && wedge ? `rotate(${(turn + Math.PI).toFixed(2)}rad)` : 'none');
+    setOpacity(m.arrow, out && !wedge ? 1 : 0);
+    if (out && !wedge) setTransform(m.arrow, `rotate(${turn.toFixed(2)}rad)`);
     m.out = out; m.x = sx; m.y = sy; m.alpha = alpha; m.count = 1; m.label = out && !named ? '' : label || '';
   }
 

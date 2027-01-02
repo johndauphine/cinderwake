@@ -6,6 +6,8 @@ import { BONE, IRON, OCHRE, PALE, RED, RUST, SOOT, TEAL, WORN, v3 } from './fitt
 import {
   BED, BREACH, BRIDGE, BUTTRESS, CHANNEL, COLUMNS, CRUCIBLE, DECK, GAP, GATES, HALF_X, HALF_Z, PROPS, RAMPS, RISERS, STAGES, STAGE_H, TERRACE, WALL, heightAt, onWall, railSegments,
 } from './layout.js';
+import { breath } from '../core/breath.js';
+import { roofCurl, roofSplit } from './foundry.js';
 
 /** Depth of the firing chamber behind each kiln throat. */
 const HEARTH = 2.5;
@@ -13,7 +15,7 @@ const HEARTH = 2.5;
 /** Sign of the wall-local X axis relative to the `at` coordinate. */
 const SIGN = { N: 1, S: -1, W: -1, E: 1 };
 
-export function buildShell(kit, f, props, out) {
+export async function buildShell(kit, f, props, out) {
   const { rng } = kit;
   const UP = v3(0, 1, 0);
 
@@ -577,7 +579,25 @@ export function buildShell(kit, f, props, out) {
     for (let i = 0; i <= n; i++) for (const s of [-1, 1]) {
       f.gusset(lo(i).add(v3(0, 0.12, s * 0.12)), 0.62, s); f.gusset(hi(i).add(v3(0, -0.1, s * 0.12)), 0.55, s);
     }
-    if (broken) for (let i = 0; i < 4; i++) f.strut(lo(0), lo(0).add(v3(-rng.range(0.3, 1.4), rng.range(-1.2, 0.3), rng.range(-0.4, 0.4))), 0.08, RUST);
+    if (broken) {
+      // Lower chord has folded under itself at the splice. One angle of the web has pulled through the bolts.
+      const root = lo(0), at = (x, y, z) => root.clone().add(v3(x, y, z));
+      const points = [[-0.82, -0.26, 0.08], [-1.17, -0.78, 0.26], [-1.09, -1.42, 0.42], [-0.66, -1.68, 0.51]];
+      let prev = root;
+      for (const [x, y, z] of points) {
+        const end = at(x + rng.range(-0.04, 0.04), y + rng.range(-0.08, 0.08), z + rng.range(-0.07, 0.07));
+        f.strut(prev, end, 0.12, RUST);
+        prev = end;
+      }
+      const scrap = { tint: RUST, still: true };
+      const strip = extrude([[-0.3, 0], [-0.37, -0.74], [-0.15, -0.66], [-0.14, -1.38], [-0.08, -1.17], [0.03, -1.32],
+        [0.05, -0.81], [0.28, -0.93], [0.25, -0.64], [0.43, -0.6], [0.34, 0.14]], 0.024);
+      kit.add('rivetPlate', strip, M(root.x, root.y, root.z + 0.115, 0.32, -0.28, -0.16), scrap);
+      kit.add('blackIron', tube([at(-0.15, 0.1, 0.06), at(-0.48, -0.77, 0.17), at(-0.72, -1.03, 0.29),
+        at(-1.06, -1.26, 0.4), at(-1.52, -1.75, 0.39), at(-1.63, -2.25, 0.49)], 0.021, 6), null, scrap);
+      const tear = extrude([[-0.21, 0.03], [-0.68, -0.24], [-0.34, -0.21], [-0.54, -0.37], [-0.1, -0.22], [0.05, 0.06]], 0.071);
+      kit.add('blackIron', tear, M(prev.x, prev.y, prev.z, 0.59, 0, 2.95), scrap);
+    }
   }
 
   function roof() {
@@ -597,7 +617,17 @@ export function buildShell(kit, f, props, out) {
     const bar = (a, b) => kit.add('blackIron', cBeam(a.distanceTo(b), 0.2, 0.08, 0.014), along(a, b), { tint: RUST });
     /** A purlin torn off short of the next truss: a straight stub, then the end bent down where it gave. */
     const stub = (x, z, dir) => {
-      const len = rng.range(1.1, 2.9), a = seat(x, z), k = a.clone().add(v3(0, -0.03 * len, dir * len * 0.64)), j = k.clone().add(v3(rng.range(-0.04, 0.04) * len, -0.045 * len, dir * len * 0.2)), e = j.clone().add(v3(rng.range(-0.07, 0.07) * len, -rng.range(0.07, 0.13) * len, dir * len * 0.16));
+      // The west bay pulled its neighbours with it. A short shear beside a deep fold,
+      // then a longer span which stayed almost straight until the last fixing tore.
+      const failure = Math.abs(Math.sin(x * 4.7 + z * 0.7));
+      const [reach, fixed, pull] = (z === -6 && dir > 0 && ({
+        '-20': [0.78, 0.64, 0.47], '-16': [1.15, 0.51, 0.9], '-14': [0.36, 0.75, 0.1],
+        '-10': [1.54, 0.36, 1.24], '-6': [1.22, 0.81, 0.36], '-2': [0.72, 0.56, 0.82],
+      })[x]) || [0.58 + failure, 0.82 - failure * 0.48, 0.12 + failure ** 3];
+      const len = rng.range(1.1, 2.9) * reach, a = seat(x, z), k = a.clone().add(v3(0, -0.03 * len, dir * len * fixed));
+      const free = len * (1 - fixed), lean = rng.range(-0.04, 0.04) - 0.25 * pull;
+      const j = k.clone().add(v3(lean, -0.31 * pull, dir * (0.58 - 0.18 * pull)).multiplyScalar(free));
+      const e = j.clone().add(v3(lean * 0.55 + rng.range(-0.07, 0.07), -rng.range(0.07, 0.13) - 0.39 * pull, dir * (0.42 - 0.38 * pull)).multiplyScalar(free));
       if (dir > 0) { bar(a, k); bar(k, j); bar(j, e); purlins.push([x, a, k]); } else { bar(k, a); bar(j, k); bar(e, j); purlins.push([x, k, a]); }
       kit.add('blackIron', extrude([[0, -0.1], [0.014, -0.1], [0.014, rng.range(-0.02, 0.05)], [0, 0.1]], rng.range(0.1, 0.22)), M(e.x, e.y, e.z), { tint: RUST });
     };
@@ -617,11 +647,22 @@ export function buildShell(kit, f, props, out) {
       const down = Math.sign(x) * (slip ? rng.range(0.3, 0.9) : 0);
       // Slipped panels slide down the slope and swing on the fixing that held; hanging ones came off the upper purlin and swing from the lower.
       const side = Math.sign(x), m = hang ? M(x + side * (2 - 1.94 * Math.cos(0.62)), y + side * 2 * pitch - 1.94 * Math.sin(0.62), z, rng.range(-0.03, 0.03), 0, side * 0.62) : M(x + down, y + down * pitch + (slip ? 0.05 : 0), z, slip ? rng.range(-0.16, 0.16) : 0, 0, pitch);
+      // Two strips over the casting aisle still hang on their east fixing.
+      const formed = x === 4 && z > -6 && z < -2 ? (z > -4 ? roofCurl : roofSplit) : null;
+      const seatY = formed && purlinAt(x + 2, z);
+      if (formed) m.copy(M(x + 2 - 2 * Math.cos(pitch), seatY + 0.125 - 2 * Math.sin(pitch), z, 0, 0, pitch));
       kit.in(m, () => {
-        const g = roofSheet(w, rng.range(1.86, 1.94), rng, rng.range(0.25, 1)), { at } = g.userData;
+        const { g, at } = roofSheet(w, rng.range(1.86, 1.94), rng, rng.range(0.25, 1), formed);
         kit.add('roofSheet', g, null, { tint: rng.pick([RUST, [0.7, 0.82, 0.8], [0.8, 0.84, 0.86]]), grime: 0, vary: 0.3 });
         // Hook bolts through the crowns at each purlin; the odd one has pulled out.
-        for (const e of hang ? [Math.sign(x)] : [-1, 1]) for (const t of [-0.62, 0, 0.62]) if (rng() > 0.18 && at(e * 1.94, t) !== null) kit.inst('bolt0.024', () => hexBolt(0.024), 'blackIron', M(e * 1.94, at(e * 1.94, t), t));
+        for (const e of hang ? [Math.sign(x)] : [-1, 1]) for (const t of [-0.62, 0, 0.62]) if (rng() > 0.18 && at(e * 1.94, t) !== null) {
+          const stud = formed ? m.clone().invert().multiply(M(x + e * 2, purlinAt(x + e * 2, z + t) + 0.097, z + t, 0, 0, 0, 1.42)) : M(e * 1.94, at(e * 1.94, t), t);
+          kit.inst('bolt0.024', () => hexBolt(0.024), 'blackIron', stud);
+          if (formed) {
+            const hook = [v3(-0.047, 0.06, 0), v3(-0.047, -0.15, 0), v3(-0.02, -0.18, 0), v3(0.05, -0.18, 0), v3(0.051, -0.13, 0)];
+            kit.add('blackIron', tube(hook, 0.014, 6), stud, { still: true, shadow: false, tint: RUST });
+          }
+        }
       });
       if (!hang) out.sheets.push({ x, z, y });
     };
@@ -818,16 +859,16 @@ export function buildShell(kit, f, props, out) {
     });
   }
 
-  floor(); channel(); stages();
-  for (const k of ['N', 'S', 'W', 'E']) wall(k);
-  breach(); terrace();
-  for (const g of GATES) (g.kind === 'kiln' ? kiln : sluice)(g);
-  for (const c of COLUMNS) kit.in(M(c.x, 0, c.z), () => props.column(c));
-  // The snapped shaft lies where it fell, as part of the wall prop beside it.
-  props.crucible(CRUCIBLE);
-  for (const p of PROPS) props.place(p);
-  roof(); services();
-  dressing(); pressBed();
+  // One section after another, always in this order: they share the random numbers.
+  const sections = [
+    floor, channel, stages, ...['N', 'S', 'W', 'E'].map((k) => () => wall(k)), breach, terrace,
+    ...GATES.map((g) => () => (g.kind === 'kiln' ? kiln : sluice)(g)),
+    ...COLUMNS.map((c) => () => kit.in(M(c.x, 0, c.z), () => props.column(c))),
+    // The snapped shaft lies where it fell, as part of the wall prop beside it.
+    () => props.crucible(CRUCIBLE), ...PROPS.map((p) => () => props.place(p)),
+    roof, services, dressing, pressBed,
+  ];
+  for (const make of sections) { make(); await breath(); }
   // Loose debris field, denser along the walls and around the crucible.
   for (let i = 0; i < 150; i++) {
     const x = rng.range(-23, 19), z = rng.range(-22, 22);

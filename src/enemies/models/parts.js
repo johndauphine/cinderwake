@@ -23,13 +23,13 @@ export function lug(s, from, to, r) {
 }
 
 /** Hinge barrel across the X axis with bolted brass caps. Leaves iron selected. */
-export function hinge(s, r, half) {
+export function hinge(s, r, half, precision = false) {
   s.use('iron').at({ r: [0, 0, HALF] }, () => {
-    s.lathe([[0, -half], [r * 0.7, -half], [r * 0.7, -half * 0.8], [r, -half * 0.8], [r, half * 0.8], [r * 0.7, half * 0.8], [r * 0.7, half], [0, half]], { segs: 34, bevel: r * 0.09 });
+    s.lathe([[0, -half], [r * 0.7, -half], [r * 0.7, -half * 0.8], [r, -half * 0.8], [r, half * 0.8], [r * 0.7, half * 0.8], [r * 0.7, half], [0, half]], { segs: precision && s.fine ? 58 : 34, bevel: r * 0.09 });
     s.use('brass');
     for (const k of [-1, 1]) {
       s.at({ p: [0, half * k, 0], r: [k > 0 ? 0 : Math.PI, 0, 0] }, () => {
-        s.lathe([[r * 0.46, 0], [r * 0.46, r * 0.12], [0, r * 0.12]], { segs: 20, bevel: r * 0.04 });
+        s.lathe([[r * 0.46, 0], [r * 0.46, r * 0.12], [0, r * 0.12]], { segs: precision && s.fine ? 43 : 20, bevel: r * 0.04 });
         s.at({ p: [0, r * 0.12, 0] }, () => s.bolt(r * 0.2));
       });
     }

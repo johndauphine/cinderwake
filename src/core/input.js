@@ -1,5 +1,5 @@
 /** Keyboard, mouse and gamepad mapped to named actions. */
-const DEFAULTS = {
+export const DEFAULTS = {
   KeyW: 'forward', KeyS: 'back', KeyA: 'left', KeyD: 'right',
   Space: 'evade', ShiftLeft: 'run', KeyR: 'vent', KeyF: 'melee', KeyE: 'use', KeyG: 'throw', KeyC: 'crouch',
   Digit1: 'weapon1', Digit2: 'weapon2', Digit3: 'weapon3', KeyQ: 'swap', Tab: 'scores', Enter: 'skip',
@@ -55,6 +55,23 @@ function createStandard() {
   };
 }
 
+export function createGamepad() {
+  // The controller in use. Windows may list it in any slot, next to other devices: stay with one until another is used.
+  const standard = createStandard();
+  let slot = -1;
+  const busy = (p) => p.buttons.some((b) => b.value > 0.35) || p.axes.some((a) => Math.abs(a) > 0.5);
+  return function gamepad() {
+    let best = null;
+    for (const raw of navigator.getGamepads?.() || []) {
+      if (!raw || !raw.connected) continue;
+      const p = standard(raw), score = (raw.mapping === 'standard' ? 1 : 0) + (busy(p) ? 4 : 0) + (raw.index === slot ? 2 : 0);
+      if (!best || score > best.score) best = { p, score };
+    }
+    slot = best ? best.p.index : -1;
+    return best ? best.p : null;
+  };
+}
+
 export async function create(ctx) {
   const injected = new Set();
   let now = new Set(), prev = new Set();
@@ -85,20 +102,7 @@ export async function create(ctx) {
     mouse.x += e.movementX; mouse.y += e.movementY;
   });
 
-  // The controller in use. Windows may list it in any slot, next to other devices: stay with one until another is used.
-  const standard = createStandard();
-  let slot = -1;
-  const busy = (p) => p.buttons.some((b) => b.value > 0.35) || p.axes.some((a) => Math.abs(a) > 0.5);
-  function gamepad() {
-    let best = null;
-    for (const raw of navigator.getGamepads?.() || []) {
-      if (!raw || !raw.connected) continue;
-      const p = standard(raw), score = (raw.mapping === 'standard' ? 1 : 0) + (busy(p) ? 4 : 0) + (raw.index === slot ? 2 : 0);
-      if (!best || score > best.score) best = { p, score };
-    }
-    slot = best ? best.p.index : -1;
-    return best ? best.p : null;
-  }
+  const gamepad = createGamepad();
 
   // Buttons already down when a menu closes do nothing in the game until they are let go.
   const stale = new Set(), padWas = new Set(), padNow = new Set();

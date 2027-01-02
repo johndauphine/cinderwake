@@ -122,7 +122,7 @@ void main() {
   gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(60.0)), 1.0);
 }`;
 
-export function createSky(ctx, blit) {
+export async function createSky(ctx, blit, shaders) {
   const { renderer, scene } = ctx;
   const rt = new THREE.WebGLRenderTarget(1024, 1024, {
     depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
@@ -130,7 +130,10 @@ export function createSky(ctx, blit) {
   });
   rt.texture.anisotropy = 8;
   const b = bake();
-  blit(b, rt);
+  const clouds = () => blit(b, rt);
+  shaders.rehearse(clouds);
+  await shaders.ready();
+  clouds();
   b.dispose();
 
   const uniforms = {
@@ -148,15 +151,20 @@ export function createSky(ctx, blit) {
   scene.background = new THREE.Color(0x0b1114);
 
   let env = null;
-  function capture() {
+  async function capture() {
     const pm = new THREE.PMREMGenerator(renderer);
     const s = new THREE.Scene();
     const m = new THREE.Mesh(mesh.geometry, material);
     m.frustumCulled = false;
     s.add(m);
-    uniforms.uWalls.value = 1;
-    const next = pm.fromScene(s, 0, 0.1, 10, { size: 256 });
-    uniforms.uWalls.value = 0;
+    const shoot = () => {
+      uniforms.uWalls.value = 1;
+      try { return pm.fromScene(s, 0, 0.1, 10, { size: 256 }); } finally { uniforms.uWalls.value = 0; }
+    };
+    let next = null;
+    shaders.rehearse(() => shoot().dispose());
+    await shaders.ready();
+    next = shoot();
     scene.environment = next.texture;
     scene.environmentIntensity = FILL;
     env?.dispose();

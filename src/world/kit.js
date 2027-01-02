@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { faces, fbm3, merge, noise3, sift } from './geo.js';
 import { BED, BRIDGE, CHANNEL, WATER, heightAt } from './layout.js';
+import { breath } from '../core/breath.js';
 
 const E = new THREE.Euler(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3();
 
@@ -57,7 +58,16 @@ function addGrain(g, parts) {
 function addPiece(g, parts) {
   const out = new Float32Array(g.attributes.position.count);
   let o = 0;
-  for (const it of parts) { const n = it.g.attributes.position.count; out.fill(it.ou / 7, o, o + n); o += n; }
+  const line = parts.some((it) => it.g.userData.run) && new Float32Array(out.length * 2), point = new THREE.Vector3();
+  for (const it of parts) {
+    const pos = it.g.attributes.position, n = pos.count, run = it.g.userData.run;
+    if (run) for (let i = 0; i < n; i++) {
+      line[(o + i) * 2] = point.fromBufferAttribute(pos, i).sub(run.a).dot(run.axis) / run.pitch;
+      line[(o + i) * 2 + 1] = run.pitch * (Math.abs(run.axis.y) > 0.8 ? -1 : 1);
+    }
+    out.fill(it.ou / 7, o, o + n); o += n;
+  }
+  if (line) g.setAttribute('pipeRun', new THREE.BufferAttribute(line, 2));
   g.setAttribute('piece', new THREE.BufferAttribute(out, 1));
 }
 const PIECED = /^(rivetPlate|blackIron|verdigrisCopper|brass|paintedSteel)/;
@@ -143,10 +153,11 @@ export function createKit(ctx, group) {
       instances.get(key).list.push({ m: world, c: tint * (0.78 + rng() * 0.22) });
     },
 
-    /** Merges everything added so far into meshes under `group`. */
-    build() {
+    /** Merges everything added so far into meshes under `group`. Nothing may be added until it is done. */
+    async build() {
       const shapes = new Map(), white = new THREE.Color();
       for (const b of batches.values()) {
+        await breath();
         const g = merge(b.parts, true);
         g.computeBoundingSphere();
         if (b.mat === 'charredWood') addGrain(g, b.parts); else if (PIECED.test(b.mat)) addPiece(g, b.parts);

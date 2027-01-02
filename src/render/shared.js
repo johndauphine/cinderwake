@@ -11,9 +11,10 @@ export const SKY_DEPTH = 10000;
 /** One object per uniform, referenced by every material, so a single write per frame reaches all of them. */
 export const U = {
   cwOn: { value: 0 }, // 1 only while the main camera draws the main scene
+  cwBlast: { value: Array.from({ length: 3 }, () => new THREE.Vector4(0, 0, 0, 0)) }, // view-space centre and radius
   cwSsr: { value: 0 }, // march steps, 0 disables reflections
   cwScreen: { value: null }, // r ambient occlusion, g sun visibility, b view depth in metres
-  cwPrev: { value: null }, // last frame's resolved colour at half size, with mips
+  cwPrev: { value: null }, // half-size scene with haze, firelight and mipmaps, without steam
   cwNoise: { value: null }, // 64 px blue noise
   cwSunAtlas: { value: null },
   cwSunMat: { value: [new THREE.Matrix4(), new THREE.Matrix4()] },
@@ -154,6 +155,7 @@ vec3 cwTopRim(vec3 vp, vec3 N, vec3 V, float ao) {
 }
 #endif
 #if defined( STANDARD ) && defined( OPAQUE )
+uniform vec4 cwBlast[3];
 /* Marches the depth buffer and samples last frame. rgb: radiance, a: confidence. */
 vec4 cwReflect(vec3 P, vec3 N, vec3 V, float rough) {
   float fade = 1.0 - smoothstep(0.28, 0.46, rough);
@@ -186,8 +188,34 @@ vec4 cwReflect(vec3 P, vec3 N, vec3 V, float rough) {
     }
     prevT = t; dt *= cwSsr > 30.0 ? 1.17 : 1.23; t += dt;
   }
+  // Transparent fire can lie in front of the surface we just found.
+  // Project the closest point of the reflected ray into the previous
+  // frame and use the plume only where that texture recorded emission.
+  vec4 hot = vec4(0.0);
+  if (cwBlast[0].w > 0.0) {
+    float limit = t;
+    for (int i = 0; i < 3; i++) {
+      vec4 bound = cwBlast[i];
+      if (bound.w <= 0.0) break;
+      vec3 toFire = bound.xyz - o;
+      float reach = dot(toFire, R);
+      float dist = length(toFire - reach * R);
+      if (reach <= 0.0 || dist >= bound.w || reach > limit + 0.15 * bound.w) continue;
+      vec4 src = cwPrevVP * (cwInvView * vec4(o + R * reach, 1.0));
+      vec2 st = src.xy / max(src.w, 1e-4) * 0.5 + 0.5;
+      float edge = max(abs(st.x - 0.5), abs(st.y - 0.5));
+      if (src.w <= 0.05 || edge >= 0.5) continue;
+      vec4 plume = textureLod(cwPrev, st, 0.6 + rough * 6.0);
+      float w = plume.a * (1.0 - smoothstep(0.44, 0.5, edge))
+        * (1.0 - smoothstep(0.65, 1.0, dist / bound.w));
+      if (w > 0.01) {
+        hot = vec4(min(plume.rgb, vec3(32.0)), w);
+        limit = reach;
+      }
+    }
+  }
   if (hit < 0.5) {
-    if (hidA < 0.0) return vec4(0.0);
+    if (hidA < 0.0) return vec4(hot.rgb, hot.a * fade);
     prevT = hidA; t = hidB; fade *= 0.8;
   }
   float lo = prevT, hi = t;
@@ -199,12 +227,12 @@ vec4 cwReflect(vec3 P, vec3 N, vec3 V, float rough) {
     if (-q.z - textureLod(cwScreen, uv, 0.0).b > 0.0) hi = m; else lo = m;
   }
   vec4 pc = cwPrevVP * (cwInvView * vec4(o + R * hi, 1.0));
-  if (pc.w < 0.05) return vec4(0.0);
+  if (pc.w < 0.05) return vec4(hot.rgb, hot.a * fade);
   vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
   vec2 e = smoothstep(vec2(0.0), vec2(0.07, 0.1), puv) * smoothstep(vec2(0.0), vec2(0.07, 0.1), 1.0 - puv);
   float lod = clamp(log2(1.0 + a2 * hi / max(-P.z + hi, 0.1) * cwRes.y * 0.55), 0.0, 5.5);
   vec3 col = min(textureLod(cwPrev, puv, lod).rgb, vec3(24.0));
-  return vec4(max(col, vec3(0.0)), fade * e.x * e.y);
+  return vec4(mix(max(col, vec3(0.0)), hot.rgb, hot.a), fade * mix(e.x * e.y, 1.0, hot.a));
 }
 #endif
 `;
@@ -256,6 +284,9 @@ patch('lights_fragment_begin', 'pointLight = pointLights[ i ];', 'pointLight = P
   if (from < 0 || to < 0 || loop.includes('UNROLLED_LOOP_INDEX')) throw new Error('render: three point light loop changed');
   chunk.lights_fragment_begin = src.slice(0, from) + loop + src.slice(to);
 }
+patch('lights_fragment_begin', '#if ( NUM_POINT_LIGHTS > 0 )', '#if 1');
+patch('lights_fragment_begin', 'i < NUM_POINT_LIGHTS', 'i < int( cwLampCount.x )');
+patch('lights_pars_begin', '#if NUM_POINT_LIGHTS > 0', '#if 1');
 
 // Read once here; every light below and the ambient term further down use it.
 patch('lights_fragment_begin', 'vec3 geometryPosition = - vViewPosition;', `vec3 geometryPosition = - vViewPosition;

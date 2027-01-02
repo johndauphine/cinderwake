@@ -6,10 +6,11 @@ import { createProps } from './props.js';
 import { buildShell } from './shell.js';
 import { createFx } from './fx.js';
 import { createSea } from './sea.js';
-import { createSigns } from './signs.js';
+import { createSigns, paintSigns } from './signs.js';
 import { loadScans } from '../materials/scans.js';
 import { buildNav } from './nav.js';
 import { FORTS, PLAYER_START, WATER, buildColliders, buildCovers, buildSpawns, heightAt } from './layout.js';
+import { breath } from '../core/breath.js';
 
 export async function create(ctx) {
   const group = new THREE.Group();
@@ -18,15 +19,19 @@ export async function create(ctx) {
   // The cliffs wear the same rock scan as the walls; half size is enough at their distance.
   const scans = loadScans(['dark_rock'], { low: true });
   const colliders = buildColliders(), nav = buildNav(colliders);
+  await breath();
   const covers = buildCovers(colliders, nav), spawns = buildSpawns();
 
   const kit = createKit(ctx, group), fittings = createFittings(kit), props = createProps(kit, fittings);
   const out = { fires: [], falls: [], lamps: [], hangs: [], sheets: [], numerals: [], glows: [] };
-  buildShell(kit, fittings, props, out);
-  kit.build();
+  await buildShell(kit, fittings, props, out);
+  const sheet = paintSigns(ctx, out.numerals);
+  await kit.build();
   ctx.systems.materials.setWaterline(WATER);
-  createSigns(ctx, group, out.numerals);
+  createSigns(group, out.numerals, await sheet);
+  await breath();
   const fx = createFx(ctx, group, kit, fittings, props, out);
+  await breath();
   const glows = out.glows.map(({ pos, color, power, range }) => { const l = new THREE.PointLight(color, power, range, 2); l.position.copy(pos); group.add(l); return l; });
   const sea = createSea(ctx, group, (await scans).dark_rock);
   group.updateMatrixWorld(true);

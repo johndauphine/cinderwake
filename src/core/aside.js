@@ -1,8 +1,9 @@
 /**
  * Runs a function of another module on a second thread, so that the page stays free meanwhile.
  *
- * The module must do pure number work: no three, no document, no state that matters later. Arguments are copied; typed
- * arrays in the result are handed over without a copy. Without a second thread the function runs here, with the same result.
+ * The module must do pure number work or draw on an OffscreenCanvas: no three, no document, no state that matters later.
+ * Arguments are copied; typed arrays and bitmaps in the result are handed over without a copy. Without a second thread the
+ * function runs here, with the same result.
  */
 const direct = async (module, name, args) => (await import(module))[name](...args);
 

@@ -12,6 +12,8 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 const ROOT = new URL('../../assets/vfx/', import.meta.url);
 const VERT = /* glsl */`out vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const MIPS = 6;
+/** Width in pixels of the pieces in which a sheet is uploaded: about 5 MB each. */
+const STRIP = 1536;
 
 /** Picks the eight planes of one frame out of a clip sheet. */
 const GATHER = /* glsl */`precision highp float; in vec2 vUv;
@@ -100,31 +102,38 @@ export function motionTexture({ info, motion }, clips) {
 }
 
 export class LayerPacker {
-  constructor(renderer, layers) {
+  // Sprites have two lighting planes. Surface marks only need one RGBA plane.
+  constructor(renderer, layers, { size = 384, planes = 2, anisotropy = 1 } = {}) {
     this.renderer = renderer; this.layers = layers; this.quad = new FullScreenQuad();
     this.packed = !!renderer.getContext().getExtension('EXT_texture_compression_bptc');
-    this.size = this.packed ? 384 : 192;
-    const mip = { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, depthBuffer: false, count: 2 };
+    this.size = this.packed ? size : size / 2;
+    this.anisotropy = anisotropy;
+    const mip = { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, depthBuffer: false, count: planes };
     if (this.packed) {
       this.page = new THREE.WebGLRenderTarget(this.size, this.size, mip);
       this.rows = Array.from({ length: MIPS }, (_, i) => { const b = Math.ceil((this.size >> i) / 4); return new THREE.WebGLRenderTarget(b, b * layers, {
-        count: 2, depthBuffer: false, format: THREE.RGBAIntegerFormat, type: THREE.UnsignedIntType, internalFormat: 'RGBA32UI', minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); });
-      this.encode = pass(ENCODE, { uA: { value: this.page.textures[0] }, uB: { value: this.page.textures[1] }, uMip: { value: 0 }, uRow: { value: 0 } });
+        count: planes, depthBuffer: false, format: THREE.RGBAIntegerFormat, type: THREE.UnsignedIntType, internalFormat: 'RGBA32UI', minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); });
+      this.encode = pass(ENCODE, { uA: { value: this.page.textures[0] }, uB: { value: this.page.textures[1] || this.page.texture }, uMip: { value: 0 }, uRow: { value: 0 } });
     } else {
       this.array = new THREE.WebGLArrayRenderTarget(this.size, this.size, layers, mip);
-      for (const t of this.array.textures) t.mipmapsAutoUpdate = false;
+      // Three initializes wrapR on the first array attachment only. WebGL checks it on every plane.
+      for (const t of this.array.textures) {
+        t.wrapR = THREE.ClampToEdgeWrapping;
+        t.mipmapsAutoUpdate = false;
+        t.anisotropy = anisotropy;
+      }
     }
-    this.gather = pass(GATHER, { uSheet: { value: null }, uFrame: { value: 0 }, uFrames: { value: 1 }, uSize: { value: 1 }, uTile: { value: 1 } });
+    if (planes === 2) this.gather = pass(GATHER, { uSheet: { value: null }, uFrame: { value: 0 }, uFrames: { value: 1 }, uSize: { value: 1 }, uTile: { value: 1 } });
   }
 
   /** Its own shaders, for compiling ahead of the first draw. */
-  get materials() { return this.packed ? [this.gather, this.encode] : [this.gather]; }
+  get materials() { return [this.gather, this.encode].filter(Boolean); }
 
   render(material, target, layer = 0) {
     this.quad.material = material; this.renderer.setRenderTarget(target, layer); this.quad.render(this.renderer);
   }
 
-  /** Draws `material` (two outputs, A and B) into one layer. */
+  /** Draws all the outputs of `material` into one layer. */
   add(material, layer) {
     if (!this.packed) {
       if (layer === this.layers - 1) for (const t of this.array.textures) t.mipmapsAutoUpdate = true;
@@ -138,32 +147,48 @@ export class LayerPacker {
     }
   }
 
-  addClip(image, frames, base, tile = 1) {
-    const t = new THREE.Texture(image), u = this.gather.uniforms;
-    Object.assign(t, { flipY: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, colorSpace: THREE.NoColorSpace, needsUpdate: true });
-    u.uSheet.value = t; u.uFrames.value = frames; u.uSize.value = image.height / 8; u.uTile.value = tile;
-    for (let f = 0, layer = base; f < frames; f += tile * tile) { u.uFrame.value = f; this.add(this.gather, layer++); }
-    t.dispose(); image.close();
+  /**
+   * Packs one sheet. A whole one is up to 75 MB and would hold the page for a second, so it is sent in strips, and only its
+   * red channel: the planes are grey. `step` runs each piece of work, because other systems draw in between.
+   */
+  async addClip(image, frames, base, tile, step) {
+    const { width, height } = image, u = this.gather.uniforms, strip = new THREE.Box2(), from = new THREE.Texture(image);
+    const sheet = new THREE.WebGLRenderTarget(width, height, { format: THREE.RedFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this.renderer.initRenderTarget(sheet);
+    for (let x = 0; x < width; x += STRIP) {
+      strip.min.set(x, 0); strip.max.set(Math.min(x + STRIP, width), height);
+      step(() => this.renderer.copyTextureToTexture(from, sheet.texture, strip, strip.min));
+      await this.renderer.caughtUp();
+    }
+    image.close();
+    for (let f = 0, layer = base; f < frames; f += tile * tile) {
+      step(() => {
+        u.uSheet.value = sheet.texture; u.uFrames.value = frames; u.uSize.value = height / 8; u.uTile.value = tile; u.uFrame.value = f;
+        this.add(this.gather, layer++);
+      });
+      if (layer % 8 === 0) await this.renderer.caughtUp();
+    }
+    sheet.dispose();
   }
 
-  /** Returns the two array textures and frees everything used on the way. */
+  /** Returns the array textures and frees everything used on the way. */
   finish() {
     let out;
     if (this.packed) {
-      out = [0, 1].map((plane) => {
+      out = this.page.textures.map((_, plane) => {
         const mipmaps = this.rows.map((t, i) => {
           const data = new Uint32Array(t.width * t.height * 4); this.renderer.readRenderTargetPixels(t, 0, 0, t.width, t.height, data, undefined, plane);
           return { data: new Uint8Array(data.buffer), width: this.size >> i, height: this.size >> i };
         });
         const tex = new THREE.CompressedArrayTexture(mipmaps, this.size, this.size, this.layers, THREE.RGBA_BPTC_Format, THREE.UnsignedByteType);
-        Object.assign(tex, { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, needsUpdate: true });
+        Object.assign(tex, { anisotropy: this.anisotropy, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, needsUpdate: true });
         this.renderer.initTexture(tex);
         for (const m of mipmaps) m.data = null;       // the GPU has it now
         return tex;
       });
       this.page.dispose(); this.rows.forEach((t) => t.dispose()); this.encode.dispose();
     } else out = this.array.textures;
-    this.gather.dispose(); this.quad.dispose();
+    this.gather?.dispose(); this.quad.dispose();
     return { a: out[0], b: out[1], dispose: () => (this.packed ? out.forEach((t) => t.dispose()) : this.array.dispose()) };
   }
 }

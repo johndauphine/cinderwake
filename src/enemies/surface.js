@@ -136,11 +136,11 @@ vec3 kBump(vec3 p, vec3 n, float h) {
   float det = dot(sx, r1);
   return normalize(abs(det) * n - sign(det) * (dFdx(h) * r1 + dFdy(h) * r2));
 }
-float kRough, kMetal, kH, kAO, kBare, kWet; vec3 kEm;
+float kRough, kMetal, kH, kAO, kBare, kWet; vec3 kEm, kBounce;
 `;
 
 const FRAG_MAIN = /* glsl */`
-kEm = vec3(0.0); kH = 0.0; kRough = roughness; kMetal = metalness; kBare = 0.0; kWet = 1.0;
+kEm = kBounce = vec3(0.0); kH = 0.0; kRough = roughness; kMetal = metalness; kBare = 0.0; kWet = 1.0;
 kAO = vKPaint.y;
 #ifdef MT_MAP
   kRough = mtRough; kMetal = mtMetal;
@@ -180,7 +180,7 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   glaze *= mix(vec3(1.1, 1.08, 1.03), vec3(0.4, 0.55, 0.52), pool * 0.85);
   glaze = mix(glaze, glaze * vec3(1.02, 0.82, 0.64), smoothstep(0.52, 0.74, kLo.b + (kHi.b - 0.5) * 0.35) * 0.3);
   // Smoked ware: reduced in the kiln to a patchy brown-black, with the glaze showing through in places.
-  float smoked = step(1.0, vKPaint.z) * (0.78 + 0.22 * smoothstep(0.62, 0.42, kLo.b + (kHi.b - 0.5) * 0.3));
+  float smoked = step(1.0, mod(vKPaint.z, 2.0)) * (0.78 + 0.22 * smoothstep(0.62, 0.42, kLo.b + (kHi.b - 0.5) * 0.3));
   glaze = mix(glaze, glaze * vec3(0.25, 0.22, 0.19) + vec3(0.012, 0.01, 0.008), smoked);
   // Iron specks.
   glaze *= 1.0 - 0.55 * smoothstep(0.73, 0.8, kHi.a) * kNear;
@@ -221,12 +221,38 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   // Glaze flows level: broad, shallow swells only, or it would never hold a highlight.
   kH += (kHi.b - 0.5) * mix(0.00022, 0.0016, kBare) + (kLo.b - 0.5) * 0.0024 - (craze * 0.00035 + net * 0.0012 + web * 0.0004) * kNear;
 
-  // Where the core lies close behind, its light finds every joint of the net: one unbroken thread from edge to edge.
-  float thread = kLo.r + (kHi.b - 0.5) * 0.035, lit = smoothstep(0.3, 0.9, kHeat) * (0.3 + 0.7 * kScorch) * smoothstep(0.34, 0.56, kLo.b + 0.12 * vKState.x) * (1.0 - kBare) * (1.0 - inner);
-  if (lit > 0.001) {
-    float core = 1.0 - smoothstep(0.014, 0.045 + kPix * 4.0, thread), halo = exp(-thread * 11.0);
-    kEm += kFire(0.42 + 0.4 * core * min(kHeat, 1.3)) * (core * 1.7 + halo * 0.22) * lit * (0.88 + 0.12 * sin(uKTime * 1.7 + kLo.b * 11.0 + kSeed * 30.0));
-    col *= 1.0 - 0.5 * halo * lit;
+  // Old seams are open cuts in the glaze. An irregular shelf of dry
+  // stoneware surrounds each fissure and screens the melt at grazing angles.
+  float thread = kLo.r + (kHi.b - 0.5) * 0.024;
+  float exposed = smoothstep(0.26, 0.71, kHeat) * (1.0 - inner) * (1.0 - kBare)
+                * smoothstep(0.29, 0.51, kLo.b + 0.11 * kDmg) * (1.0 - smoothstep(0.3, 0.93, kDmg));
+  float aaEdge = min(0.04, kPix * 2.5);
+  if (exposed > 0.001 && thread < 0.22) {
+    float split = 0.021 + 0.035 * strain + (kHi.b - 0.5) * 0.071;
+    float width = max(0.014, split + (grain - 0.5) * 0.024);
+    float spall = smoothstep(0.35, 0.63, grain * 0.57 + kHi.b * 0.43);
+    float lip = width + 0.016 + 0.051 * spall;
+    float shelf = 1.0 - smoothstep(lip - aaEdge, lip + aaEdge + 0.009, thread);
+    float trench = 1.0 - smoothstep(width * 0.8 - aaEdge, width + aaEdge, thread);
+    float visible = exposed * (1.0 - smoothstep(0.005, 0.02, kPix));
+    col = mix(col, clay * (0.66 + 0.47 * spall), shelf * visible);
+    col = mix(col, vec3(0.033, 0.012, 0.005), trench * exposed);
+    rough = mix(rough, 0.81, shelf * visible);
+    kBare = max(kBare, shelf * visible);
+    kH -= (0.002 * shelf + 0.0038 * trench) * visible;
+    kAO *= 1.0 - 0.63 * trench * visible;
+    // One step at the depth of the repair in its own UVs. A ray that
+    // misses the channel here sees its shaded wall instead of bright metal.
+    vec3 eye = normalize(vKEye), n = normalize(vKNor);
+    float face = max(0.2, dot(n, eye));
+    vec3 offset = (n - eye / face) * 0.0038;
+    float xx = dot(kdx,kdx), xy = dot(kdx,kdy), yy = dot(kdy,kdy);
+    float ax = dot(offset,kdx), ay = dot(offset,kdy);
+    vec2 bed = kq + (kqx * (ax*yy - ay*xy) + kqy * (ay*xx - ax*xy)) / max(xx*yy - xy*xy, 1e-18);
+    float deep = textureGrad(tCrackle, bed, kqx, kqy).r;
+    float core = trench * (1.0 - smoothstep(0.18 * width, 0.79 * width + aaEdge, mix(deep, thread, away)));
+    float hot = exposed * (0.32 + 0.68 * kScorch) * (0.89 + 0.11 * sin(uKTime * 1.7 + kLo.b * 11.0 + kSeed * 30.0));
+    kEm += kFire(0.46 + 0.44 * core * min(kHeat, 1.3)) * (core * 1.8 + trench * 0.27 + shelf * 0.10) * hot;
   }
   if (kDmg > 0.001) {
     // Where a break is open, how wide, and the flakes of glaze it has thrown off along its edges.
@@ -275,7 +301,18 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   // Light of the slag on the clay next to it, outside and in.
   kEm += col * kFire(1.0) * min(kHeat, 1.3) * kScorch * kScorch * 1.3;
   kEm += kFire(0.8 * kHeat) * inner * smoothstep(0.55, 0.0, kAO) * 0.22 * (0.4 + kLo.b);
-  col *= 1.0 + kFar * (1.0 - inner) * (0.4 + 0.8 * pow(1.0 - clamp(dot(normalize(vKEye), normalize(vKNor)), 0.0, 1.0), 2.5));
+  if (vKPaint.z >= 4.0) {
+    // Fractured lip. A cool clay face and a thin orange line at the raw break.
+    float torn = smoothstep(0.22, 0.72, vKPaint.x + kHi.b * 0.23);
+    kEm *= 0.1 + 0.48 * torn;
+    col *= mix(vec3(0.53, 0.42, 0.34), vec3(0.18, 0.09, 0.05), torn);
+  }
+  // The sky catches the glaze at a grazing angle. Broaden the return as
+  // the shell falls below a few dozen pixels, leaving dark breaks in it.
+  float edge = 1.0 - clamp(dot(normalize(vKEye), normalize(vKNor)), 0.0, 1.0);
+  float backlight = smoothstep(7.0, 22.0, length(vKEye)) * (1.0 - inner) * (1.0 - 0.82 * kBare);
+  col *= 1.0 + kFar * (1.0 - inner) * (0.4 + 0.8 * pow(edge, 2.5));
+  kBounce = vec3(0.107, 0.206, 0.179) * backlight * (0.07 + edge * edge);
   diffuseColor.rgb = col;
   kRough = rough;
 }
@@ -329,6 +366,18 @@ float kHeat = vKState.y, kScorch = clamp(vKPaint.w * 2.0, 0.0, 1.0) * step(vKPai
   diffuseColor.rgb = mix(vec3(0.06, 0.03, 0.02), vec3(0.024, 0.018, 0.016), skin);
   kH += skin * 0.005 + (f.b - 0.5) * 0.008 + (kHi.b - 0.5) * 0.003 * skin;
   kRough = mix(0.42, 0.85, skin); kMetal = 0.0; kAO = mix(1.0, kAO, 0.5);
+}
+#endif
+#if KILN_KIND == 0 || KILN_KIND == 1
+// Nearest of three equally spaced furnace ports, in the fixed wall's local space.
+if (vKPaint.z >= 2.0 && vKPaint.z < 4.0) {
+  vec3 axis = vKPos.z > abs(vKPos.x) * 0.57735 ? vec3(0.0, 0.0, 1.0) : vec3(sign(vKPos.x) * 0.8660254, 0.0, -0.5);
+  vec3 ray = axis * 1.55 + vec3(0.0, 0.434, 0.0) - vKPos;
+  float d2 = dot(ray, ray);
+  float falloff = 1.0 - smoothstep(0.16, 1.72, d2);
+  float facing = clamp(0.39 + 0.67 * dot(normalize(vKNor), ray) * inversesqrt(d2 + 0.05), 0.07, 1.0);
+  float fire = min(1.2, kHeat * 2.5) * (0.95 + 0.05 * sin(5.1 * uKTime + 1.6 * axis.x));
+  kEm += (diffuseColor.rgb + 0.08) * kFire(0.87) * (3.0 * falloff * falloff * facing * fire * (0.32 + 0.68 * kAO));
 }
 #endif
 `;
@@ -391,7 +440,8 @@ export function createSurfaces(ctx) {
       s = insert(s, 'normal_fragment_maps', 'normal = kBump(-vViewPosition, normal, kH);');
       s = insert(s, 'emissivemap_fragment', 'totalEmissiveRadiance = kEm;');
       s = insert(s, 'aomap_fragment', `
-        reflectedLight.indirectDiffuse *= kAO; reflectedLight.indirectSpecular *= mix(kAO, 1.0, 0.15);
+        reflectedLight.indirectDiffuse = (reflectedLight.indirectDiffuse + kBounce) * kAO;
+        reflectedLight.indirectSpecular *= mix(kAO, 1.0, 0.15);
         reflectedLight.directDiffuse *= mix(1.0, kAO, 0.45); reflectedLight.directSpecular *= mix(1.0, kAO, 0.6);`);
       shader.fragmentShader = s;
     };

@@ -3,9 +3,11 @@
  * knees stand above their hips; a cleft blade cowl over an empty niche, a broken halo of firing cones, and a trough of
  * slag held out on a yoke, bolted together from what armour was left. Trough, core and two fire-lined horns, one of them
  * broken off, all point at whoever it faces. Three shield plates cover the windows of its core, each with a burning sight
- * ring that nothing else on it resembles; all three must break, leaving black pits, before the body takes full damage.
+ * ring that nothing else on it resembles; all three must break, exposing the molten column, before the body takes full damage.
  */
 import { Rig } from '../pose.js';
+import { Vector3 } from 'three';
+import { pendant } from '../molds.js';
 import { clamp, curve, mix, smooth } from '../kit.js';
 import { HALF, forward, rod, ram, hinge, cable, lug } from './parts.js';
 
@@ -46,8 +48,13 @@ LEGS.forEach((a, i) => {
     .bone(`ram${i}`, 'body', level(Math.sin(a) * 0.9, 0.66, Math.cos(a) * 0.9))
     .bone(`rod${i}`, `hip${i}`, [0, -0.86, 0.17])
     .bone(`guard${i}`, `hip${i}`, [0, 0, 0], { hp: 260, part: `leg${i}` })
+    .bone(`shoe${i}`, `limb${i}`, [0, -DIM.lower, 0])
+    .bone(`axle${i}`, `shoe${i}`, [0, 0.37, 0])
     .bone(`tile${i}`, 'body', big(Math.sin(a + 0.5) * 0.9, -0.5, Math.cos(a + 0.5) * 0.9));
 });
+// Only the detailed apron swings on the pin. The two lighter models keep
+// the existing tile bones for shadows, hit volumes and wreck physics.
+LEGS.forEach((_, i) => rig.bone(`pendant${i}`, `tile${i}`));
 
 /** Radius of the wall at each height, and slabs laid against it: columns are bearings, rows are heights. */
 const WALL = [[-0.75, 1.0], [-0.3, 0.9], [0.06, 0.8], [0.42, 0.71], [0.78, 0.66], [1.06, 0.57], [1.3, 0.38]];
@@ -63,6 +70,7 @@ export function sculpt(s) {
 }
 
 function column(s, b, big) {
+  const first = s.paint.length;
   // Furnace column and frame.
   b('body', 'molten').lathe([[0, -0.42], [0.3, -0.4], [0.5, -0.2], [0.56, 0.12], [0.52, 0.5], [0.44, 0.85], [0.2, 1.1], [0, 1.12]], { segs: 44 });
   s.use('iron');
@@ -98,6 +106,9 @@ function column(s, b, big) {
   s.use('iron').tube([[0.5, 0.86, 0.3], [0.66, 0.98, 0.28], [0.74, 0.94, 0.06], [0.66, 0.84, -0.18]], 0.036, { sides: 10, steps: 5 });
   s.tube([[-0.5, 0.86, 0.3], [-0.68, 1.0, 0.24], [-0.74, 0.92, 0.0], [-0.64, 0.8, -0.24]], 0.03, { sides: 10, steps: 5 });
 
+  // Mark the fixed wall and frame for light from the three windows. Preserve the fractional glaze seed.
+  for (let j = first + 2; j < s.paint.length; j += 4) s.paint[j] += 2;
+
   // Shield plates: a keeled slab over each window, standing proud on four studs.
   ['coreF', 'coreL', 'coreR'].forEach((n, i) => b(n, 'celadon').at({ r: [0, i * THIRD, 0] }, () => {
     s.slab([
@@ -117,13 +128,19 @@ function column(s, b, big) {
     s.use('brass'); for (const [x, y, z] of [[0, 0.76, 0.86], [0, 0.02, 0.97], [0.27, 0.4, 0.8], [-0.27, 0.4, 0.8]]) s.at({ p: [x, y, z], r: [HALF - 0.1, 0, 0] }, () => { s.lathe([[0, -0.16], [0.022, -0.16], [0.022, 0], [0.044, 0], [0.044, 0.018], [0, 0.018]], { segs: 14 }); s.at({ p: [0, 0.018, 0] }, () => s.bolt(0.022)); });
   }));
 
-  // Behind each plate the window is a burnt-out pit with the stumps of its rim still in it.
+  // The broken window exposes a recessed melt. Its irregular ceramic teeth, cooler edge
+  // and iron crossbars give it a different silhouette from the intact brass bullseye.
   for (let i = 0; i < 3; i++) b(`pit${i}`, 'iron').at({ r: [0, i * THIRD, 0] }, () => {
-    s.at({ p: [0, 0.375, 0], r: [HALF, 0, 0] }, () => s.lathe([[0, 0.55], [0.18, 0.555], [0.3, 0.61], [0.37, 0.72], [0.34, 0.725], [0.27, 0.64], [0.16, 0.58], [0, 0.575]], { segs: 20, flat: true }));
-    s.use('armature');
+    s.at({ p: [0, 0.375, 0], r: [HALF, 0, 0] }, () => {
+      s.lathe([[0.18, 0.555], [0.30, 0.61], [0.37, 0.72], [0.34, 0.725], [0.27, 0.64], [0.16, 0.58]], { segs: 20, flat: true });
+      s.use('molten').lathe([[0.31, 0.655, 1], [0.26, 0.675, 0.6], [0.19, 0.69, 0.16], [0.10, 0.7, 0], [0, 0.697, 0]], { segs: 32, flat: true });
+    });
     for (const [a, l] of [[0.5, 0.16], [1.5, 0.09], [2.3, 0.2], [3.6, 0.11], [4.7, 0.17], [5.6, 0.08]]) {
-      const at = (r, t) => [Math.cos(a + t) * r, 0.375 + Math.sin(a + t) * r, 0.735 - r * 0.06];
-      s.slab([[at(0.35, 0.26), at(0.36, 0), at(0.35, -0.26)], [at(0.34 - l * 0.6, 0.13), at(0.34 - l, 0), at(0.34 - l * 0.5, -0.16)]], { t: 0.03, pitch: 0.09, chip: 0.008 });
+      // Leave the low-detail hull unchanged. Close up the fired lip has a dark root and a sheared, projecting tip.
+      const at = (r, t) => [Math.cos(a + t) * r, 0.375 + Math.sin(a + t) * r, 0.77 - r * 0.06 + (s.fine ? (0.35 - r) * (0.38 + 0.23 * Math.sin(a * 6)) + 0.09 * t : 0)];
+      const root = [at(0.35, 0.26), at(0.36, 0), at(0.35, -0.26)], tip = [at(0.34 - l * 0.6, 0.13), at(0.34 - l, 0), at(0.34 - l * 0.5, -0.16)];
+      if (s.fine) { root.reverse(); tip.reverse(); }
+      s.use(a < 1 || a > 4 ? 'celadon' : 'white').slab([root, tip], { t: s.fine ? 0.048 : 0.03, pitch: 0.09, chip: 0.008, ware: 4, snap: s.fine ? { t: 0.03 } : {} });
     }
   });
 }
@@ -134,7 +151,9 @@ function column(s, b, big) {
  */
 function horn(s, b, x, big) {
   const whole = x > 0, spine = [[0.44 * x, 0.92, 0.08, 0.15], [0.94 * x, 1.2, 0.5, 0.15], [1.06 * x, 0.98, 1.2, 0.115], [0.7 * x, 0.5, 1.95, 0.02]].slice(0, whole ? 4 : 3), at = curve(spine);
-  b(whole ? 'hornL' : 'hornR', 'iron').loft(spine.map(([px, y, z, w]) => ({ p: [px, y, z], w, h: w * 1.15, e: 4 })), { segs: 14, steps: 4, up: [0, 1, 0] });
+  // Narrow the core beneath the outer curve to allow for the fired sleeve.
+  const iron = s.fine ? 0.79 : 1;
+  b(whole ? 'hornL' : 'hornR', 'iron').loft(spine.map(([px, y, z, w]) => ({ p: [px, y, z], w: iron * w, h: iron * w * 1.15, e: 4 })), { segs: 14, steps: 4, up: [0, 1, 0] });
   /** Points round the spine at t, `out` metres off the iron, at angles from the side turned away from the core. */
   const ring = (t, out, turns) => {
     const p = at(t), q = at(Math.min(1, t + 0.02)), o = at(Math.max(0, t - 0.02)), l = Math.hypot(q[0] - o[0], q[1] - o[1], q[2] - o[2]), d = [0, 1, 2].map((k) => (q[k] - o[k]) / l);
@@ -222,8 +241,9 @@ function trough(s, b, big) {
 
   // Cradle: keel, two frames and a side bar on each trunnion.
   b('crucible', 'iron').loft([{ p: [0, -0.1, -0.5], w: 0.05, h: 0.05, e: 6 }, { p: [0, -0.36, -0.28], w: 0.06, h: 0.05, e: 6 }, { p: [0, -0.3, 0.2], w: 0.06, h: 0.045, e: 6 }, { p: [0, 0.03, 0.62], w: 0.045, h: 0.03, e: 6 }], { segs: 12, steps: 4, up: [0, 1, 0] });
-  for (const z of [-0.22, 0.16]) for (const x of [-1, 1]) s.loft([{ p: [0, -0.33 + (z > 0 ? 0.04 : 0), z], w: 0.04, h: 0.036, e: 6 }, { p: [0.3 * x, -0.22, z], w: 0.036, h: 0.034, e: 6 }, { p: [0.41 * x, 0.06, z], w: 0.034, h: 0.034, e: 6 }, { p: [0.42 * x, 0.27, z], w: 0.026, h: 0.026, e: 6 }], { segs: 10, steps: 3, up: [0, 0, 1] });
-  for (const x of [-1, 1]) s.loft([{ p: [0.4 * x, 0.02, -0.34], w: 0.03, h: 0.05, e: 6 }, { p: [0.42 * x, 0.02, 0.3], w: 0.03, h: 0.05, e: 6 }], { segs: 10, steps: 2, up: [0, 1, 0] });
+  const inset = s.fine ? 0.049 : 0;
+  for (const z of [-0.22, 0.16]) for (const x of [-1, 1]) s.loft([{ p: [0, -0.33 + (z > 0 ? 0.04 : 0), z], w: 0.04, h: 0.036, e: 6 }, { p: [(0.3 - inset) * x, -0.22, z], w: 0.036, h: 0.034, e: 6 }, { p: [(0.41 - inset) * x, 0.06, z], w: 0.034, h: 0.034, e: 6 }, { p: [(0.42 - inset) * x, 0.27, z], w: 0.026, h: 0.026, e: 6 }], { segs: 10, steps: 3, up: [0, 0, 1] });
+  for (const x of [-1, 1]) s.loft([{ p: [(0.4 - inset) * x, 0.02, -0.34], w: 0.03, h: 0.05, e: 6 }, { p: [(0.42 - inset) * x, 0.02, 0.3], w: 0.03, h: 0.05, e: 6 }], { segs: 10, steps: 2, up: [0, 1, 0] });
   // Floor and slag. The surface narrows into a tongue that hangs over the open front.
   s.use('armature').slab([
     [[-0.38, -0.08, -0.34], [0, -0.3, -0.3], [0.38, -0.08, -0.34]],
@@ -260,6 +280,23 @@ function trough(s, b, big) {
   b('yokeRod'); rod(s, 0.026, 0.34);
 }
 
+/** Cast with the hinge at the origin. Wear is heaviest on the lower end
+ * where the plates strike one another. UVs are in metres of fired clay. */
+function apron(s, i, mat) {
+  const g = pendant(), { position, normal, uv } = g.attributes;
+  const pos = [], nor = [], wear = [], inside = [], mark = [];
+  for (let j = 0; j < position.count; j++) {
+    const p = new Vector3().fromBufferAttribute(position, j), n = new Vector3().fromBufferAttribute(normal, j);
+    pos.push(p); nor.push(n);
+    wear.push(0.58 * smooth(0.52, 0.94, Math.abs(n.x)) + 0.52 * smooth(0.67, 1.01, -p.y));
+    inside.push(n.z < -0.4 ? 1 : 0);
+    mark.push(0.5 + p.x / 0.13, 0.5 + (p.y + 0.39) / 0.13);
+  }
+  s.on(rig.id[`pendant${i}`], mat).emit(pos, nor, uv.array, wear, inside, g.index.array, mark);
+  // Brass bearing cheeks bookend the knuckle.
+  for (const x of [-1, 1]) s.use('brass').at({ p: [0.14 * x, 0, 0], r: [0, 0, HALF] }, () => s.hoop(0.028, 0.049, -0.022, 0.022, { segs: 10, flat: true }));
+}
+
 /** One limb: a broad guard folded over the thigh and a cuisse under it, a bared knee, and a shin that stands on a clubbed foot. */
 function limb(s, b, i, big) {
   const odd = i % 2, x = i < 3 ? 1 : -1, part = { ...big, t: 0.03, pitch: 0.095, chip: 0.01 };
@@ -267,7 +304,9 @@ function limb(s, b, i, big) {
   s.use('armature').loft([{ p: [0, -0.02, 0], w: 0.21, h: 0.24, e: 4 }, { p: [0, -0.5, 0.02], w: 0.18, h: 0.225, e: 4 }, { p: [0, -1.1, 0.01], w: 0.14, h: 0.17, e: 4 }, { p: [0, -DIM.upper + 0.02, 0], w: 0.16, h: 0.17, e: 3.6 }], { segs: 18, steps: 3 });
   s.use('brass').lathe([[0.15, -1.27], [0.215, -1.27], [0.215, -1.19], [0.15, -1.19]], { segs: 24, flat: true, bevel: 0.01 });
   lug(s, [0, -0.84, 0.08], [0, -0.86, 0.17], 0.08);
-  cable(s, [[0.18, -0.25, -0.1], [0.28, -0.65, -0.2], [0.25, -1.1, -0.2], [0.14, -1.4, -0.11]], 0.032);
+  // Both hoses pass inside the cheek plates, then emerge at the knee. Preserve the collision hull.
+  if (s.fine) cable(s, [[0.17 * x, -0.22, -0.08], [0.19 * x, -0.65, -0.15], [0.155 * x, -1.03, -0.14], [0.14 * x, -1.4, -0.11]], 0.032);
+  else cable(s, [[0.18, -0.25, -0.1], [0.28, -0.65, -0.2], [0.25, -1.1, -0.2], [0.14, -1.4, -0.11]], 0.032);
   b(`guard${i}`, odd ? 'white' : 'celadon').at({ s: [1.8 * x, 1.18, 1.62] }, () => {
     s.slab([
       [[-0.13, -1.1, 0.1], [0.0, -1.24, 0.18], [0.14, -1.05, 0.08]],
@@ -285,10 +324,11 @@ function limb(s, b, i, big) {
   s.use('brass').at({ p: [0, -0.36, 0.45], r: [HALF, 0, 0] }, () => s.bolt(0.045));
 
   b(`limb${i}`, 'iron'); hinge(s, 0.225, 0.25);
-  for (const y of [-0.34, -0.47, -0.6]) s.at({ p: [0, y, -0.08] }, () => s.lathe([[0.14, -0.032], [0.2, -0.032], [0.2, 0.032], [0.14, 0.032]], { segs: 20, flat: true, bevel: 0.012 }));
+  for (const y of [-0.34, -0.47, -0.6]) s.at({ p: [0, y, s.fine ? -0.108 : -0.08] }, () => s.lathe([[0.14, -0.032], [0.2, -0.032], [0.2, 0.032], [0.14, 0.032]], { segs: 20, flat: true, bevel: 0.012 }));
   // The shin is a sabre: it drops from the knee, then sweeps out to the foot, thinner and blacker all the way down.
   const bow = (y) => -0.2 * Math.sin(Math.PI * clamp(-y / DIM.lower)), bent = (y, w, h, e = 4) => ({ p: [0, y, bow(y)], w, h, e });
-  const along = (rows) => rows.map((r) => r.map(([px, y, z]) => [px, y, z + bow(y * 1.17) / 1.72]));
+  // The top of the sabre clears all three sprung bands as it rises over the knee.
+  const along = (rows) => rows.map((r) => r.map(([px, y, z]) => [px, y, z + bow(y * 1.17) / 1.72 + (s.fine ? 0.041 * smooth(-0.92, -0.4, y) : 0)]));
   s.use('armature').loft([bent(-0.02, 0.17, 0.19, 3.6), bent(-0.7, 0.135, 0.17), bent(-1.7, 0.12, 0.155), bent(-2.82, 0.1, 0.12)], { segs: 16, steps: 5 });
   s.at({ s: [2.05 * x, 1.17, 1.72] }, () => {
     s.use(odd ? 'celadon' : 'white').slab(along([
@@ -300,21 +340,41 @@ function limb(s, b, i, big) {
       [[0.08, -1.5, 0.03], [0.09, -1.6, -0.03], [0.06, -1.42, -0.08]],
       [[0.145, -0.72, 0.04], [0.16, -0.62, -0.04], [0.11, -0.7, -0.11]]]), { ...part, ware: 1, snap: { b: 0.08 } });
   });
-  // Foot: a forged club with three spurs to hold the stone, and a collar of chilled slag where it has waded in its own pour.
+  // A sprung socket telescopes over the shin. Only the near mesh needs the articulated shoe.
+  // Keep the lighter silhouettes used for the shadow and the body volumes on the original limb.
   const sole = 3.2 - DIM.lower;
-  s.use('molten').at({ p: [0, sole, bow(-2.85)] }, () => s.lathe([[0.1, -2.72, 1], [0.165, -2.64, 0.5], [0.15, -2.56, 0.7], [0.08, -2.46, 1]], { segs: 12 }));
-  s.use('iron').loft([{ p: [0, -2.46 + sole, bow(-2.66)], w: 0.115, h: 0.13, e: 5 }, { p: [0, -2.72 + sole, bow(-2.92)], w: 0.15, h: 0.16, e: 4 }, { p: [0, -2.98 + sole, 0], w: 0.215, h: 0.225, e: 4 }, { p: [0, -DIM.lower + 0.08, 0], w: 0.23, h: 0.24, e: 4 }], { segs: 16, steps: 3 });
-  for (const a of [0, 2.2, -2.2]) s.at({ r: [0, a, 0] }, () => s.loft([{ p: [0, -2.74 + sole, 0.1], w: 0.07, h: 0.07, e: 4 }, { p: [0, -2.95 + sole, 0.3], w: 0.06, h: 0.07, e: 4 }, { p: [0, -3.16 + sole, 0.43], w: 0.03, h: 0.03, e: 4 }], { segs: 7, steps: 2 }));
+  if (s.fine) {
+    s.use('iron').loft([bent(-2.66, 0.115, 0.12), bent(-2.87, 0.115, 0.125), bent(-3.11, 0.095, 0.11)], { segs: 16, steps: 2 });
+    s.use('molten').at({ p: [0, -2.85, bow(-2.85)] }, () => s.lathe([[0.14, -0.067, 0.95], [0.151, 0, 0.56], [0.14, 0.06, 0.9]], { segs: 20, flat: true }));
+    s.use('brass').at({ p: [0, -2.68, -0.09] }, () => s.hoop(0.10, 0.166, -0.045, 0.04, { segs: 20, flat: true, bevel: 0.012 }));
+    b(`axle${i}`, 'iron').at({ r: [0, 0, HALF] }, () => {
+      s.lathe([[0, -0.22], [0.12, -0.22], [0.15, -0.18], [0.15, 0.18], [0.12, 0.22], [0, 0.22]], { segs: 24, flat: true, bevel: 0.014 });
+      for (const side of [-1, 1]) s.use('brass').at({ p: [0, 0.215 * side, 0], r: [side < 0 ? Math.PI : 0, 0, 0] }, () => {
+        s.lathe([[0.094, 0], [0.083, 0.023], [0, 0.023]], { segs: 16, flat: true });
+        s.use('iron').at({ p: [0, 0.022, 0] }, () => s.bolt(0.036));
+      });
+    });
+    b(`shoe${i}`, 'iron').loft([{ p: [0, 0.48, 0], w: 0.13, h: 0.14, e: 4 }, { p: [0, 0.27, 0], w: 0.18, h: 0.19, e: 4 }, { p: [0, 0.075, 0], w: 0.24, h: 0.24, e: 4 }], { segs: 16, steps: 3 });
+    for (const a of [0, 2.2, -2.2]) {
+      const reach = 0.41 + 0.043 * Math.sin(i * 5 + a * 2);
+      s.at({ r: [0, a + x * 0.08 * odd, 0] }, () => s.loft([{ p: [0, 0.35, 0.12], w: 0.084, h: 0.07, e: 4 }, { p: [0, 0.18, reach * 0.76], w: 0.069, h: 0.084, e: 4 }, { p: [0, 0.028, reach], w: 0.055, h: 0.04, e: 4 }], { segs: 7, steps: 2 }));
+    }
+  } else {
+    s.use('molten').at({ p: [0, sole, bow(-2.85)] }, () => s.lathe([[0.1, -2.72, 1], [0.165, -2.64, 0.5], [0.15, -2.56, 0.7], [0.08, -2.46, 1]], { segs: 12 }));
+    s.use('iron').loft([{ p: [0, -2.46 + sole, bow(-2.66)], w: 0.115, h: 0.13, e: 5 }, { p: [0, -2.72 + sole, bow(-2.92)], w: 0.15, h: 0.16, e: 4 }, { p: [0, -2.98 + sole, 0], w: 0.215, h: 0.225, e: 4 }, { p: [0, -DIM.lower + 0.08, 0], w: 0.23, h: 0.24, e: 4 }], { segs: 16, steps: 3 });
+    for (const a of [0, 2.2, -2.2]) s.at({ r: [0, a, 0] }, () => s.loft([{ p: [0, -2.74 + sole, 0.1], w: 0.07, h: 0.07, e: 4 }, { p: [0, -2.95 + sole, 0.3], w: 0.06, h: 0.07, e: 4 }, { p: [0, -3.16 + sole, 0.43], w: 0.03, h: 0.03, e: 4 }], { segs: 7, steps: 2 }));
+  }
 
   b(`ram${i}`); ram(s, 0.085, 0.58);
   b(`rod${i}`); rod(s, 0.045, 0.8);
 
   // A loose slab hangs between the limbs on its own pin, so it can sway.
   s.on(rig.id[`tile${i}`]).at({ r: [0, LEGS[i] + 0.5, 0], s: [1.45, 0.95, 1.3] }, () => {
-    s.use(odd ? 'celadon' : 'white').slab([
+    if (s.fine) s.at({ s: [x, 1 - 0.07 * (i % 3), 1] }, () => apron(s, i, odd ? 'celadon' : 'white'));
+    else s.use(odd ? 'celadon' : 'white').slab([
       [[-0.12, -0.78, 0.05], [0.02, -0.9, 0.1], [0.14, -0.66, 0.04]],
       [[-0.21, -0.38, 0.08], [0.0, -0.38, 0.14], [0.21, -0.36, 0.07]],
       [[-0.23, 0.05, 0.0], [0.0, 0.07, 0.05], [0.23, 0.05, 0.0]]], { ...part, ware: 1, snap: { b: 0.1 }, mark: { u: 0.5, v: 0.5, size: 0.14 } });
-    s.use('iron').at({ r: [0, 0, HALF] }, () => s.drum(0.03, -0.17, 0.17, { segs: 14 }));
+    s.on(rig.id[`tile${i}`], 'iron').at({ r: [0, 0, HALF] }, () => s.drum(0.03, -0.17, 0.17, { segs: 14 }));
   });
 }

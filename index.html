@@ -6,14 +6,78 @@
 <title>CINDERWAKE</title>
 <link rel="icon" href="data:,">
 <style>
-html,body{margin:0;height:100%;background:#0b0f11;overflow:hidden;color:#d9d6c8;font-family:"Bahnschrift","DIN Alternate","Segoe UI",sans-serif}
+html,body{margin:0;height:100%;background:#14191b;overflow:hidden;color:#d9d6c8;font-family:"Bahnschrift","DIN Alternate","Segoe UI",sans-serif}
 #view{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
 #ui{position:fixed;inset:0;pointer-events:none}
-#boot{position:fixed;inset:0;display:grid;place-content:center;gap:18px;text-align:center;background:radial-gradient(ellipse at 50% 60%,#1c282d,#080b0c 70%);transition:opacity .8s;z-index:50}
+/* Rules between the marks are copied from src/hud/style.js by tools/title.py. */
+/* CSS from src/hud */
+.cw{--ink:#e9e5d6;--dim:#bfc5bc;--brass:#e0b566;--tint:224,181,102;--ember:#ff8436;--hot:#ffc36b;--foe:#ff4b4b;--ally:#f1eee2;--dark:rgba(6,10,12,.92);--glass:rgba(11,16,18,.7);position:absolute;inset:0;overflow:hidden;color:var(--ink);font-family:"Bahnschrift","DIN Alternate","Roboto Condensed","Segoe UI",sans-serif;font-stretch:87%;line-height:1.25;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums}
+.cw *{box-sizing:border-box}
+.plate{position:relative;padding:2.7em 2.6em 2.6em;background:linear-gradient(100deg,transparent,#eddfbbba 12%,#a1bdbd66 30%,transparent 61%) top .14em left / 100% .12em no-repeat,linear-gradient(92deg,transparent 38%,#b7844342 74%,#ecbd7d88 92%,transparent) bottom .18em left / 100% .08em no-repeat,radial-gradient(ellipse at 100% 100%,#86623432,transparent 34%),radial-gradient(ellipse at 0 95%,#4f8a7c2b,transparent 36%),linear-gradient(155deg,#32444763,#121c1f99 44%,#0d1719a8),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='420'%3E%3Cfilter id='b' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.008 .55' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .8 0 0 0 0 .86 0 0 0 0 .84 .5 0 0 0 -.17'/%3E%3C/filter%3E%3Cfilter id='s' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012 .016' numOctaves='4' seed='9' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .02 0 0 0 0 .03 0 0 0 0 .03 1.9 0 0 0 -.86'/%3E%3C/filter%3E%3Crect width='420' height='420' filter='url(%23b)' opacity='.34'/%3E%3Crect width='420' height='420' filter='url(%23s)' opacity='.8'/%3E%3C/svg%3E"),linear-gradient(168deg,#3b484c 0,#283337 34%,#1b2427 100%);box-shadow:inset 0 0 0 .11em #0b1012,inset .18em .24em .04em #99bdb344,inset -.19em -.3em .08em #05090bba,inset .3em .39em .04em #405153,inset 0 0 2em #0a1113c4;clip-path:polygon(1.1em 0,calc(100% - 1.1em) 0,100% 1.1em,100% calc(100% - 1.1em),calc(100% - 1.1em) 100%,1.1em 100%,0 calc(100% - 1.1em),0 1.1em)}
+.plate::before,.plate::after{content:"";position:absolute;left:1em;right:1em;height:1.15em;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Ccircle cx='15' cy='15' r='14' fill='%23101618'/%3E%3Cpath d='M3 21Q13 36 26 23' stroke='%23758278' stroke-width='1.2' fill='none'/%3E%3Ccircle cx='15' cy='15' r='11' fill='%2305090a'/%3E%3Cpath fill='%23425251' d='M7 11L15 6L23 11V19L15 24L7 19Z'/%3E%3Cpath fill='%23d7c198' d='M7 11L15 6L23 11L15 9Z'/%3E%3Cpath fill='%23212e31' d='M7 15L15 20L23 15V19L15 24L7 19Z'/%3E%3Cpath fill='%2305090a' d='M11 13L15 10L19 13V17L15 20L11 17Z'/%3E%3C/svg%3E") left center / 1.1em 1.1em no-repeat,url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Ccircle cx='15' cy='15' r='14' fill='%23101618'/%3E%3Cpath d='M3 21Q13 36 26 23' stroke='%23758278' stroke-width='1.2' fill='none'/%3E%3Ccircle cx='15' cy='15' r='11' fill='%2305090a'/%3E%3Cpath fill='%23425251' d='M7 11L15 6L23 11V19L15 24L7 19Z'/%3E%3Cpath fill='%23d7c198' d='M7 11L15 6L23 11L15 9Z'/%3E%3Cpath fill='%23212e31' d='M7 15L15 20L23 15V19L15 24L7 19Z'/%3E%3Cpath fill='%2305090a' d='M11 13L15 10L19 13V17L15 20L11 17Z'/%3E%3C/svg%3E") right center / 1.1em 1.1em no-repeat,linear-gradient(90deg,#79918b66,transparent 20%,transparent 63%,#6b81804d) center / calc(100% - 3.4em) .065em no-repeat;pointer-events:none}
+.plate::before{top:.64em}
+.plate::after{bottom:.64em;opacity:.8}
+.f,.opt{position:relative}
+.f.cur,.opt.cur{background:linear-gradient(90deg,rgba(var(--tint),.4),rgba(var(--tint),.1))!important;box-shadow:inset .34em 0 0 var(--brass),inset 0 0 0 .09em rgba(var(--tint),.75);color:#fff!important}
+.key{display:inline-grid;place-content:center;min-width:1.6em;height:1.5em;padding:0 .4em;border-radius:.2em;background:linear-gradient(#e9e5d6,#bdb9a9);color:#161d20;box-shadow:0 .12em 0 #6e6b5f;font-weight:600;line-height:1;margin-right:.45em;text-shadow:none;font-style:normal;vertical-align:middle}
+.key+.key{margin-left:-.2em}
+.scr{position:absolute;inset:0;opacity:0;visibility:hidden;text-shadow:none}
+.scr.on{visibility:visible}
+.scr button,.scr a,.scr .sl,.scr .scroll{pointer-events:auto}
+.scr button,.scr a{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer;outline:none;text-decoration:none}
+.item{display:block;width:100%;padding:.4em .9em!important;font-size:1.65em!important;font-weight:600}
+.scrim{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,rgba(6,10,12,.5),rgba(6,10,12,.82))}
+.title .veil{position:absolute;inset:0;background:linear-gradient(90deg,rgba(7,11,13,.8) 0,rgba(7,11,13,.5) 34%,rgba(7,11,13,0) 64%)}
+.title .col{position:absolute;left:max(4vw,calc(50vw - 55em));top:0;bottom:3em;display:flex;flex-direction:column;justify-content:center;width:48em}
+.title svg.logo{width:48em;height:9.6em;overflow:visible;margin-left:-.2em}
+.title .sub{color:var(--ink);font-size:1.5em;margin:.4em 0 1.3em;max-width:25em;text-shadow:0 0 .3em rgba(5,8,9,.95)}
+.title nav{width:27em}
+.panel{position:absolute!important;left:50%;top:47.5%;transform:translate(-50%,-50%);width:72em;max-width:94vw;max-height:86vh;display:flex;flex-direction:column}
+.panel{max-height:90vh}
+.scr h1{margin:0 0 .4em;font-size:2.7em;font-weight:600;letter-spacing:.005em;line-height:1.1}
+.scr h1{margin-bottom:.15em}
+.panel.slim{width:32em}
+.legend{position:absolute;z-index:1;left:0;right:0;bottom:0;height:4em;display:flex;justify-content:center;align-items:center;opacity:0;visibility:hidden;background:linear-gradient(0deg,rgba(6,10,12,.94),rgba(6,10,12,.72));box-shadow:0 -.08em 0 rgba(233,229,214,.22)}
+.legend span{font-size:1.4em;margin:0 1.1em;white-space:nowrap}
+.cw.menu .legend{opacity:1;visibility:visible}
+/* end CSS */
+/* The title before the game is ready. Only transform and opacity move: those go on while the page is busy. Not quite opaque, or the browser would skip drawing the game behind it. */
+#early{position:fixed;z-index:50;opacity:.995;will-change:opacity;font-size:max(13px,min(1.48148vh,.930233vw));transition:opacity .6s linear}
+#early.gone{opacity:0;pointer-events:none}
+/* Into a run it goes through dark, so the two pictures never mix. */
+#early.out{background:#070b0d;transition-duration:.4s}
+#early.out>.stage,#early.out>.scr>*,#early.out>.legend{opacity:0;transition:opacity .25s linear}
+/* The picture is 21:9 and as tall as the window, as the game's camera frames it, so every narrower window sees its middle. */
+.stage{position:absolute;left:50%;top:50%;width:max(238.8889vh,100vw);aspect-ratio:3440/1440;transform:translate(-50%,-50%);background:url(data:image/webp;base64,UklGRl4BAABXRUJQVlA4IFIBAABwBwCdASowABQAPtFUokuoJKMhsAgBABoJYwDIBP+YIQVJt8szjI77u+D9pGK6sNsxAa/UHBWZ1jrph1d2d7La5qhtsAD+3eg7UMefvKk864j2CCauJip+gav5kQ7tLGtt5LGEE5UFpnFzmwjWLQHijSCeb9uno8rsPGWqij7BtrX6PdytnvTJ3YW/Y4hGf3wnySn4wN2z/6MVa7sjRFSDYzRGo0pqcRb1i8pmH9SkHMJRkl1chK2Vb9olxu+J3Gu1GOZ0iVjZQAPz/6dHwTbSZDjhArHV/QnB+R8vepHvgTOct/WhbWLA2FRN9gyhFiyAaiFvtkJnNWdJS3DafS2/Swku1FQTmTBdBWqarIlP5yHVi0a/BlHX47rTvRnu69MNIjPwlUgBaazoULubgIgwl1lfN8t5etYdfAHoC/sH9i4w9fQ5Ke81of4oNqx02aAAAA==) 0 0/100% 100%}
+.stage img{position:absolute;inset:0;width:100%;height:100%}
+.stage i{position:absolute;opacity:0}
+.stage .ember{left:46%;top:32%;width:19%;height:34%;background:radial-gradient(closest-side,rgba(255,122,40,.5),rgba(255,96,20,.16) 55%,transparent);animation:ember 5.2s ease-in-out infinite alternate}
+.stage .haze{left:-30%;top:22%;width:110%;height:56%;background:radial-gradient(closest-side,rgba(214,172,138,.3),rgba(190,160,140,.1) 60%,transparent);animation:haze 34s ease-in-out infinite alternate}
+.stage .haze+.haze{left:24%;top:34%;width:96%;height:48%;animation-duration:47s;animation-direction:alternate-reverse}
+@keyframes ember{0%{opacity:.12;transform:scale(.96)}40%{opacity:.5}60%{opacity:.34}100%{opacity:.72;transform:scale(1.05)}}
+@keyframes haze{0%{opacity:.25;transform:translateX(-9%)}50%{opacity:.75}100%{opacity:.35;transform:translateX(12%)}}
+/* Hold the foundry accepts a press while loading. The line takes no room, so nothing moves when it goes. */
+#early.want .load b{color:var(--hot)}
+.load{position:relative;height:0}
+.load div{position:absolute;left:0;top:1em;width:27em}
+.load b{display:block;font-size:1.5em;font-weight:600;white-space:nowrap;text-shadow:0 0 .3em #05080a,0 0 .3em #05080a}
+.load i{display:block;height:.3em;margin-top:.5em;overflow:hidden;background:rgba(6,10,12,.8);box-shadow:0 0 0 .07em rgba(233,229,214,.28)}
+.load i::before{content:"";display:block;height:100%;background:linear-gradient(90deg,var(--ember),var(--hot));transform:scaleX(var(--p,0));transform-origin:0 50%;transition:transform .4s ease-out}
+.fail{position:fixed;z-index:60;inset:0;font-size:max(13px,min(1.48148vh,.930233vw))}
+.fail p{margin:0 0 .9em;font-size:1.55em;line-height:1.35}.fail small{display:block;margin:0 0 1.2em;font-size:1.375em;color:var(--dim);overflow-wrap:anywhere}
+.fail small:empty{display:none}
+.fail .panel{width:46em}
+#early.failed .scr,#early.failed .legend{display:none}
+/* Tests and staged frames: a plain bar. */
+#boot{position:fixed;inset:0;display:grid;place-content:center;gap:18px;text-align:center;background:radial-gradient(ellipse at 50% 60%,#1c282d,#080b0c 70%);opacity:.995;transition:opacity .8s;z-index:50}
 #boot h1{margin:0;font-weight:600;font-size:clamp(34px,6vw,84px);letter-spacing:.32em;text-indent:.32em}
 #boot i{display:block;height:2px;width:min(420px,60vw);margin:auto;background:#2a3438}
-#boot b{display:block;height:100%;width:0;background:#ff8a3c;transition:width .25s}
-#boot p{margin:0;font-size:14px;color:#8fa09f}
+#boot i::before{content:"";display:block;height:100%;background:#ff8a3c;transform:scaleX(var(--p,0));transform-origin:0 50%;transition:transform .25s}
+/* Without any movement the browser draws fewer frames and the game takes up to 10 s longer to load. So with reduced motion one pixel keeps moving, too faint to see. */
+.stage b{display:none;position:absolute;left:50%;top:50%;width:1px;height:1px;background:#888;opacity:.01}
+@keyframes awake{to{transform:translateX(1px)}}
+@media (prefers-reduced-motion:reduce){.stage i{animation:none!important}.stage .ember{opacity:.35}.stage .haze{opacity:.4}.stage b{display:block;animation:awake 1s linear infinite alternate}}
+.cw-calm .stage .ember{animation:none;opacity:.35}
 </style>
 <script type="importmap">{"imports":{
 "three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
@@ -22,7 +86,80 @@ html,body{margin:0;height:100%;background:#0b0f11;overflow:hidden;color:#d9d6c8;
 <body>
 <canvas id="view" tabindex="0"></canvas>
 <div id="ui"></div>
-<div id="boot"><h1>CINDERWAKE</h1><i><b></b></i><p>Lighting the furnaces</p></div>
-<script type="module" src="./src/main.js"></script>
+<div id="early" class="cw menu">
+<div class="stage"><img src="assets/hud/title.webp" alt="" fetchpriority="high"><i class="haze"></i><i class="haze"></i><i class="ember"></i><b></b></div>
+<div class="scr title on static" style="opacity:1"><div class="veil"></div><div class="col">
+<!-- TITLE from src/hud -->
+<svg class="logo" viewBox="0 0 736 147" role="img" aria-label="CINDERWAKE">
+<defs><linearGradient id="cwl0" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2eee0"/><stop offset=".62" stop-color="#cfc9b4"/><stop offset="1" stop-color="#8c8a7c"/></linearGradient>
+<linearGradient id="cwe0" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff5a14" stop-opacity="0"/><stop offset=".12" stop-color="#ff8436"/><stop offset=".6" stop-color="#ffc36b"/><stop offset="1" stop-color="#ff5a14" stop-opacity="0"/></linearGradient>
+<mask id="cwm0"><rect width="736" height="147" fill="#fff"/><path d="M-10 92L96 84L128 95L248 78L300 90L398 74L452 86L560 70L610 80L750 66" stroke="#000" stroke-width="5.500" fill="none"/></mask></defs>
+<text x="0" y="112" textLength="730" lengthAdjust="spacingAndGlyphs" font-size="126" font-weight="700" fill="url(#cwl0)" mask="url(#cwm0)" style="font-family:Bahnschrift,'DIN Alternate','Segoe UI',sans-serif">CINDERWAKE</text>
+<path d="M-10 92L96 84L128 95L248 78L300 90L398 74L452 86L560 70L610 80L750 66" stroke="url(#cwe0)" stroke-width="2.200" fill="none"/></svg>
+<p class="sub">The sea took Hesper Deep. The kilns kept burning. Hold the Tidegate Foundry for twenty-five waves.</p><nav class="plate"><button class="item f cur">Hold the foundry</button><button class="item f">Settings</button><button class="item f">Controls</button><button class="item f">Credits</button></nav>
+<!-- end TITLE -->
+<div class="load"><div role="status"><b>Loading</b><i></i></div></div></div></div>
+<div class="legend static"><span><i class="key">&#9650;</i><i class="key">&#9660;</i>Move</span><span><i class="key">Enter</i>Select</span></div>
+</div>
+<script>
+// Everything that must work before, or without, the game's own files: the bar, a start asked for early, and a clear word when loading fails.
+(() => {
+  const early = document.getElementById('early'), plain = /[?&](autostart|shot|sys)\b/.test(location.search), staged = /[?&]shot\b/.test(location.search);
+  const startup = new AbortController(), options = { signal: startup.signal };
+  let boot = null, p = 0, slow = false;
+  function finish() {
+    startup.abort();
+    clearTimeout(slowTimer);
+    delete window.cwTitle;
+    delete window.cwFail;
+  }
+  const title = window.cwTitle = { want: false, live: false, chosen: -1, ask() { title.want = true; early.classList.add('want'); draw(); } };
+  if (plain) {
+    early.remove();
+    boot = document.createElement('div'); boot.id = 'boot';
+    boot.innerHTML = '<h1>CINDERWAKE</h1><i></i>';
+    document.body.append(boot);
+  }
+  const bar = (boot || early).querySelector(boot ? 'i' : '.load i'), line = early.querySelector('.load b');
+  function draw() {
+    bar.style.setProperty('--p', p);
+    const text = `${title.want ? 'Starts when ready' : slow ? 'Still loading. The first visit takes longest' : 'Loading'}, ${Math.round(p * 100)}%`;
+    if (line.textContent !== text) line.textContent = text;
+  }
+  function fail(message) {
+    if (startup.signal.aborted) return;
+    finish();
+    const why = message || '', e = document.createElement('div');
+    e.className = 'fail cw'; e.setAttribute('role', 'alert');
+    e.innerHTML = `<div class="scr on" style="opacity:1"><div class="scrim"></div><div class="panel plate slim"><h1>The game could not start</h1><p>${/lost/i.test(why)
+      ? 'The graphics driver stopped while the game was loading. Close other programs that use a lot of graphics, then try again.'
+      : /webgl/i.test(why) ? 'This browser cannot draw it, because it needs WebGL 2. Use a current version of Edge, Chrome or Firefox, and switch on graphics acceleration in its settings.'
+      : 'Something it needs did not load. Check your connection, then try again.'}</p><small></small><div><button class="item f cur">Try again</button></div></div></div>`;
+    e.querySelector('small').textContent = why;
+    const again = e.querySelector('button');
+    again.onclick = () => location.reload();
+    document.body.append(e);
+    again.focus();
+    early.classList.add('failed');
+  }
+  addEventListener('cw:progress', (e) => { p = Math.max(p, Math.min(1, e.detail.p)); draw(); }, options);
+  addEventListener('cw:failed', (e) => fail(e.detail?.message), options);
+  addEventListener('cw:ready', () => {
+    finish();
+    if (staged) boot.remove();
+    else if (boot) { boot.style.opacity = 0; setTimeout(() => boot.remove(), 900); } else if (!title.live) early.remove();
+  }, options);
+  const slowTimer = setTimeout(() => { slow = true; draw(); }, 45000);
+  window.cwFail = fail;
+  // Until the menu's own script has arrived, a press is only remembered.
+  if (!plain) {
+    early.querySelectorAll('nav button').forEach((b, i) => { b.onclick = () => { if (!title.live) { if (i) title.chosen = i; else title.ask(); } }; });
+    addEventListener('keydown', (e) => { if (e.code === 'Enter' && !e.repeat && !title.live) { e.preventDefault(); title.ask(); } }, options);
+  }
+  draw();
+})();
+</script>
+<script type="module" src="./src/hud/early.js"></script>
+<script type="module" src="./src/main.js" onerror="window.cwFail?.('')"></script>
 </body>
 </html>

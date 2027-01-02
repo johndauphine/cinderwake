@@ -28,6 +28,7 @@ import { VeilPool } from './veil.js';
 import { Shimmer } from './shimmer.js';
 import { JetPool } from './jet.js';
 import { RibbonPool } from './ribbon.js';
+import { ImpactWater } from './crown.js';
 import { SurgePool } from './surge.js';
 import { SlagPools } from './slagpool.js';
 import { PourPool } from './pour.js';
@@ -43,9 +44,13 @@ const WALL_MIST = new THREE.Vector3(2, 1.5, -25);
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _size = new THREE.Vector2();
 const NONE = Object.freeze({});
 
+let atlasDone = null;
+/** Starts baking the sprites. Called early, so that their few shaders do not queue behind the world's. */
+export const prepare = (ctx) => (atlasDone ||= bakeAtlas(ctx.renderer, (part) => ctx.loading?.(part)));
+
 export async function create(ctx) {
   const scale = ctx.q.particles ?? 1, rng = ctx.rng.fork(77);
-  const atlas = await bakeAtlas(ctx.renderer);
+  const atlas = await prepare(ctx);
   const group = new THREE.Group();
   group.name = 'vfx';
   ctx.scene.add(group);
@@ -69,8 +74,12 @@ export async function create(ctx) {
     return high ? Math.max(near, high.dist) : max;
   });
   const ribbons = new RibbonPool(core, atlas, group), surges = new SurgePool(core, atlas, group), slag = new SlagPools(core, atlas, group), pours = new PourPool(core, atlas, group, floorAt);
-  const noise = ctx.systems.materials?.noise?.value, puddleAt = noise ? readPuddles(ctx.renderer, noise) : () => 0;
-  const fx = createEffects({ camera: ctx.camera, jets, ribbons, surges, slag, pours, core, debris, decals, lights, rng, floorAt, puddleAt, swell: (x, z, s) => ctx.systems.world?.swell?.(x, z, s), scale });
+  // The materials draw their noise in the background, and nobody asks for a puddle before the first wave.
+  const { noise, baked } = ctx.systems.materials ?? {}; let puddles = () => 0;
+  if (noise?.value) Promise.resolve(baked).then(() => readPuddles(ctx.renderer, noise.value)).then((read) => { puddles = read; }, (e) => console.error('vfx: puddles:', e));
+  const puddleAt = (p) => puddles(p);
+  const water = new ImpactWater(core, group);
+  const fx = createEffects({ water, camera: ctx.camera, jets, ribbons, surges, slag, pours, core, debris, decals, lights, rng, floorAt, puddleAt, swell: (x, z, s) => ctx.systems.world?.swell?.(x, z, s), scale });
   const emitters = new EmitterPool(fx.STREAMS, lights, scale);
 
   // Nearby permanent lights also colour the smoke. The list refreshes slowly; choosing the nearest is per frame.
@@ -147,6 +156,7 @@ export async function create(ctx) {
     tracer: fx.tracer,
     impact: fx.impact,
     explosion: fx.explosion,
+    fireBounds: fx.fireBounds,
     shatter: fx.shatter,
     ember: fx.ember,
     decal(p, n, kind = 'stone', size = 0.18, life = 30) { decals.add(p.x, p.y, p.z, n.x, n.y, n.z, kind, size, life, 1, Math.max(0.1, size * 0.08)); },
@@ -166,7 +176,7 @@ export async function create(ctx) {
     rain(amount) { rain.target = amount; },
     setCover(roof, floor = floorAt) { rain.setCover(roof, floor); },
     get stats() { return { particles: core.drawn, live: core.count, capacity: core.cap }; },
-    clear() { core.clear(); debris.clear(); decals.clear(); lights.clear(); veils.clear(); emitters.clear(); jets.reset(); ribbons.clear(); surges.clear(); slag.clear(); pours.clear(); fx.reset(); },
+    clear() { core.clear(); debris.clear(); decals.clear(); lights.clear(); veils.clear(); emitters.clear(); jets.reset(); ribbons.clear(); surges.clear(); water.clear(); slag.clear(); pours.clear(); fx.reset(); },
     update(dt) {
       api.frame++;
       // Kept in float precision: birth times are stored as floats, and a rounding gap would hide an effect's first frame.
@@ -178,14 +188,14 @@ export async function create(ctx) {
       const her = ctx.systems.player;
       core.uniforms.uClear.value = her?.pos ? (her.aiming ? 1 : 0.6) : 0;
       if (her?.pos) jets.body.set(her.pos.x, her.pos.y, her.pos.z, her.crouched ? 1.05 : 1.7);
-      jets.update(dt); pours.update(dt);
+      jets.update(dt); pours.update(dt); water.update();
       rain.update(dt, ctx.camera);
       veils.update(dt);
       const arms = ctx.systems.weapons;
       if (arms?.hud) shimmer.level = arms.hud.banked || 0;
       shimmer.update(dt);
     },
-    dispose() { ctx.scene.remove(group); atlas.dispose(); },
+    dispose() { ctx.scene.remove(group); water.dispose(); atlas.dispose(); },
   };
 
   const world = ctx.systems.world;

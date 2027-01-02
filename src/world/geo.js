@@ -327,11 +327,13 @@ export function subdivide(line, step) {
  */
 export function splitShell(outer, inner, arc, { seg = 50, seed = 4, wobble = 0.035, reach = 0.3, amp = 0.2 } = {}) {
   const o = subdivide(outer, 0.19), n = subdivide(inner, 0.19), line = [...o, ...n.slice().reverse()], pos = [], idx = [];
-  const drift = (y, s) => (noise3(y * 2.3 + s, s, 1) + 0.6 * noise3(y * 7.1, s, 3) + 0.4 * noise3(y * 17, s, 5) - 1) * amp;
+  const drift = (y, s) => (noise3(y * 1.6 + s, s, 1) + 0.38 * noise3(y * 5.1, s, 3) + 0.31 * noise3(y * 17, s, 5) - 0.845) * amp;
   const at = (r, y, a, push = 0) => {
     const c = Math.cos(a), s = Math.sin(a), k = r * (1 + (noise3(c * 1.7 + seed, y * 1.3, s * 1.7) - 0.5) * wobble);
     const b = a + Math.max(0, 1 - a / reach) * drift(y, seed) + Math.max(0, 1 - (arc - a) / reach) * drift(y, seed + 9) + push;
-    pos.push(Math.cos(b) * k, y, Math.sin(b) * k);
+    const chip = Math.max(0, 1 - Math.min(a, arc - a) * 18);
+    const radius = k * (1 - chip * 0.045 * noise3(y * 15, r * 7.3, a));
+    pos.push(Math.cos(b) * radius, y + chip * (noise3(y * 9.4, a, r * 5) - 0.5) * 0.074, Math.sin(b) * radius);
   };
   const grid = (rows, cols, base, flip) => {
     for (let j = 0; j < rows - 1; j++) for (let k = 0; k < cols - 1; k++) {
@@ -339,8 +341,10 @@ export function splitShell(outer, inner, arc, { seg = 50, seed = 4, wobble = 0.0
       if (flip) idx.push(a, a + 1, b, a + 1, b + 1, b); else idx.push(a, b, a + 1, a + 1, b, b + 1);
     }
   };
-  for (const [r, y] of line) for (let k = 0; k <= seg; k++) at(r, y, (k / seg) * arc);
-  grid(line.length, seg + 1, 0, false);
+  // Spend extra sections only at the fracture, so the lip can crumble independently of the casting.
+  const angles = [0, 0.018, 0.049, ...Array.from({ length: seg - 1 }, (_, i) => ((i + 1) / seg) * arc), arc - 0.049, arc - 0.018, arc];
+  for (const [r, y] of line) for (const angle of angles) at(r, y, angle);
+  grid(line.length, angles.length, 0, false);
   for (const end of [0, arc]) {
     const base = pos.length / 3, out = end ? 1 : -1;
     o.forEach(([r, y], j) => {
@@ -514,8 +518,8 @@ export function hexBolt(r = 0.03) {
 /** Pipe flange about Y: two bolted plates with a gasket gap. */
 export function flange(r, w = 0.09, seg = r > 0.15 ? 16 : r > 0.09 ? 14 : 10) {
   const R = r * 1.5 + 0.025, h = w / 2, g = 0.006;
-  return lathe([[r, -h - 0.03], [r * 1.12, -h - 0.02], [r * 1.18, -h], [R - 0.008, -h], [R, -h + 0.008], [R, -g - 0.004], [R - 0.012, -g],
-    [R - 0.012, g], [R, g + 0.004], [R, h - 0.008], [R - 0.008, h], [r * 1.18, h], [r * 1.12, h + 0.02], [r, h + 0.03]], seg);
+  return lathe([[r, -h - 0.03], [r * 1.18, -h], [R - 0.008, -h], [R, -h + 0.008], [R, -g - 0.004], [R - 0.012, -g],
+    [R - 0.012, g], [R, g + 0.004], [R, h - 0.008], [R - 0.008, h], [r * 1.18, h], [r, h + 0.03]], seg);
 }
 
 /** Convex polygon slab with its top at y = 0; edges are darkened through the `shade` attribute. */
@@ -576,8 +580,8 @@ export function splitPoly(poly, p, d) {
  * Rigid corrugated panel in XZ, ribs along X; the material supplies the corrugation. It only bends along straight
  * creases across the ribs, peels at a corner and tears off rib by rib. Both faces are modelled.
  */
-export function roofSheet(w, len, rng, tear = 0.4) {
-  const nz = Math.round(len / 0.15), nx = 7, pos = [], idx = [], ends = [];
+export function roofSheet(w, len, rng, tear = 0.4, formed = null) {
+  const nz = Math.round(len / 0.15), pos = [], idx = [], ends = [];
   // Creases: position along the ribs, skew across them and the change of slope.
   const folds = Array.from({ length: rng() < 0.35 + tear * 0.4 ? rng.int(1, 2) : 0 }, () => [rng.range(-0.3, 0.3) * w, rng.range(-0.3, 0.3), rng.range(-0.22, 0.12) * tear]);
   const peel = rng() < tear * 0.7 ? { x: rng.pick([-1, 1]), z: rng.pick([-1, 1]), at: rng.range(0.62, 0.85), k: rng.range(0.35, 1.1) * rng.pick([1, 1, -1]) } : null;
@@ -599,6 +603,15 @@ export function roofSheet(w, len, rng, tear = 0.4) {
     }
     ends.push(Array.from({ length: nz }, (_, j) => [s * (w / 2 - back[j]), s * (w / 2 - back[j + 1])]));
   }
+  // The same pattern of surviving fasteners also applies to the folded
+  // panels. On those, the free edge has torn clear of the fasteners.
+  const at = (x, z) => {
+    const v = (z / len + 0.5) * nz, j = Math.min(nz - 1, Math.max(0, Math.floor(v))), [a, b] = ends.map((e) => e[j][0] + (e[j][1] - e[j][0]) * (v - j));
+    return x > a + 0.04 && x < b - 0.04 ? lift(x, z) : null;
+  };
+  if (formed) return { g: formed(), at };
+  // A flat panel needs no cuts along the ribs.
+  const nx = folds.length || peel ? 5 : 1;
   for (let j = 0; j < nz; j++) for (let k = 0; k < 2; k++) {
     const z0 = (j / nz - 0.5) * len, z1 = ((j + 1) / nz - 0.5) * len, b = pos.length / 3;
     for (const [z, e] of [[z0, 0], [z1, 1]]) for (let i = 0; i <= nx; i++) {
@@ -617,12 +630,7 @@ export function roofSheet(w, len, rng, tear = 0.4) {
   // The ribs of the material run along v, and so does the rust: down the slope. Little light reaches the underside.
   for (let i = 0; i < p.count; i++) { uv.setXY(i, p.getZ(i), p.getX(i)); sh[i] = n.getY(i) < 0 ? 0.6 : 1; }
   out.setAttribute('shade', new THREE.BufferAttribute(sh, 1));
-  /** Height of the sheet at x, z, or null where it is torn away. */
-  out.userData.at = (x, z) => {
-    const v = (z / len + 0.5) * nz, j = Math.min(nz - 1, Math.max(0, Math.floor(v))), [a, b] = ends.map((e) => e[j][0] + (e[j][1] - e[j][0]) * (v - j));
-    return x > a + 0.04 && x < b - 0.04 ? lift(x, z) : null;
-  };
-  return out;
+  return { g: out, at };
 }
 
 // ---------------------------------------------------------------- merging

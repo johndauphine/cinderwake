@@ -166,7 +166,13 @@ export const RECIPES = {
       float peel = n1(p, 21.0) * 0.14 + n2(p, 47.0) * 0.1 + n1(p, 5.0) * 0.1;
       vec4 w = wo(p, 4.0); float pit = smoothstep(0.2, 0.04, wo(p, 5.0).w) * smoothstep(-0.1, 0.3, n2(p, 5.0));
       float big = smoothstep(0.24, 0.06, w.x) * step(0.9, w.z);
-      return vec4(0.6 + peel - pit * 0.18 - big * 0.25 + (rdg(p, 17.0) - 0.4) * 0.16, max(pit, big), 0.0, 0.0);
+      // A gouge crossing a patch of short scuffs where the mill scale has been rubbed thin.
+      float rub = smoothstep(-0.12, 0.28, n1(p, 6.0) + n2(p, 13.0) * 0.48);
+      float score = scratch(p, 7.0, 53.0, 0.32, 0.18, 0.009 + 0.006 * rub) * (0.26 + 0.74 * rub);
+      score = max(score, scratch(p, 16.0, 9.0, 0.72, -1.08, 0.014 + peel * 0.045) * rub * 0.75);
+      float pore = (1.0 - smoothstep(0.054, 0.11, wo(p, 12.0).x)) * smoothstep(-0.015, 0.27, peel + n1(p, 6.0));
+      return vec4(0.6 + peel - pit * 0.18 - big * 0.25 + (rdg(p, 17.0) - 0.4) * 0.16 - score * 0.23 - pore * 0.36,
+        max(pit, big), score, pore);
     }`,
     shade: /* glsl */`${SH} {
       vec3 rc = scanCol0(p, vec2(0.0)), ra = scanArm0(p, vec2(0.0));
@@ -177,7 +183,8 @@ export const RECIPES = {
       s.ao *= mix(1.0, ra.r, 0.5);
       // Skin left by the mould: dull where it survives, rubbed smoother in between.
       s.rough = clamp(0.64 + 0.16 * n1(p, 4.0) + 0.1 * n2(p, 29.0) - edge * 0.12 + ra.g * 0.3, 0.32, 0.92);
-      s.wear = sat(0.3 + edge * 0.7 + n1(p, 9.0) * 0.2);
+      s.col *= 1.0 - 0.75 * m.z;
+      s.wear = sat(0.3 + edge * 0.7 + n1(p, 9.0) * 0.2 + 0.62 * m.y - 0.8 * m.z);
       s.mask = sat(0.42 + n2(p, 13.0) * 0.3 + n1(p, 29.0) * 0.26 + m.x * 0.3 + cav * 0.4 + (lum(rc) - 1.0) * 0.5);
     }`,
   },
@@ -579,8 +586,10 @@ function ceramic(lo, hi, pool, line) {
       float seam = 1.0 - smoothstep(0.0, 0.0062 * wide, br), lip = smoothstep(0.022, 0.0062 * wide, br) * (1.0 - seam);
       float c1 = 1.0 - smoothstep(0.0, 0.045, wo(warp(p, 7.0, 0.006), 2.0).y);
       float c2 = 1.0 - smoothstep(0.0, 0.07, wo(warp(p, 9.0, 0.004), 5.0).y);
-      float crk = max(c1, c2 * 0.55 * smoothstep(-0.2, 0.25, n2(p, 2.0)));
-      return vec4(0.6 + sm(p, 2.0) * 0.12 + n1(p, 3.0) * 0.06 + lip * 0.2 - seam * 0.75 - crk * 0.035, crk, br * 20.0, seam);
+      float stress = (1.0 - smoothstep(0.008, 0.052, br)) * smoothstep(-0.18, 0.16, n2(p, 4.0));
+      float crk = max(c1, c2 * (0.5 + stress * 0.5) * smoothstep(-0.2, 0.25, n2(p, 2.0) + stress));
+      crk = max(crk, stress * (1.0 - smoothstep(0.012, 0.13, wo(warp(p, 10.0, 0.003), 3.0).y)));
+      return vec4(0.6 + sm(p, 2.0) * 0.12 + n1(p, 3.0) * 0.06 + lip * 0.2 - seam * 0.75 - crk * 0.075, crk, br * 20.0, seam);
     }`,
     shade: /* glsl */`${SH} {
       float thick = sat(0.5 + n1(p, 2.0) * 0.6 - (h - 0.6) * 1.2);

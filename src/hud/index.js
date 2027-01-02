@@ -22,12 +22,24 @@ import { createBindings } from './bindings.js';
 const WEAPON = { tidebreaker: 'Tidebreaker', hullgate: 'Hullgate', deepline: 'Deepline', flask: 'Ember flask' };
 /** Order of the weapon keys, if the weapons system does not give one. */
 const SLOTS = ['tidebreaker', 'hullgate', 'deepline'];
-const PLATE = 'M4 2L30 2L34 14L17 28L0 14z';
+// Paired porcelain cheeks with an exposed molten seam. The seam drains as the plate cracks.
+const PLATE = `<svg viewBox="0 0 36 38">
+  <path fill="#160f0c" stroke="#050909" stroke-width="2" d="M3 7L12 2H24L33 7L35 19L27 31L18 36L9 31L1 19Z"/>
+  <g class="f_"><path fill="#f7591d" d="M9 10L18 4L27 10L28 21L18 34L8 21Z"/>
+    <path fill="#ffe397" d="M18 8L23 17L18 28L13 17Z"/><path fill="#fffbe2" d="M17 12L20 17L18 22L16 17Z"/></g>
+  <g class="shell">
+    <path fill="#8faba9" d="M3 7L12 2H24L33 7L35 19L27 31L18 36L9 31L1 19ZM18 6L11 13L12 22L18 32L24 22L25 13Z" fill-rule="evenodd"/>
+    <path fill="#e6e4cd" d="M3 7L12 2H24L33 7L25 13L18 6L11 13L2 17ZM2 20L11 15L11 23L16 32L8 27ZM34 20L25 15L25 23L20 32L28 27Z"/>
+    <path fill="none" stroke="#fff8e5" stroke-width="1.7" d="M3 12L4 8L12 3H24L31 7"/>
+    <path class="crack" d="M7 5L11 9L7 12L12 17M33 21L28 21L29 25L23 24"/>
+  </g>
+  <path class="x" d="M6 7L16 17L13 20L26 32M31 7L25 15L26 17L9 32"/>
+</svg>`;
 const posOf = (e) => e?.pos || e?.position || e?.root?.position || e?.group?.position || null;
 const gone = (e) => !!(e.dead || e.dying || e.alive === false || (e.hp !== undefined && e.hp <= 0));
 
 /** Slow camera moves behind the title: from, to, look at, field of view. */
-const TITLE_SHOTS = [
+export const TITLE_SHOTS = [
   { a: [-1.5, 2, 22.4], b: [-0.9, 2.5, 21.2], look: [-2, 3.2, -16], fov: 52 },
   { a: [15, 6.6, 9.5], b: [9.5, 7.6, 14.5], look: [-1, 1.6, -2], fov: 46 },
   { a: [-12.5, 2.2, 9.5], b: [-10.2, 3.2, 4.8], look: [1.5, 2.6, -3], fov: 50 },
@@ -57,6 +69,7 @@ export async function create(ctx) {
   const rim = el('div', 'rim', layer), hurt = el('div', 'hurt', layer), cold = el('div', 'cold', layer);
   const centre = el('div', 'centre', layer), reticle = createReticle(centre), heatArc = createHeatArc(centre);
   const markers = createMarkers(ctx, el('div', 'abs', layer), reticle.crosses);
+  el('div', 'centre ret', layer).append(reticle.stop);
   const area = el('div', 'cw-safearea', layer);
   const plate = createWavePlate(area), pressure = createPressure(area);
   const clock = createClock(el('div', 'top', area));
@@ -70,11 +83,11 @@ export async function create(ctx) {
 
   const boss = el('div', 'boss', area), bossName = el('div', 'name', boss, 'Crucible Saint'), bar = el('div', 'bar', boss);
   const lag = el('i', 'lag', bar), fill = el('i', '', bar), under = el('div', 'under', boss);
-  el('div', 'what', under, 'Core plates');
+  const what = el('div', 'what', under, 'Core plates');
   const plates = el('div', 'plates', under);
   const say = el('div', 'say', under);
   const cores = [0, 1, 2].map(() => {
-    const s = el('div', '', plates, `<svg viewBox="0 0 34 30"><path class="o" d="${PLATE}"/><path class="f_" d="M7 5L27 5L30 13.500L17 24L4 13.500z"/><path class="x" d="M8 4L16 12L13 17L20 25"/></svg>`);
+    const s = el('div', '', plates, PLATE);
     return { s, f: s.querySelector('.f_') };
   });
 
@@ -84,8 +97,10 @@ export async function create(ctx) {
 
   const card = el('div', 'arrive', layer, '<h2>The Crucible Saint</h2><i></i><p class="from"></p><p>It cannot die until all three core plates are broken.</p><span>Press any key to skip</span>');
 
-  const prompt = el('div', 'prompt plate', layer), phd = el('div', 'hd', prompt), ptitle = el('span', '', phd), purse = el('span', '', phd);
-  const opts = el('div', 'opts', prompt), pinfo = el('div', 'info', prompt), keys = el('div', 'keys', prompt), hold = el('div', 'hold', prompt);
+  const prompt = el('div', 'prompt plate', layer), phd = el('div', 'hd', prompt), ptitle = el('span', '', phd);
+  el('span', '', phd, 'Alloy');
+  const opts = el('div', 'opts', prompt), pinfo = el('div', 'info', prompt), keys = el('div', 'keys', prompt);
+  const hold = el('div', 'hold', el('div', 'track', prompt));
 
   const cap = (key, pad) => `<i class="key ${pad ? 'pad' : ''}">${key}</i>`;
   const tips = createTips(ctx, layer, settings, (action, button, pad) => (pad ? cap(button, pad) : [action].flat().map((a) => cap(binds.name(a), pad)).join('')));
@@ -94,7 +109,7 @@ export async function create(ctx) {
   const downed = el('div', 'downed', layer, '<div class="sec"><b></b><span></span></div><div class="say"><b></b><span></span></div><div class="bar"><i></i></div>');
   const [dSec, dTitle] = downed.querySelectorAll('b'), [dUnit, dText] = downed.querySelectorAll('span'), dBar = downed.querySelector('i');
   const scores = el('div', 'scores sum plate', layer), scoreBody = el('div', '', scores);
-  const black = el('div', 'black', root);
+  const claim = el('div', 'claim', layer, 'Click to take control'), black = el('div', 'black', root);
 
   // ---------------------------------------------------------------- scale
   let W = 1, H = 1, em = 16;
@@ -142,21 +157,27 @@ export async function create(ctx) {
 
   // ---------------------------------------------------------------- menus and pausing
   const playing = () => !['menu', 'over', undefined].includes(ctx.systems.horde?.phase);
-  let wasLocked = false, shown = true, shotT = 0;
+  let wasLocked = false, shown = true, shotT = 0, dipIn = true, claimT = -1;
   const freeze = (on) => { if (ctx.loop) ctx.loop.paused = on; };
   const lock = () => ctx.systems.input?.lock?.();
   const resume = () => { menus.closeAll(); freeze(false); lock(); };
+  function begin() {
+    resume(); clearPlay();
+    // Keys pressed in a menu never reach the sound system, so the sound is woken here.
+    ctx.systems.audio?.context?.resume?.()?.catch(() => {});
+    ctx.systems.horde.start();
+  }
   const clearPlay = () => { fallT = -1; black._a?.cancel(); markers.clear(); tips.begin(); toasts.replaceChildren(); gains.replaceChildren(); ledger.clear(); };
 
   const menus = createMenus(ctx, root, settings, binds, {
-    start() { resume(); clearPlay(); ctx.systems.horde.start(); },
+    start: begin,
     resume,
     tips: () => tips.again(),
     title() { menus.closeAll(); clearPlay(); freeze(false); ctx.systems.horde.toMenu(); openTitle(); },
     holdOn() { resume(); ctx.systems.horde.holdOn(); },
     perk(i) { resume(); ctx.systems.horde.choosePerk(i); },
   });
-  function openTitle() { ctx.systems.input?.unlock?.(); shotT = 0; menus.open('title'); }
+  function openTitle() { ctx.systems.input?.unlock?.(); shotT = 0; dipIn = true; menus.open('title'); }
   function pause(on) {
     if (on ? menus.open_ || !playing() : !menus.open_) return;
     if (!on) { resume(); return; }
@@ -213,6 +234,7 @@ export async function create(ctx) {
       setTimeout(() => { if (ctx.systems.horde.phase === 'over') menus.open('over'); }, OVER_BLACK * 1450);
     }),
     events.on('phase', ({ phase, wave }) => {
+      threatT = 0;
       if (phase === 'build' && menus.open_ === 'title') menus.closeAll();
       if (phase === 'build' && wave === 1) rackT = 7;
     }),
@@ -222,7 +244,8 @@ export async function create(ctx) {
   function callCores(seconds = 5.5) {
     const n = sealed = reader.st.cores.filter((c) => c > 0).length;
     callT = n ? seconds : 0;
-    setText(say, n > 2 ? 'Break all 3 core plates to kill it' : n === 2 ? 'Break the last 2 core plates to kill it' : 'Break the last core plate to kill it');
+    setText(say, n === 1 ? 'Break last core' : `Break ${n} cores`);
+    setText(what, n ? `Cores left  ${n} / 3` : 'Cores broken');
   }
 
   // ---------------------------------------------------------------- frame
@@ -240,7 +263,6 @@ export async function create(ctx) {
     if (p.rev === promptRev && pad === padKeys) return;
     promptRev = p.rev; padKeys = pad;
     setText(ptitle, p.title);
-    setText(purse, `${h.alloy} Alloy`);
     setClass(prompt, 'brief', !!p.brief);
     // Every option is listed. One that would do nothing is greyed and shows no price.
     opts.innerHTML = p.options.map((q, i) => `<div class="opt ${i === p.sel ? 'cur' : ''} ${q.ok ? (q.afford ? '' : 'poor') : 'none'}">${stamp(q.glyph)}<b>${escapeHtml(q.label)}</b><span class="cost">${
@@ -249,10 +271,11 @@ export async function create(ctx) {
     const need = o.ok && !buys ? `You need ${o.cost - h.alloy} more Alloy.` : '', gains = o.ok && o.gains;
     pinfo.innerHTML = (need || !gains ? `<span>${escapeHtml(need || o.text)}</span>` : '')
       + (gains ? gains.map(([what, was, then]) => `<span class="gain">${what}<i>${was}</i><em>${then}</em></span>`).join('') : '');
-    box = prompt.getBoundingClientRect();
     setClass(pinfo, 'poor', o.ok && !buys);
     keys.innerHTML = `${buys ? `<span>${cap(pad ? 'X' : binds.name('use'), pad)}Hold to ${verbOf(p, o)}</span>` : ''}${
-      p.options.length > 1 ? `<span>${cap(pad ? '\u25c4' : binds.name('prev'), pad)}${cap(pad ? '\u25ba' : binds.name('next'), pad)}Choose</span>` : ''}`;
+      p.options.length > 1 ? pad ? `<span>${cap('◄', true)}Prev</span><span>${cap('►', true)}Next</span>`
+        : `<span>${cap(binds.name('prev'), false)}${cap(binds.name('next'), false)}Choose</span>` : ''}`;
+    box = prompt.getBoundingClientRect();
   }
 
   /** True while an enemy is shooting, charging or in the middle of a blow. */
@@ -288,13 +311,17 @@ export async function create(ctx) {
     markers.begin(W, H, em, h?.phase === 'over' ? null : me, h?.prompt?.options.length ? box : null, tips.shown, toasts.childElementCount > 0, heatArc.words, foes.length);
     if (h && !h.stub && me) {
       if (st.phase === 'build') {
-        if (h.press?.pos) mark(h.press.pos, 3.1, 'press', 'The Press: upgrades', me);
+        const quiet = st.aiming || listOpen;
+        if (h.press?.pos && !(listOpen && h.prompt?.kind === 'press')) mark(h.press.pos, 3.1, 'press', quiet ? '' : 'The Press', quiet ? null : me, quiet ? 0.55 : 1);
         // The nearest empty plate is always marked, others only when close.
         let near = null, nd = Infinity;
         for (const f of h.forts || []) if (f.state === 'empty') { f._hudD = f.pos.distanceToSquared(me); if (f._hudD < nd) { nd = f._hudD; near = f; } }
-        for (const f of h.forts || []) if (f.state === 'empty' && (f === near || f._hudD < 13 * 13)) mark(f.pos, 1.1, 'objective', 'Build spot', me);
+        if (!listOpen) for (const f of h.forts || []) {
+          if (f.state !== 'empty' || (f !== near && f._hudD >= 13 * 13)) continue;
+          const named = !st.aiming && f === near;
+          mark(f.pos, 1.1, 'objective', named ? 'Build spot' : '', named ? me : null);
+        }
       } else if (st.phase === 'combat' || st.phase === 'down') {
-        findFoes(dt);
         // Off-screen enemies within 20 m get edge markers; the last three are marked wherever they are.
         if (h.boss) {
           const p = posOf(h.boss), near = gate?.name && p.distanceToSquared(gate.pos) < GATE_NEAR * GATE_NEAR;
@@ -312,6 +339,7 @@ export async function create(ctx) {
         }
         const b = h.marked?.();
         if (b && posOf(b)) mark(posOf(b), 2.4, 'brand', '');
+        if (st.phase === 'combat' && !h.boss && h.press?.pos && !h.prompt?.options.length && !st.aiming) mark(h.press.pos, 3.1, 'press', '', null, 0.5);
       }
     }
     markers.end();
@@ -321,9 +349,20 @@ export async function create(ctx) {
     const t0 = performance.now(), { horde: h, input } = ctx.systems, st = reader.read();
     const live = staged || playing(), on = shown && live && menus.open_ !== 'title';
     setOpacity(layer, on ? 1 : 0);
+    if (claimT >= 0) claimT = wasLocked || input?.usingPad || !live ? -1 : claimT + dt;
+    setOpacity(claim, claimT > 0.3 ? 1 : 0);
     if (input?.pressed?.('pause') && !staged) pause(true);
     if (!on) return;
     const pad = !!input?.usingPad;
+    // A live encounter can start outside the wave director. Prefer the actual threats to the
+    // next wave's count and instructions, without advancing the director or its timer.
+    if (st.phase === 'build' || st.phase === 'combat' || st.phase === 'down') findFoes(dt);
+    if (st.phase === 'build' && foes.length) {
+      st.phase = 'combat';
+      st.remaining = foes.length;
+      st.total = Math.max(st.total, st.remaining);
+      if (ruleT > 0) { banner._a?.cancel(); ruleT = 0; }
+    }
 
     ctx.camera.getWorldDirection(fwd);
     const perRad = H / 2 / Math.tan((ctx.camera.fov * Math.PI) / 360);
@@ -340,14 +379,12 @@ export async function create(ctx) {
     if (st.phase === 'build') {
       const can = !!h?.canBuild, saint = !!h?.next?.boss;
       setText(clock.task, saint ? 'Crucible Saint next' : can ? 'Build defences' : 'Get ready');
-      const p = h?.prompt, o = p?.options[p.sel], verb = o && verbOf(p, o);
-      const how = !o || o.id === 'scrap' || (p.kind === 'spot' && !can) ? (can ? (saint ? 'Build defences before it comes.' : 'Go to a build spot.') : 'Take cover.')
-        : o.ok && o.afford ? `Hold ${cap(pad ? 'X' : binds.name('use'), pad)}to ${verb}.` : p.options.some((q) => q.ok && q.afford && q.id !== 'scrap') ? 'Choose one you can afford.' : 'Nothing affordable. Start the wave when ready.';
-      if (clock.how._h !== how) clock.how.innerHTML = clock.how._h = how;
+      setText(clock.how, h?.prompt?.options.length ? '' : can ? 'Find a build spot' : 'Take cover');
       if (clock.go._pad !== pad || clock.go._free !== st.untimed) { clock.go._pad = pad; clock.go._free = st.untimed; clock.go.innerHTML = `${cap(pad ? 'Y' : binds.name('skip'), pad)}${st.untimed ? 'Start the wave when you are ready' : 'Start the wave now'}`; }
     }
     setText(av, `${st.alloy}`);
 
+    drawPrompt(h, pad);
     setText(gunName, WEAPON[st.weapon] || st.weapon);
     if (gunIcon._g !== st.weapon) { if (gunIcon._g) rackT = 2.8; gunIcon._g = st.weapon; gunIcon.innerHTML = glyph(st.weapon); }
     drawRack(st, dt, pad);
@@ -370,14 +407,19 @@ export async function create(ctx) {
       const t = seen ? seen.k * 2.2 : 9;
       setTransform(fill, `scaleX(${Math.min(st.bossHp, t).toFixed(3)})`);
       setTransform(lag, `scaleX(${Math.min(t, Math.max(bossLag, st.bossHp)).toFixed(3)})`);
-      cores.forEach((c, i) => { setClass(c.s, 'broken', st.cores[i] <= 0); setTransform(c.f, `scaleY(${Math.min(st.cores[i], Math.max(0, (t - 1 - i * 0.3) * 4)).toFixed(2)})`); });
+      cores.forEach((c, i) => {
+        const strength = st.cores[i];
+        setClass(c.s, 'damaged', strength < 0.74);
+        setClass(c.s, 'broken', strength <= 0);
+        setTransform(c.f, `scaleY(${Math.min(strength, Math.max(0, (t - 1 - i * 0.3) * 4)).toFixed(2)})`);
+      });
     }
 
-    drawPrompt(h, pad);
     drawMarkers(h, st, dt);
 
     const down = st.phase === 'down';
     tips.update(st, dt, foes, pad, !!h?.prompt?.options.length || scoresOn || down || (announcing && st.phase === 'build'));
+    setClass(dial.root, 'lesson', tips.shown && tips.current === 'vent');
     // The rim closes in below a third of pressure. It beats like a pulse, or holds steady for reduced flashing.
     setOpacity(rim, tips.low ? (0.66 + Math.max(0, 0.34 - st.hp)) * (calm() ? 0.9 : 0.86 + 0.14 * Math.sin(ctx.time.t * 6)) : 0);
     setOpacity(cold, down ? 0.92 - 0.3 * st.down : 0);
@@ -480,7 +522,16 @@ export async function create(ctx) {
     return { pos: new THREE.Vector3(p.x + s * dist, p.y + 0.95, p.z + c * dist), look: new THREE.Vector3(p.x + c * side, p.y + 0.95, p.z - s * side), s, c };
   }
 
+  /** After the weapons and the camera have moved, so the mark sits on the point in the picture that is about to be drawn. */
+  function markBlock(dt) {
+    const b = ctx.systems.weapons?.hud?.block, phase = ctx.systems.horde?.phase;
+    const on = !!b && (phase === 'combat' || (phase === 'build' && reader.st.aiming));
+    if (on) look.copy(b.point).project(ctx.camera);
+    reticle.block(on && look.z < 1, (look.x * W) / 2, (-look.y * H) / 2, dt);
+  }
+
   function lateUpdate(dt) {
+    markBlock(dt);
     const seen = ctx.systems.horde?.arrival;
     if (seen) { watchSaint(seen); return; }
     if (push) { push = null; ctx.systems.render?.cut?.(); }
@@ -510,7 +561,7 @@ export async function create(ctx) {
     cam.lookAt(look.set(...s.look));
     if (cam.fov !== s.fov) { cam.fov = s.fov; cam.updateProjectionMatrix(); }
     // Dip to black across each cut.
-    setOpacity(menus.cut, Math.max(0, 1 - (Math.min(k, 1 - k) * SHOT_S) / 0.7));
+    setOpacity(menus.cut, Math.max(0, 1 - ((dipIn || shotT > SHOT_S / 2 ? Math.min(k, 1 - k) : 1) * SHOT_S) / 0.7));
   }
 
   /**
@@ -526,8 +577,47 @@ export async function create(ctx) {
     /** Slows whatever moves in the play layer near its end, where it is half faded. A paused animation would be drawn another way. The title has its own fade and is left alone. */
     const fade = () => { for (const a of layer.getAnimations({ subtree: true })) { const end = a.effect.getComputedTiming().endTime; if (Number.isFinite(end)) { a.currentTime = end * 0.94; a.playbackRate = 0.05; } } };
     root.classList.remove('menu');
-    [layer, ...glows, boss, card, prompt, downed, scores, rack, tip, clock.root, ...root.querySelectorAll('.dmg')].forEach(reveal);
+    const title = menus.screens.title.e;
+    title.hidden = true;
+    [layer, rack, tip, clock.root].forEach(reveal);
     try {
+      // Paint populated frames first. Empty panels skip the glyphs, path masks and canvas draws
+      // that the compositor would otherwise create when the first wave starts.
+      const preview = { ...reader.read(), wave: 1, phase: 'build', total: 9, remaining: 9, timer: 30 };
+      plate.update(preview, ''); clock.update(preview, false);
+      setText(clock.task, 'Build defences'); setText(clock.how, 'Go to a build spot.');
+      clock.go.innerHTML = cap('Enter', false) + 'Start the wave when you are ready';
+      tip.firstChild.innerHTML = '<b>' + cap('R', false) + 'Cool your gun</b>';
+      tip.lastChild.textContent = 'Hold to vent';
+      setText(av, '100'); setText(fn, '2'); setText(gunName, WEAPON[preview.weapon]);
+      gunIcon.innerHTML = glyph(preview.weapon);
+      dial.update(preview, 'R'); pressure.update(preview, 0);
+      const perRad = H / 2 / Math.tan((ctx.camera.fov * Math.PI) / 360);
+      showBanner('Low Tide', 'The sea is low and the air is clear.');
+      for (const [i, id] of SLOTS.entries()) {
+        preview.weapon = id; preview.aiming = i === 1;
+        preview.heat = i * 0.35; preview.banked = i === 2 ? 0.6 : 0;
+        preview.phase = i ? 'combat' : 'build';
+        plate.update(preview, 'Low Tide'); clock.update(preview, true);
+        dial.update(preview, 'R'); heatArc.update(preview, 'R', false);
+        reticle.update(preview, 0.1, perRad, em / 16, 0, true);
+        rackT = i === 1 ? 0 : 1;
+        drawRack(preview, 0, false);
+        if (i === 0) {
+          drawMarkers(ctx.systems.horde, preview, 0);
+        } else {
+          // Paint an enemy, a gate, and the first kill notification without the full-screen overlays.
+          markers.begin(W, H, em);
+          mark({ x: -3, y: 2, z: -5 }, 0, 'gate', 'North gate');
+          mark({ x: 12, y: 2, z: 3 }, 0, 'foe', '', null, 0.65);
+          markers.end();
+          reticle.mark('kill');
+          enter(10, 'Shard');
+        }
+        await frames(4);
+      }
+      rackT = 0;
+      [...glows, boss, card, prompt, downed, scores, claim, ...root.querySelectorAll('.dmg,.stop')].forEach(reveal);
       showBanner('Wave 1 held', '0123456789 Alloy'); enter(10, 'Alloy'); enter(-10, 'Alloy');
       for (const tone of ['', 'bad', 'warn']) toast({ title: 'Surge', text: 'The sea hits your defences', tone });
       const gun = { heat: 0.9, locked: false, banked: 0.5, vent: null };
@@ -546,12 +636,17 @@ export async function create(ctx) {
         await frames(3);
       }
       root.classList.add('menu');
+      title.hidden = false;
       await menus.prepaint(frames);
     } finally {
+      title.hidden = false;
       for (const a of layer.getAnimations({ subtree: true })) a.cancel();
       toasts.replaceChildren(); gains.replaceChildren(); ledger.clear();
       tip.className = 'tip'; prompt.classList.remove('brief'); tips.redraw();
-      styles.forEach((v, e) => (v === null ? e.removeAttribute('style') : e.setAttribute('style', v)));
+      styles.forEach((v, e) => {
+        if (v === null) e.removeAttribute('style'); else e.setAttribute('style', v);
+        delete e._o;
+      });
       root.classList.toggle('menu', menu);
     }
   }
@@ -559,11 +654,24 @@ export async function create(ctx) {
   settings.apply();
   // The bench and staged frames choose their own screen.
   if (!staged && !ctx.params.has('autostart') && !ctx.params.has('sys')) openTitle();
+  menus.asleep = root.inert = !!window.__cwEarly;
 
   return {
     prepaint, toast, banner: showBanner, pause, menus, settings, markers, reticle, dial, tips, root, reader,
     marker: (o) => markers.add(o),
     show(b) { shown = !!b; root.style.visibility = shown ? '' : 'hidden'; },
+    /**
+     * Takes over from the early title (early.js): settings and keys changed there, the screens that are open, and a start
+     * that was already asked for. That press is too old for the browser to give us the mouse, so the player is asked for a click.
+     */
+    adopt({ changed, keys, tipsAgain, place, start }) {
+      for (const [k, v] of changed) settings.set(k, v);
+      if (keys) binds.adopt(keys);
+      if (tipsAgain) tips.again();
+      menus.asleep = root.inert = false;
+      shotT = 0; dipIn = false;
+      if (start) { begin(); claimT = 0; menus.settle(); } else menus.go(place);
+    },
     get cost() { return cost; },
     get state() { return reader.st; },
     update, lateUpdate,

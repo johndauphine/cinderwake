@@ -13,22 +13,22 @@ const mix = (a, b, t) => a + (b - a) * t;
  * Where the pistol grip hangs, from the chest joint: one on each side of the pack and against it, muzzle down, sights to the
  * rear. `lean` swings the muzzle out from her legs, `back` away from them, `turn` is the way the sights face: 0 forward.
  * While she is balled up `roll` moves the grip and `balled` takes the place of back, turn and lean. `drop` is for each gun's
- * own length and keeps the butt below her collar. `out` is where a gun waits while the other is still in its place.
+ * own length and keeps the longest rail up over her knee. `out` is where a gun waits while the other is still in its place.
  */
 export const PLACE = {
-  L: { at: [0.225, 0.03, -0.3], lean: 0.02, back: 0.01, turn: Math.PI, roll: [0.06, -0.35, -0.22], balled: [0.01, Math.PI, 0.02] },
-  R: { at: [-0.255, -0.01, -0.25], lean: -0.03, back: 0.02, turn: Math.PI, roll: [-0.23, 0.24, -0.22], balled: [0.14, 4.71, -0.14] },
-  drop: { tidebreaker: -0.1, hullgate: -0.1, deepline: -0.02 },
+  L: { at: [0.239, 0.014, -0.267], lean: -0.016, back: -0.036, turn: Math.PI, roll: [0.028, -0.027, 0.008], balled: [0.025, 1.6, 0.025] },
+  R: { at: [-0.247, -0.012, -0.269], lean: 0.025, back: 0.012, turn: Math.PI, roll: [-0.014, 0.035, 0.001], balled: [0.02, 4.67, -0.025] },
+  drop: { tidebreaker: -0.1, hullgate: -0.09, deepline: 0.061 },
   // How far each gives way to her right leg when she folds it under her, as a share of the whole distance.
   give: { tidebreaker: 0, hullgate: 0.9, deepline: 0.65 },
   out: [0.1, 0, -0.17],
   // While she aims they are drawn down, so that no stock stands between the lens and her shoulder.
-  aim: { L: [0.02, -0.08, 0], R: [0, -0.1, 0] },
+  aim: { L: [0.025, -0.18, 0], R: [0, -0.115, 0] },
   // Crouched or folded behind cover, her hips and pouches come out past the pack: the muzzles swing out and back.
   fold: [0.13, 0.06],
 };
 /** How a hung gun moves: its swing back and outward, and its slide along its own length, each as frequency, damping and limits. Inward it strikes the pack and bounces. */
-const SWING = { back: [3.1, 0.16, -0.012, 0.1], out: [2.7, 0.15, -0.012, 0.08], slide: [6.5, 0.2, -0.012, 0.018] };
+const SWING = { back: [2.7, 0.29, -0.03, 0.105], out: [2.4, 0.26, -0.022, 0.094], slide: [5.2, 0.29, -0.019, 0.024] };
 /** Boxes round the guns, butt to muzzle, as [low, high] corners. */
 const SIZE = { tidebreaker: [[-0.06, -0.09, -0.4], [0.1, 0.23, 0.7]], hullgate: [[-0.08, -0.09, -0.34], [0.09, 0.18, 0.58]], deepline: [[-0.1, -0.1, -0.41], [0.1, 0.25, 1.03]] };
 const IDS = Object.keys(SIZE), USUAL = { deepline: 'L', hullgate: 'R' };
@@ -113,6 +113,9 @@ export function createStow(rig) {
       // A hand on them holds them still, and so does her own weight in a roll.
       quiet += ((busy || roll > 0.05 ? 0 : 1) - quiet) * ease(12, dt);
       rig.bones.chest.getWorldQuaternion(chestQ);
+      // The stowed weapons pivot clear of the floor while the pack carries
+      // her weight. The long rail needs room at both ends of the stroke.
+      const stop = floor + 0.058 * roll;
       // Her elbow, drawn back, pushes the gun behind it out of its way.
       const elbow = Math.max(0, PLACE.R.at[2] + 0.2 - rig.bones.chest.worldToLocal(rig.bones.lowerArmR.getWorldPosition(a)).z);
       for (const id of IDS) {
@@ -131,7 +134,7 @@ export function createStow(rig) {
         const [lo, hi] = SIZE[id], long = hi[2] - lo[2];
         let moved = false;
         for (let i = 0; i < 4; i++) {
-          const da = under(id, 0, floor), db = under(id, 1, floor);
+          const da = under(id, 0, stop), db = under(id, 1, stop);
           if (da + db < 1e-3) break;
           moved = true;
           dir.set(0, 0, 1).applyQuaternion(world);
@@ -142,6 +145,9 @@ export function createStow(rig) {
           p.lerpVectors(a, b, -lo[2] / long);
         }
         if (moved) {
+          // When a barrel points straight down, pivoting cannot clear the
+          // muzzle. Let the weapon slide up the rail for the last few cm.
+          if (roll > 0) p.y += Math.max(under(id, 0, stop), under(id, 1, stop));
           n.position.copy(rig.bones.chest.worldToLocal(p));
           n.quaternion.copy(chestQ).invert().multiply(world);
           n.updateMatrixWorld(true);

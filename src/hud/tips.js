@@ -67,8 +67,8 @@ export function createTips(ctx, parent, settings, key) {
     },
     {
       id: 'vent', keys: [['vent', 'RB', 'Hold to cool your gun']], text: 'It cannot fire while the vents are open. Let go to shut them.',
-      // An overheated gun says what to do under the reticle, so the tip stays out of it.
-      fight: (st) => !st.locked && (st.heat > 0.62 || !!st.vent),
+      // The small label accompanies the dial. Reserve the centre for a lock.
+      fight: (st) => !st.locked && st.heat > 0.62 && !st.vent,
     },
     {
       id: 'bank', keys: [['', '', 'A hot gun hits harder']], text: 'In the Banked band each shot does up to 25% more, and a kill pays extra Alloy. Full heat locks the gun.',
@@ -118,7 +118,11 @@ export function createTips(ctx, parent, settings, key) {
   function draw(sig, keys, text, warn, pad, line) {
     if (sig === drawn) return;
     drawn = sig;
-    head.innerHTML = keys.map(([k, p, what]) => `<b>${k ? key(k, p, pad) : ''}${what}</b>`).join('');
+    const vent = line && now?.id === 'vent';
+    setClass(card, 'vent', vent);
+    head.innerHTML = vent ? `<b>Hold ${key('vent', 'RB', pad)}<br>to vent</b>`
+      : keys.map(([k, p, what]) => `<b>${k ? key(k, p, pad) : ''}${what}</b>`).join('');
+    setClass(card, 'wide', vent && head.querySelector('.key').textContent.length > 3);
     body.textContent = text;
     setClass(card, 'warn', warn); setClass(card, 'line', line);
     play(card, [{ transform: 'translateY(.5em)' }, { transform: 'none' }], { duration: 180 });

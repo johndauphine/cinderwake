@@ -464,6 +464,14 @@ export function join(list) {
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _s = new THREE.Vector3();
 const Z = new THREE.Vector3(0, 0, 1);
 
+/** Give a machined part from Blender the same wear and stamp channels as a yard casting. */
+export function tooling(factory) {
+  const g = factory(), n = g.attributes.position.count;
+  g.setAttribute('aFx', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
+  g.setAttribute('aMark', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
+  return g;
+}
+
 /**
  * Collects parts by material and bone, then bakes one skinned geometry with one group per material.
  * Rigid skinning is what lets louvres, wedge, trigger and needle move without costing extra draw calls.
@@ -534,6 +542,7 @@ export class Kit {
     for (let i = 0; i < U.count; i++) U.setXY(i, U.getX(i) + tone * 3.7, U.getY(i) + tone * 1.9);
     g.userData.bone = this.bones.findIndex((b) => b.name === (o.bone || 'body'));
     g.userData.squeezed = !!o.squeezed;
+    g.userData.deep = !!o.deep;
     if (g.userData.bone < 0) throw new Error(`unknown bone ${o.bone}`);
     if (!this.buckets.has(mat)) this.buckets.set(mat, []);
     this.buckets.get(mat).push(g);
@@ -571,7 +580,14 @@ export class Kit {
     const g = join(all), n = g.attributes.position.count;
     const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4), moves = new Uint16Array(n * 4);
     let o = 0;
-    for (const part of all) for (let i = 0; i < part.attributes.position.count; i++, o++) { si[o * 4] = part.userData.bone; sw[o * 4] = 1; moves[o * 4] = part.userData.squeezed ? 0 : part.userData.bone; }
+    for (const part of all) {
+      // A deep bore is only visible through a narrow cone. Keep its full
+      // interior even if none of the bake views happen to line up with it.
+      const { bone, squeezed, deep } = part.userData, keep = deep ? 1 : squeezed ? 0 : bone;
+      for (let i = 0; i < part.attributes.position.count; i++, o++) {
+        si[o * 4] = bone; sw[o * 4] = 1; moves[o * 4] = keep;
+      }
+    }
     g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
     g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
     groups.forEach((q) => g.addGroup(...q));

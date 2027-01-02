@@ -10,7 +10,9 @@ import {
   lathe, lerp, mirror, outline, place, plate, range, rect, ring, ringOf, rivet, seat, smooth, strapProfile, sweep, xf,
 } from './geo.js';
 import { ARM_MATRIX, FINGERS, SHOULDER, UPPER_ARM, WRIST, createBones } from './skeleton.js';
-import { DECALS, SHADES, SURF, decalMaterial, suitMaterial, visorMaterial } from './surface.js';
+import { DECALS, SHADES, SURF, decalMaterial, loadTextures, paintDecals, suitMaterial, visorMaterial } from './surface.js';
+import { breath } from '../core/breath.js';
+import { pressureGlass, runner, liner } from './plates.js';
 
 const V = THREE.Vector3;
 const v = (x, y, z) => new V(x, y, z);
@@ -306,16 +308,11 @@ function collarAndHelmet(b) {
 }
 
 function visorGeometry(index) {
-  const us = range(90 * DEG - SLIT.span - 0.02, 90 * DEG + SLIT.span + 0.02, 40), vs = range(-1, 1, 5), g = new THREE.BufferGeometry();
-  const s = grid((u, w) => { const p = HELMET.at(u, helT(SLIT.y + w * (SLIT.half + 0.003)), -0.0135 + 0.003 * (1 - w * w)); return [p.x, p.y, p.z]; }, us, vs);
-  const n = s.p.length / 3, uv = new Float32Array(n * 2), si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
-  for (let k = 0; k < n; k++) { uv[k * 2] = (k % us.length) / (us.length - 1); uv[k * 2 + 1] = Math.floor(k / us.length) / (vs.length - 1); si[k * 4] = index.head; sw[k * 4] = 1; }
-  g.setAttribute('position', new THREE.Float32BufferAttribute(s.p, 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const g = pressureGlass(), n = g.attributes.position.count;
+  const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+  for (let k = 0; k < n; k++) { si[k * 4] = index.head; sw[k * 4] = 1; }
   g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
   g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
-  g.setIndex(s.i);
-  g.computeVertexNormals();
   return g;
 }
 
@@ -334,7 +331,7 @@ function exchanger(b) {
   for (const x of [-0.1, 0.1]) for (const y of [-0.12, 0.12]) b.add(xf(lathe([[0.017, 0, 0], [0.017, 0.045, 0]], 14), at(x, y, 0.05, [90, 0, 0])), SURF.iron, 'chest');
 
   // Two fin banks over vertical tubes, either side of the pressure flask. A few fins are bent.
-  const fin = [[-0.046, -0.05], [0.046, -0.05], ...range(0, Math.PI, 9).map((a) => [Math.sign(Math.cos(a)) * 0.05 * Math.abs(Math.cos(a)) ** 0.6, 0.004 + 0.046 * Math.sin(a) ** 0.6])];
+  const fin = [[-0.046, -0.05], [0.046, -0.05], ...range(0, Math.PI, 7).map((a) => [Math.sign(Math.cos(a)) * 0.05 * Math.abs(Math.cos(a)) ** 0.6, 0.004 + 0.046 * Math.sin(a) ** 0.6])];
   const N = 13;
   for (const s of [-1, 1]) {
     for (let k = 0; k < N; k++) {
@@ -347,6 +344,24 @@ function exchanger(b) {
     }
     b.add(block(at(s * 0.158, 0, 0.004, [0, s * 90, 0]), 0.096, 0.33, 0.01, { r: 0.014, step: 0.03, face: [[0.012, 0], [0.0145, -0.003]] }), SURF.plate, 'chest');
     b.add(join([-0.145, -0.05, 0.05, 0.145].map((y) => xf(bolt(0.0062, 0.006), at(s * 0.158, y, 0.034, [0, 0, -s * 90])))), SURF.steel, 'chest');
+  }
+  // Rolled channels run from header to header. The two shoulders wear
+  // down to bright metal long before the recessed brass.
+  for (const [g, material] of [[runner(), SURF.plate], [liner(), SURF.brass]]) {
+    const { position, normal, uv } = g.attributes, e = new Float32Array(position.count);
+    for (let i = 0; i < e.length; i++) {
+      const edge = Math.abs(position.getX(i) - 0.144), outside = -normal.getZ(i);
+      e[i] = smooth(0.007, 0.013, edge) * smooth(0.15, 0.8, outside);
+    }
+    b.both({ p: position.array, i: g.index.array, uv: uv.array, e }, material, 'chest');
+  }
+  // The guns clip into two saddles on each pack rail. The lower jaw is open to the
+  // outside so the barrel can rock free when the stock is drawn past her shoulder.
+  for (const y of [0.088, -0.094]) {
+    const shoe = at(0.204, y, -0.091, [0, 180, 0]);
+    b.both(block(shoe, 0.105, 0.042, 0.096, { r: 0.009, b: 0.003, back: true }), SURF.iron, 'chest');
+    b.both(block(at(0.206, y, -0.103, [0, 180, 0]), 0.126, 0.026, 0.016, { r: 0.005, back: true }), SURF.brass, 'chest');
+    b.both(xf(bolt(0.007, 0.007), at(0.161, y, -0.103, [-90, 0, 0])), SURF.steel, 'chest');
   }
   const header = (y, r, w) => {
     const dome = [[0.0001, -w - 0.02, 0], [r * 0.55, -w - 0.018], [r * 0.95, -w - 0.004], [r, -w + 0.008, 0], [r, -w * 0.55], [r * 1.09, -w * 0.55 + 0.001], [r * 1.09, -w * 0.55 + 0.016], [r, -w * 0.55 + 0.017], [r, w * 0.55 - 0.017], [r * 1.09, w * 0.55 - 0.016], [r * 1.09, w * 0.55 - 0.001], [r, w * 0.55], [r, w - 0.008, 0], [r * 0.95, w + 0.004], [r * 0.55, w + 0.018], [0.0001, w + 0.02, 0]];
@@ -390,7 +405,13 @@ function exchanger(b) {
     b.add(hose(path, r, { rib: rib * 0.8, pitch: r * 1.5, seg: r < 0.01 ? 6 : 8 }), SURF.rubber, skin);
     const a = samples[0], z = samples[60];
     b.add(xf(fitting(r + rib, 0.022), frameAt(a.p, a.w)), SURF.brass, ends[0]);
-    b.add(xf(fitting(r + rib, 0.022), frameAt(z.p, z.w.clone().negate())), SURF.brass, ends[1]);
+    const mount = frameAt(z.p, z.w.clone().negate());
+    if (ends[1] === 'head') {
+      // The ferrule screws into a keyed socket that passes through both the nape guard and the helmet shell.
+      b.add(xf(lathe([[0.024, -0.068, 0], [0.029, -0.027], [0.031, -0.018], [0.031, -0.008], [0.027, -0.005], [0.021, -0.005]], 8), mount), SURF.plateDark, 'head');
+      b.add(xf(lathe([[0.024, -0.011, 0], [0.025, -0.004], [0.025, 0], [0.019, 0.002, 0]], 16), mount), SURF.steel, 'head');
+    }
+    b.add(xf(fitting(r + rib, 0.022), mount), SURF.brass, ends[1]);
   };
   const chestAt = CUIRASS.map(90, cuT(1.345), { flat: 0.28 }), port = chestAt(0.15, -0.05, 0.004), portN = chestAt(0.15, -0.05, 0.02).sub(port).normalize();
   const tap = chestAt(-0.078, 0.108, 0.026), tapN = chestAt(-0.078, 0.108, 0.04).sub(tap).normalize();
@@ -484,15 +505,22 @@ const FORE = new Loft([
 const foreT = (y) => (y + 0.565) / 0.255;
 
 function arms(b) {
-  const crease = (th, t) => 0.0035 * Math.sin(t * 34 + Math.sin(th * 2 + 1) * 1.6) + 0.002 * Math.sin(t * 61 + th * 2);
-  b.both(A(SLEEVE.mesh(20, 14, { disp: crease, capEnd: true })), SURF.quilt, armSkin, UNDER);
+  // The webbing sinks into the batting. Cloth bunches against either edge and
+  // opens into larger, asymmetric folds toward the elbow and shoulder.
+  const crease = (th, t) => {
+    const d = Math.abs(t - 0.42), pinch = smooth(0.035, 0.087, d);
+    const bunch = 0.0085 * Math.exp(-((d - 0.094) ** 2) / 0.0014);
+    const pull = Math.sin(t * 34 + Math.sin(th * 2 + 1) * 1.6) + 0.55 * Math.sin(t * 61 + th * 2);
+    return -0.0028 * (1 - pinch) + pinch * (bunch + 0.0048 * pull);
+  };
+  b.both(A(SLEEVE.mesh(26, 26, { disp: crease, capEnd: true })), SURF.quilt, armSkin, UNDER);
   b.both(A(FORE.mesh(20, 6)), SURF.quilt, armSkin, UNDER);
   const elbow = new Loft([{ t: 0, c: [0, -0.366, 0], rx: 0.0715, rf: 0.077, rb: 0.0785 }, { t: 0.5, c: [0, -0.302, 0], rx: 0.0655, rf: 0.0705, rb: 0.0715 }, { t: 1, c: [0, -0.238, 0], rx: 0.072, rf: 0.077, rb: 0.078 }]);
   b.both(A(bellows(elbow, 0, 1, 5, -0.001, 0.0095, 20)), SURF.rubber, armSkin, UNDER);
   const em = elbow.map(-62, 0.5, { h: 0.007, flat: 0.3 });
   b.both(A(plate(em, disc(0.043, 28), { t: 0.01, b: 0.0026, crown: 0.012, loops: 4, back: true, face: [[0.008, 0], [0.0095, -0.0018]] })), SURF.plate, 'lowerArmL');
   b.both(A(seat(em, bolt(0.009, 0.007), 0, 0, 0.0105)), SURF.brass, 'lowerArmL');
-  b.both(A(band(SLEEVE, 0.42, 0.024, 0.0035, 0.004, 40)), SURF.web, 'upperArmL');
+  b.both(A(band(SLEEVE, 0.42, 0.024, 0.0035, 0.001, 40)), SURF.web, 'upperArmL');
   b.both(A(buckle(frameAt(SLEEVE.at(10 * DEG, 0.42, 0.006), v(0, 1, 0), SLEEVE.normal(10 * DEG, 0.42)), 0.028, 0.03)), SURF.steel, 'upperArmL');
 
   // Vambraces: an outer and an inner shell, latched together.
@@ -762,21 +790,41 @@ function decalGeometry(index) {
 
 let cached = null;
 
-export function buildWarden(ctx, { variant = 'voss' } = {}) {
-  const look = VARIANTS[variant] || VARIANTS.voss;
+// The captured roll is unladen. Find the actual surfaces that can now take
+// her weight, from a boot edge to the runners and back onto the belt.
+function supports({ attributes: { position, skinIndex, skinWeight } }, order, rest) {
+  const points = { chest: [], hips: [], footL: [], footR: [], toeL: [], toeR: [] };
+  for (let i = 0; i < position.count; i++) {
+    // Sole tread uses two weights even at the heel and the toe where only
+    // one of the joints drives it. Ignore the flexible section in between.
+    const joint = skinWeight.getX(i) === 1 ? skinIndex.getX(i) : skinWeight.getY(i) === 1 ? skinIndex.getY(i) : -1;
+    if (joint < 0) continue;
+    const name = order[joint].name;
+    if (!points[name]) continue;
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i), c = rest[name];
+    if (name === 'chest' && z > -0.28) continue;
+    points[name].push(x - c.x, y - c.y, z - c.z);
+  }
+  return Object.entries(points).map(([name, xyz]) => ({ name, xyz: Float32Array.from(xyz) }));
+}
+
+export async function buildWarden(ctx, { variant = 'voss' } = {}) {
+  const look = VARIANTS[variant] || VARIANTS.voss, sheet = paintDecals(look);
+  await loadTextures(ctx.renderer);
   const { bones, order, rest, index } = createBones();
   if (!cached) {
     // Geometry never differs between variants, so it is built once.
     const b = new MeshBuilder(index);
-    for (const make of [torso, collarAndHelmet, exchanger, pauldrons, arms, hands, belt, legs, boots]) make(b);
-    cached = { ...b.build(), visor: visorGeometry(index), decals: decalGeometry(index), mounts: b.mounts };
+    for (const make of [torso, collarAndHelmet, exchanger, pauldrons, arms, hands, belt, legs, boots]) { make(b); await breath(); }
+    const skin = b.build();
+    cached = { ...skin, visor: visorGeometry(index), decals: decalGeometry(index), mounts: b.mounts, supports: supports(skin.armour, order, rest) };
   }
   const root = new THREE.Group(), tilt = new THREE.Group(), socket = new THREE.Group();
   root.name = `warden-${variant}`;
   root.add(tilt);
   tilt.add(bones.hips, socket);
 
-  const suit = suitMaterial(ctx, { stripe: look.stripe }), glass = visorMaterial(), decal = decalMaterial(look);
+  const suit = suitMaterial(ctx, { stripe: look.stripe }), glass = visorMaterial(), decal = decalMaterial(await sheet);
   suit.color.setScalar(look.tint);
   const skeleton = new THREE.Skeleton(order);
   const skinned = (name, geo, mat, shadow) => {
@@ -822,6 +870,17 @@ export function buildWarden(ctx, { variant = 'voss' } = {}) {
   return {
     root, tilt, socket, mounts: cached.mounts, mesh, under, visor, decals, skeleton, bones, rest, variant,
     triangles: [cached.under, cached.armour, cached.visor, cached.decals].reduce((n, g) => n + g.index.count / 3, 0),
+    rollLift() {
+      const floor = root.matrixWorld.elements[13];
+      let low = floor;
+      for (const { name, xyz } of cached.supports) {
+        const m = bones[name].matrixWorld.elements;
+        for (let k = 0; k < xyz.length; k += 3) {
+          low = Math.min(low, m[13] + m[1] * xyz[k] + m[5] * xyz[k + 1] + m[9] * xyz[k + 2]);
+        }
+      }
+      return floor - low;
+    },
     /** 1 is solid; lower values dissolve the character when the camera is pushed into it. */
     setFade(f) { us.uFade.value = uv.uFade.value = f; decal.opacity = f; },
     /** 0..1 furnace glow deep between the exchanger fins. */

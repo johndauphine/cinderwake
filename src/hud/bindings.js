@@ -56,6 +56,8 @@ export function createBindings(ctx) {
     names: (a) => codesOf(a).map(nameOf),
     label: (a) => LABEL.get(a),
     watch(fn) { watchers.push(fn); },
+    /** Takes over a map made by another copy of this file, which has saved it already. */
+    adopt(map) { input.bind(map); changed(); },
     /** Gives an action a new key. Returns null if the key cannot be used, else the action that had it, or ''. */
     set(action, code) {
       if (TAKEN.test(code)) return null;

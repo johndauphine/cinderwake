@@ -38,25 +38,39 @@ export function createFittings(kit) {
     box(mat, w, h, d, x, y, z, o = {}) { kit.add(mat, chamferBox(w, h, d, o.c ?? 0.015), M(x, y, z, o.ry || 0, o.rx || 0, o.rz || 0), o); },
 
     rivets(a, b, n, normal, r = 0.024, mat = 'blackIron') {
-      const p = v3();
+      // Five and six sided rivets each share a die. Scale the instance for
+      // different diameters instead of splitting them into separate draws.
+      const p = v3(), die = r < 0.03 ? 0.024 : 0.036;
       for (let i = 0; i < n; i++) {
         p.lerpVectors(a, b, n === 1 ? 0 : i / (n - 1));
-        kit.inst(`rivet${r}`, () => rivetHead(r), mat, facing(p, normal));
+        kit.inst(`rivet${die}`, () => rivetHead(die), mat, facing(p, normal, r / die));
       }
     },
     boltRing(c, axis, R, n, r = 0.026, mat = 'blackIron') {
-      const q = new THREE.Quaternion().setFromUnitVectors(UP, axis), p = v3();
+      const q = new THREE.Quaternion().setFromUnitVectors(UP, axis), p = v3(), die = r < 0.02 ? 0.018 : 0.024;
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2;
         p.set(Math.cos(a) * R, 0, Math.sin(a) * R).applyQuaternion(q).add(c);
-        kit.inst(`bolt${r}`, () => hexBolt(r), mat, facing(p, axis));
+        kit.inst(`bolt${die}`, () => hexBolt(die), mat, facing(p, axis, r / die));
       }
     },
 
     /** Riveted pipe: swept elbows, flanged joints every few metres, brackets back to `wall` (a direction). */
     pipe(points, r, { mat = 'verdigrisCopper', bend = r * 2.2, wall = null, gap = 0.3, joint = 3, ends = true, tint, seg = r > 0.2 ? 14 : 12 } = {}) {
       const path = bendPath(points, bend);
-      kit.add(mat, tube(path, r, seg), null, { tint, grime: 0.6 });
+      const body = tube(path, r, seg);
+      if (mat === 'verdigrisCopper' && r >= 0.1) {
+        // Carry the actual flange spacing into the copper shader. Project the
+        // longest run onto its axis so even a two-ring tube has discrete joints.
+        let length = 0;
+        for (let i = 1; i < points.length; i++) {
+          const a = points[i - 1], b = points[i], span = a.distanceTo(b);
+          if (span <= length || span < 2) continue;
+          length = span;
+          body.userData.run = { a, axis: b.clone().sub(a).normalize(), pitch: span / Math.max(1, Math.round(span / joint)) };
+        }
+      }
+      kit.add(mat, body, null, { tint, grime: 0.6 });
       const n = v3(), c = v3();
       const joinAt = (p, d) => {
         kit.add(mat, flange(r), facing(p, d), { tint });
@@ -198,7 +212,8 @@ export function createFittings(kit) {
     /** Fine chips, instanced. `y` may be a function of x and z. */
     chips(x, z, r, n, y = 0, size = 0.03, mat = 'rubble', tint = 1) {
       for (let i = 0; i < n; i++) {
-        const t = rng(), a = rng() * 6.283, k = rng.int(0, 4), s = size * (0.5 + rng() * 1.4);
+        // The small iron filings use just two profiles shared by the whole floor.
+        const t = rng(), a = rng() * 6.283, k = rng.int(0, mat === 'blackIron' ? 1 : 4), s = size * (0.5 + rng() * 1.4);
         const px = x + Math.cos(a) * t * r, pz = z + Math.sin(a) * t * r, h = typeof y === 'function' ? y(px, pz) : y;
         if (typeof y !== 'function' && y < 0.1 && !f.grounded(px, pz)) continue;
         kit.inst(`chip${k}`, () => shards[k].clone(), mat, M(px, h + s * 0.2, pz, a * 5, 0, 0, s), tint);

@@ -1,6 +1,6 @@
 /**
- * The drowned city. Five ruins stand near enough to be built: a frame that leans over its own fallen floors, a hall of bent
- * steel ribs, a split tower of ring floors and two heavy blocks. Everything behind them is painted by code into three layers with haze between.
+ * The drowned city. Six ruins stand near enough to be built: a frame that leans over its own fallen floors, a hall of bent
+ * steel ribs, a lift house, a split tower of ring floors and two heavy blocks. Everything behind them is painted by code into three layers with haze between.
  */
 import * as THREE from 'three';
 import { fbm3, noise3 } from './geo.js';
@@ -165,10 +165,17 @@ function massif(rng, W, D, F) {
       const y = f < 0 ? -6 : f * H, top = (f + 1) * H;
       if (Math.max(ya, yb) <= y) break;
       if (f < 0 || Math.min(ya, yb) < top || noise3(i * 0.8 + seed, f * 1.1, 4) < 0.44) { sheet(0, 1, y, Math.max(y, Math.min(top, ya)), Math.max(y, Math.min(top, yb))); continue; }
-      const s = 0.24, t = 0.78, y0 = y + 1.2, y1 = y + (noise3(i * 1.3, f, seed) > 0.62 ? 4 : 3.1);
+      const burst = noise3(i * 1.3, f, seed) > 0.62;
+      const s = burst ? 0.045 : 0.24, t = burst ? 0.97 : 0.78, y0 = y + (burst ? 0.42 : 1.2), y1 = y + (burst ? 4 : 3.1);
       sheet(0, 1, y, y0); sheet(0, 1, y1, top); sheet(0, s, y0, y1); sheet(t, 1, y0, y1);
-      dark.quad(on(mix(t), y0, 0.9), on(mix(s), y0, 0.9), on(mix(s), y1, 0.9), on(mix(t), y1, 0.9));
-      body.quad(on(mix(t), y0), on(mix(t), y0, 0.9), on(mix(s), y0, 0.9), on(mix(s), y0), 1.4, 0.9);
+      // Recess the bays so the jambs and underside of the lintel catch
+      // light separately. The outer sill remains on the smaller windows.
+      const corner = (a, b, d = 0) => on(mix(a), b, d);
+      dark.quad(corner(t, y0, 1.2), corner(s, y0, 1.2), corner(s, y1, 1.2), corner(t, y1, 1.2));
+      body.quad(corner(t, y0), corner(t, y0, 1.2), corner(t, y1, 1.2), corner(t, y1));
+      body.quad(corner(s, y0, 1.2), corner(s, y0), corner(s, y1), corner(s, y1, 1.2));
+      body.quad(corner(t, y1), corner(t, y1, 1.2), corner(s, y1, 1.2), corner(s, y1));
+      if (!burst) body.quad(corner(t, y0 - 0.16, -0.15), corner(s, y0 - 0.16, -0.15), corner(s, y0), corner(t, y0));
     }
     // Where the break drops to the next bay, the sheer end of the wall shows.
     const [lo, hi] = yb < next ? [yb, next] : [next, yb], o = on(b, lo), q = on(b, lo, 1.3), r = on(b, hi, 1.3), u = on(b, hi);
@@ -184,11 +191,44 @@ function massif(rng, W, D, F) {
   return [body.geometry(), steel.geometry(), dark.geometry()];
 }
 
+/** A cargo lift on the old quays. The shaft remains, but the freight decks
+ * have ripped away from its face, taking the outer right pier with them. */
+function liftHouse(rng) {
+  const body = soup(), steel = soup(), dark = soup();
+  const at = (x, y, z) => [x - 0.048 * y, y, z + 0.034 * y];
+  const pier = (x, z, y, width, depth) => body.bar([at(x, -5, z), at(x, y, z)], width, depth);
+  pier(-2, -3, 39, 8.6, 8.8);
+  pier(2.1, -4, 41, 2.4, 4);
+  pier(-8, -2, 29, 3.5, 8);
+  pier(7.6, -3, 21, 3.1, 9.5);
+  for (const [x, top] of [[-8, 28.6], [-3, 34.3], [2.1, 30.8], [7.7, 19.3]]) {
+    pier(x, 5, top, 1.3, 1.6);
+    steel.bar([at(x, top - 0.2, 5), at(x, top + 1.1, 5), at(x - rng.range(0.4, 2.1), top + 2.5, 4.8)], 0.19);
+  }
+  for (let j = 0; j < 8; j++) {
+    const y = 2 + j * 4.52, left = j > 5 ? -6 : -9.4;
+    const x = [9.1, 8.6, 9.1, 8.25, 6.34, 5.2, 4.3, 0.8][j];
+    const fall = j < 4 ? 0 : rng.range(0.26, 2.3);
+    body.bar([at(left, y, 1.3), at(x - 2.9, y, 1.3), at(x, y - fall, 1.3)], 10.6, 0.64);
+    dark.quad(at(left, y, 2), at(x - 1.2, y, 2), at(x - 1.2, y + 3.2, 2), at(left, y + 3.2, 2));
+    if (j < 6) body.bar([at(left, y + 0.6, 5), at(j % 2 ? -3 : 2, y + 0.6, 5)], 0.93, 1.3);
+    if (j >= 4) steel.bar(whisker(rng, at(x - 0.25, y - fall, 5), [1, 0.25], rng.range(1.1, 4)), 0.18);
+  }
+  // A bent jib and the surviving half of its tie rod.
+  steel.bar([at(-1, 38, 0), at(-8, 41, 0), at(-12.2, 40.5, 0), at(-13.9, 38.3, 0)], 0.7, 0.83);
+  steel.bar([at(-3, 38.4, -2), at(-3, 44, -2), at(-6, 46.3, -2)], 0.43);
+  steel.bar([at(-3, 43.9, -2), at(-11.9, 40.5, 0)], 0.2);
+  steel.bar([at(-3.3, 44, -2), at(3, 40.2, -2)], 0.24);
+  return [body.geometry(), steel.geometry(), dark.geometry()];
+}
+
 /** The built ruins as [geometry, matrix, part]: part 0 is concrete, 1 steel, 2 the dark behind the windows. */
 export function heroRuins(rng, seaY) {
   const low = (r) => massif(r, 27, 15, 9), broad = (r) => massif(r, 30, 17, 10);
   // The two heavy blocks carry the skyline between the yard's walls, either side of the crucible; the one on the right stands clear of the lighthouse.
-  return [[leaningFrame, -66, -132, 0.35], [ribbedHall, 20, -116, -0.42], [splitTower, 84, -104, 0.3], [low, -54, -168, 0.22], [broad, 76, -196, -0.3]].flatMap(([build, x, z, yaw]) => build(rng).map((g, i) => [g, M(x, seaY, z, yaw), i]));
+  const ruins = [[leaningFrame, -66, -132, 0.35], [ribbedHall, 20, -116, -0.42], [splitTower, 84, -104, 0.3],
+    [low, -54, -168, 0.22], [broad, 76, -196, -0.3], [liftHouse, 67, -137, -0.16]];
+  return ruins.flatMap(([build, x, z, yaw]) => build(rng).map((g, i) => [g, M(x, seaY, z, yaw), i]));
 }
 
 // ---------------------------------------------------------------- painted layers
@@ -238,7 +278,21 @@ function paint(pen, rng, width, { n, h: [h0, h1] }, low) {
           // Where the skin failed, two bays gape as one under a ragged lintel.
           const big = t > 0.74 && d + step + wide < w - 1, over = big ? step + wide : wide, top = y + high * (big ? 1.35 : 1), n = big ? 6 : 1;
           const q = [at(u, y), at(u + over / w, y), ...Array.from({ length: n + 1 }, (_, i) => at(u + (over / w) * (1 - i / n), top - (big ? rng.range(0, high * 0.4) : 0)))];
-          if (y / h > 0.4 + 0.45 * noise3(d * 0.07, seed, 3)) cut(q); else { pen.fillStyle = tone(rng.int(22, 62)); trace(q); pen.fill(); }
+          const open = y / h > 0.4 + 0.45 * noise3(d * 0.07, seed, 3);
+          if (open) cut(q); else { pen.fillStyle = tone(rng.int(22, 62)); trace(q); pen.fill(); }
+          // The back wall has lost different bays. Only part of the sky shows through both walls.
+          pen.save(); trace(q); pen.clip();
+          const shade = noise3(d * 0.22, seed, row), inset = over * (0.16 + 0.53 * shade);
+          pen.fillStyle = tone(29);
+          pen.fillRect(q[0][0] - 0.4, y, inset + 0.4, top - y);
+          pen.fillRect(q[0][0] - 0.4, top - 0.4, over + 1, 0.52);
+          if (big || shade > 0.64) {
+            pen.strokeStyle = tone(48);
+            line(0.26, [q[0][0] + inset * 0.5, y], [q[1][0] - 0.22, top]);
+          }
+          pen.fillStyle = tone(199);
+          pen.fillRect(q[0][0], y, over, 0.19);
+          pen.restore();
         }
       }
       // Bent steel stands out of the break.
@@ -329,7 +383,7 @@ export function createSkyline(rng, { uniforms, haze, seaY, out }) {
       vec3 V = normalize(vP - cameraPosition); float y = vP.y - ${seaY.toFixed(1)}, sun = max(dot(normalize(vec3(V.x, 0.0, V.z)), normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0);
       // Light creeps round the edges that stand against the sun.
       float rim = clamp(1.0 - textureLod(sheet, vUv, 3.0).g, 0.0, 1.0), shade = s.r / max(s.g, 0.2);
-      vec3 c = vec3(0.021, 0.026, 0.029) * (0.35 + 1.5 * shade) + hazeWarm * rim * (0.05 + 0.3 * pow(sun, 6.0));
+      vec3 c = vec3(0.021, 0.026, 0.029) * (0.13 + 2.3 * shade) + hazeWarm * rim * (0.02 + 0.19 * pow(sun, 6.0));
       float veil = 1.0 - (1.0 - hazeAmount(distance(vP, cameraPosition), vP.y)) * (1.0 - 0.1 * vL);
       // A bank of mist lies between one layer and the next.
       veil = max(veil, exp(-max(y, 0.0) * (0.1 - 0.022 * vL)) * 0.96);

@@ -24,7 +24,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 export async function create(ctx) {
   const S = ctx.systems, { events } = ctx;
-  const rig = buildWarden(ctx, { variant: 'voss' });
+  const rig = await buildWarden(ctx, { variant: 'voss' });
   ctx.scene.add(rig.root);
   const { clips, sources } = await loadMotion(rig.rest, keyedClips(rig.rest));
   const anim = createAnimator(ctx, rig, clips), mover = createMover(ctx, anim), cam = createCamera(ctx), stow = createStow(rig);
@@ -240,6 +240,7 @@ export async function create(ctx) {
         if (spare.length) spare[0].userData.fade.value = cam.enabled ? cam.fade : 1;
       }
       throwPoint.setFromMatrixPosition(rig.bones.handL.matrixWorld);
+      throwPoint.y -= rig.tilt.position.y;
       const w = S.world?.roofAt ? (S.world.roofAt(draw.x, draw.z) == null ? 1 : 0) : 0.35;
       wet += (w - wet) * ease(0.25, dt);
       rig.setWet(wet);
@@ -248,12 +249,27 @@ export async function create(ctx) {
     dispose() { S.physics?.unregisterHitVolumes?.(api); S.physics?.removeCapsule?.(mover.body); rig.root.removeFromParent(); rig.dispose(); },
   };
 
-  // What enemy shots strike.
-  const b = rig.bones, len = (a, c) => rig.rest[c].clone().sub(rig.rest[a]);
-  const cap = (bone, to, radius, part) => ({ shape: 'capsule', bone: b[bone], a: new V(), b: len(bone, to), radius, part });
+  // Keep shots on the original motion path. The clearance of the pack
+  // runners belongs to the visible model only.
+  const hitBone = (name) => {
+    const source = rig.bones[name], poseMatrix = new THREE.Matrix4();
+    return {
+      name,
+      updateWorldMatrix() { source.updateWorldMatrix(true, false); },
+      get matrixWorld() {
+        const lift = rig.tilt.position.y;
+        if (!lift) return source.matrixWorld;
+        poseMatrix.copy(source.matrixWorld);
+        poseMatrix.elements[13] -= lift;
+        return poseMatrix;
+      },
+    };
+  };
+  const len = (a, c) => rig.rest[c].clone().sub(rig.rest[a]);
+  const cap = (bone, to, radius, part) => ({ shape: 'capsule', bone: hitBone(bone), a: new V(), b: len(bone, to), radius, part });
   S.physics?.registerHitVolumes?.(api, 4, [
-    { shape: 'sphere', bone: b.head, center: new V(0, 0.16, 0.01), radius: 0.17, part: 'head' },
-    { shape: 'capsule', bone: b.chest, a: new V(0, -0.02, 0), b: new V(0, 0.12, -0.04), radius: 0.23, part: 'chest' }, cap('hips', 'spine', 0.2, 'hips'),
+    { shape: 'sphere', bone: hitBone('head'), center: new V(0, 0.16, 0.01), radius: 0.17, part: 'head' },
+    { shape: 'capsule', bone: hitBone('chest'), a: new V(0, -0.02, 0), b: new V(0, 0.12, -0.04), radius: 0.23, part: 'chest' }, cap('hips', 'spine', 0.2, 'hips'),
     ...['L', 'R'].flatMap((s) => [cap(`upperLeg${s}`, `lowerLeg${s}`, 0.1, `upperLeg${s}`), cap(`lowerLeg${s}`, `foot${s}`, 0.085, `lowerLeg${s}`), cap(`upperArm${s}`, `lowerArm${s}`, 0.085, `upperArm${s}`)]),
   ]);
 

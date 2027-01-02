@@ -56,7 +56,7 @@ const SPEC = {
     physical: { ior: 1.52 } },
   ceramicWhite: { under: ['#8d7a64', 0.88, 0], edge: 0.5, soft: 0.03, flags: { MT_SEAMS: 1 }, macro: [0.1, 0.05, 0.25, 0], det: [6, 0.02, 0.04, 0.03],
     physical: { clearcoat: 0.8, clearcoatRoughness: 0.1 } },
-  ceramicCeladon: { under: ['#87735f', 0.88, 0], edge: 0.5, soft: 0.03, flags: { MT_SEAMS: 1 }, macro: [0.12, 0.05, 0.2, 0], det: [6, 0.02, 0.04, 0.03],
+  ceramicCeladon: { under: ['#87735f', 0.88, 0], edge: 0.5, soft: 0.03, flags: { MT_SEAMS: 1 }, macro: [0.12, 0.05, 0.2, 0], det: [6, 0.02, 0.04, 0.03], fractureOffset: [0.48, 0.73, 0.27],
     physical: { clearcoat: 0.9, clearcoatRoughness: 0.08 } },
   darkArmature: { under: ['#85868a', 0.28, 1], edge: 0.44, flags: { MT_STOCH: 1 }, macro: [0.24, 0.1, 0.1, 0], det: [6, 0.1, 0.16, 0.12], patina: ['#1d1a18', 0.85, 0.35, 0.4, 0.78, 0.3] },
   moltenSlag: { edge: 0, grain: 'stone', det: [3.2, 0.35, 0.4, 0.08], heat: 0.7, flow: [0.25, 0.1, 0.06], under: ['#4a4340', 0.8, 0], flags: { MT_SLAG: 1 }, wear: 0, macro: [0.2, 0.05, 0, 0] },
@@ -132,26 +132,31 @@ void main() {
 }`;
 
 export async function create(ctx) {
-  const { renderer } = ctx, t0 = performance.now(), low = ctx.q?.tier === 'low';
+  const { renderer } = ctx, low = ctx.q?.tier === 'low';
   const baker = createBaker(renderer);
 
   const ids = ctx.params?.has('noscans') ? [] : [...new Set(Object.values(RECIPES).flatMap((r) => r.scans || []))];
-  const [noise, scans] = await Promise.all([baker.noise(), loadScans(ids, { low })]);
-  const tLoad = performance.now();
+  const { out: noise, done: noiseDone } = baker.noise(), scansDone = loadScans(ids, { low });
   const recipes = low ? Object.fromEntries(Object.entries(RECIPES).map(([k, r]) => [k, { ...r, res: Math.max(512, r.res / 2) }])) : RECIPES;
-  const { sets, bytes } = await baker.bake(recipes, noise, scans);
-  disposeScans(scans);
+  const { sets, bytes, draw: drawSets } = baker.bake(recipes, noise);
 
-  const detail = {}, ripple = baker.target(256, { type: THREE.HalfFloatType, aniso: 4 });
+  const detail = {}, details = [], ripple = baker.target(256, { type: THREE.HalfFloatType, aniso: 4 });
   for (const [i, kind] of ['metal', 'stone', 'foam'].entries()) {
     const m = baker.material(DETAIL, { nA: { value: noise.value }, nB: { value: noise.worley } }, `#define KIND ${i}\n`);
     detail[kind] = { value: baker.target(1024, { aniso: 8 }) };
-    baker.draw(m, detail[kind].value);
+    details.push([m, detail[kind].value]);
     detail[kind].value = detail[kind].value.texture;
-    m.dispose();
   }
   const rippleMat = baker.material(RIPPLE, { t: { value: 0 } });
-  baker.draw(rippleMat, ripple);
+  // The other systems only need the textures to exist. Their pictures are drawn while those load.
+  const baked = (async () => {
+    const [scans] = await Promise.all([scansDone, noiseDone]);
+    await drawSets(scans);
+    disposeScans(scans);
+    await baker.warm([...details.map(([m]) => m), rippleMat], ripple);
+    for (const [m, rt] of details) { baker.draw(m, rt); m.dispose(); }
+    baker.draw(rippleMat, ripple);
+  })();
 
   /** Uniforms every material shares by reference. */
   const shared = {
@@ -162,7 +167,7 @@ export async function create(ctx) {
     mtTankAt: { value: VESSELS.map((v) => v.at) }, mtTankBy: { value: VESSELS.map((v) => v.size) },
   };
   const stats = {
-    ms: Math.round(performance.now() - t0), loadMs: Math.round(tLoad - t0), scans: Object.keys(scans).length, wantedScans: ids.length,
+    wantedScans: ids.length,
     textureMB: Math.round((bytes + 1024 * 1024 * 8 * 2 * 4 / 3 + 512 * 512 * 8 * 4 / 3 + 3 * 1024 * 1024 * 4 * 4 / 3 + 256 * 256 * 8 * 4 / 3) / 1e5) / 10,
   };
 
@@ -194,6 +199,7 @@ export async function create(ctx) {
       mtMisc: { value: new THREE.Vector4(spec.normal, spec.heat, spec.porous, spec.wetness) },
       mtFlow: { value: new THREE.Vector4(...spec.flow, spec.opacity) },
     };
+    if (flags.MT_SEAMS) u.mtFractureOffset = { value: new THREE.Vector3(...(spec.fractureOffset || [0, 0, 0])) };
     if (spec.patina) {
       const [c, amount, streak, soft, rough, stain, lift = 0.0004, broad = 1, rub = 0, weather = 0] = spec.patina;
       u.mtPat = { value: new THREE.Vector4(...col(c).toArray(), amount) };
@@ -273,6 +279,8 @@ export async function create(ctx) {
     get, applyWet, noise, stats,
     names: [...Object.keys(RECIPES), ...Object.keys(ALIAS)],
     paints: PAINT,
+    /** Resolves when every texture has its picture; nothing may be drawn with them before. */
+    baked,
     /** 0 dry .. 1 downpour. */
     setRain(v) { shared.mtRain.value = v; },
     get rain() { return shared.mtRain.value; },

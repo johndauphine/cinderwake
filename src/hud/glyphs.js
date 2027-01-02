@@ -30,13 +30,17 @@ const G = {
   flask: ['M9.300 3.400a2 2 0 1 1-.01 0M15.200 6.900l3.700 1.400v3', 'M9.200 5.700h6v2.600h-6zM6.700 9.100h10.600l1.700 2.300v7.300l-2.100 3.100H7.100L5 18.700v-7.300zM8.200 12.600v5.800h1.700v-5.800zM11.150 12.600v5.800h1.700v-5.800zM14.100 12.600v5.800h1.700v-5.800z'],
   // The suit: a diver's helmet with its window.
   suit: ['', 'M12 2.300c-5.100 0-8.200 3.700-8.200 8.500v5.700l2.400 1.600v3h11.600v-3l2.400-1.600v-5.700c0-4.800-3.100-8.500-8.200-8.500zM7.300 9.600h9.400v4.900H7.300z'],
-  // weapons, side view
-  tidebreaker: 'M1 10h4l1-2h9v2h7v2h-7l-1 2h-3l-1 5H7l1-5H6l-1 2H1z',
-  hullgate: 'M1 10h5l1-2h7v1h9v2h-9v1h9v2H13l-1 1H9l-1 4H5l1-5H1z',
-  deepline: 'M1 11h4l2-3h6v3h10M13 13H9l-1 5H5l1-5H1M15 11v3M18 11v2M9 6h5',
+};
+
+// Wide plates for the gun rack. Leave daylight through the coils, twin bores and harpoon truss.
+const GUN = {
+  tidebreaker: 'M1 6h4v1h13l3-3h5V2h3v2h13v2h11v2h6V6h4v7h-4v-1h-5v3h4l-3 3H41l-3-3a7 7 0 0 1-13 0h-1l-2 8h-6l2-9H6l-2 4H1z M5 9v3h3l1-3z M11 9l-1 3h2l1-3z M15 9l-1 3h3l1-3z M29 13a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0-5.6 0 M42 8v4h2V8z M46 8v4h2V8z M50 8v4h2V8z',
+  hullgate: 'M2 12l15-3 3-6 3 3h4l2-2h7v1h25v4H35v2h26v4H50l-2 3H34l-3-3h-8l-2 8h-6l2-9-4 1-10 7H2z M23 10a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0-6.4 0 M6 13v3l6-4z',
+  deepline: 'M1 6h3v2h10l2-2h5V4h-5V1h14v3h-5v2h6v1h19v2h5l-2-5 11 6-11 6 2-5h-5v3H35v7h-4v-7H20l-1 8h-5l1-9H4v3H1z M5 10v1h8v-1z M31 9l3 3 3-3z M37 12h6l-3-3z M43 9l3 3 3-3z',
 };
 
 export function glyph(name, cls = '') {
+  if (GUN[name]) return `<svg class="g profile ${cls}" viewBox="0 0 64 25" aria-hidden="true"><path class="s" d="${GUN[name]}"/></svg>`;
   const d = G[name] || G.press, [line, solid] = Array.isArray(d) ? d : [d, ''];
   return `<svg class="g ${cls}" viewBox="0 0 24 24" aria-hidden="true">${line && `<path d="${line}"/>`}${solid && `<path class="s" d="${solid}"/>`}</svg>`;
 }
